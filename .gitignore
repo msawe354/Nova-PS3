@@ -1,0 +1,9 @@
+/build*/
+*.exe
+*.zip
+*.iso
+*.pkg
+*.PUP
+*.rap
+*.self
+*.bin

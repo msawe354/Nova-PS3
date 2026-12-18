@@ -1,0 +1,33 @@
+#include "ppu.hpp"
+#include <iostream>
+#define CHECK(expr) do { if (!(expr)) { std::cerr << #expr << '\n'; return 1; } } while (0)
+
+int main() {
+    nova::Ppu c(64);
+    c.store(60, 0x81234567);
+    CHECK(c.memory[60] == 0x81 && c.memory[63] == 0x67);
+    c.gpr[0] = 17;
+    c.store(0, 0x3860ffff); // li r3,-1
+    c.store(4, 0x3c80ffff); // lis r4,-1
+    c.store(8, 0x60858000); // ori r5,r4,0x8000
+    c.store(12, 0x80c0003c); // lwz r6,60(0)
+    c.store(16, 0x4bfffffd); // bl -4
+    c.step();
+    CHECK(c.gpr[3] == ~0ULL);
+    c.step();
+    CHECK(c.gpr[4] == 0xffffffffffff0000ULL);
+    c.step();
+    CHECK(c.gpr[5] == 0xffffffffffff8000ULL);
+    c.step();
+    CHECK(c.gpr[6] == 0x81234567ULL);
+    c.step();
+    CHECK(c.pc == 12 && c.lr == 20);
+    c.store(12, 0x4800001a); // ba 24
+    c.step();
+    CHECK(c.pc == 24 && c.lr == 20);
+    try { c.step(); return 1; } catch (const std::runtime_error&) {}
+    CHECK(c.pc == 24);
+    try { c.store(61, 0); return 1; } catch (const std::out_of_range&) {}
+    CHECK(c.load(60) == 0x81234567);
+    try { c.load(~0ULL); return 1; } catch (const std::out_of_range&) {}
+}
