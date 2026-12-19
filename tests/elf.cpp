@@ -1,4 +1,5 @@
 #include "elf.hpp"
+#include "self.hpp"
 #include <fstream>
 
 int main() {
@@ -19,10 +20,34 @@ int main() {
     image.store(108,32);
     image.store(128,0x38600028);
     image.store(132,0x38630002);
-    image.store(136,0x39600001);
+    image.store(136,0x39600003);
     image.store(140,0x44000002);
     auto cpu=nova::load_elf(image.memory);
+    nova::Ppu self(416);
+    self.store(0,0x53434500); self.store(4,2); self.store(8,0x80000001);
+    self.store(20,272); self.store(28,144);
+    self.store(52,112); self.store(60,176); self.store(76,232);
+    self.store(236,400); self.store(244,16); self.store(248,1);
+    std::copy_n(image.memory.begin(),120,self.memory.begin()+112);
+    std::copy_n(image.memory.begin()+128,16,self.memory.begin()+400);
+    auto wrapped=nova::load_elf(nova::Self(self.memory).unpack());
+    if(nova::execute(wrapped,4)!=42) return 4;
+    std::ofstream("nova-demo.self",std::ios::binary).write(
+        reinterpret_cast<char*>(self.memory.data()),self.memory.size());
+    self.store(260,1);
+    try { nova::Self(self.memory).unpack(); return 5; } catch(const std::runtime_error&) {}
+    self.memory.resize(399);
+    try { nova::Self bad(self.memory); return 6; } catch(const std::runtime_error&) {}
     if(cpu.load(0x10010)!=0 || nova::execute(cpu,4)!=42) return 1;
+    nova::Ppu k(32);
+    k.store(0,0x39600001);
+    k.store(4,0x44000002);
+    k.store(8,0x39600029);
+    k.store(12,0x44000002);
+    if(nova::execute(k,4)!=1 || k.pc!=16) return 7;
+    k.store(16,0x44000002);
+    k.gpr[11]=0xffff;
+    try { nova::execute(k,1); return 8; } catch(const std::runtime_error&) {}
     std::ofstream("nova-demo.elf",std::ios::binary).write(
         reinterpret_cast<char*>(image.memory.data()),image.memory.size());
     image.store(76,0xffffffff);

@@ -1,18 +1,29 @@
 #include "ppu.hpp"
 #include "elf.hpp"
+#include "self.hpp"
 #include "io/bdvd.hpp"
 #include <string_view>
 #include <iostream>
 
 int main(int argc, char** argv) {
-    if(argc==3 && std::string_view(argv[1])=="--elf") {
+    if(argc==3 && (std::string_view(argv[1])=="--elf" || std::string_view(argv[1])=="--boot")) {
         try {
-            std::ifstream f(argv[2],std::ios::binary|std::ios::ate);
+            auto path=std::string_view(argv[1])=="--boot"
+                ? nova::Bdvd(argv[2]).resolve("/dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN")
+                : std::filesystem::path(argv[2]);
+            std::ifstream f(path,std::ios::binary|std::ios::ate);
             auto length=f.tellg();
             if(length<64 || length>64*1024*1024) throw std::runtime_error("invalid ELF file size");
             std::vector<std::uint8_t> bytes(length);
             if(!f.seekg(0).read(reinterpret_cast<char*>(bytes.data()),length))
                 throw std::runtime_error("cannot read ELF");
+            if(bytes[0]=='S') {
+                nova::Self self(bytes);
+                std::cout<<"SELF: ph="<<self.count<<" load="<<self.loads.size()
+                         <<" encrypted="<<self.encrypted<<" compressed="<<self.compressed<<std::endl;
+                if(self.encrypted) return 4;
+                bytes=self.unpack();
+            }
             auto cpu=nova::load_elf(bytes);
             auto result=nova::execute(cpu,1000000);
             std::cout<<"PPU exit: "<<result<<"\n";

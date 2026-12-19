@@ -41,4 +41,14 @@ int main() {
     c.lr = 32;
     for (int i=0; i<9; ++i) c.step();
     CHECK(c.pc == 32 && c.ctr == 0 && c.gpr[3] == 3 && c.cr == 0x20000000);
+    c.pc=0;
+    c.gpr[1]=64;
+    c.lr=0x123456789abcdef0ULL;
+    c.store(0,0x7c0802a6); // mflr r0
+    c.store(4,0xf801fff1); // stdu r0,-16(r1)
+    c.store(8,0xe8810000); // ld r4,0(r1)
+    c.store(12,0x7c8903a6); // mtctr r4
+    c.store(16,0x7ca32214); // add r5,r3,r4
+    for(int i=0;i<5;i++) c.step();
+    CHECK(c.gpr[1]==48 && c.ctr==c.lr && c.gpr[5]==c.lr+3);
 }

@@ -15,7 +15,7 @@ public:
             throw std::runtime_error("not a PS3 game directory");
     }
 
-    void read(std::string_view name, std::uint64_t offset, std::span<unsigned char> out) const {
+    std::filesystem::path resolve(std::string_view name) const {
         constexpr std::string_view prefix="/dev_bdvd/";
         if(!name.starts_with(prefix)) throw std::invalid_argument("unmounted path");
         name.remove_prefix(prefix.size());
@@ -31,7 +31,10 @@ public:
         auto rel=path.lexically_relative(root);
         if(rel.empty() || *rel.begin()==".." || !std::filesystem::is_regular_file(path))
             throw std::invalid_argument("outside disc");
-        std::ifstream file(path,std::ios::binary|std::ios::ate);
+        return path;
+    }
+    void read(std::string_view name, std::uint64_t offset, std::span<unsigned char> out) const {
+        std::ifstream file(resolve(name),std::ios::binary|std::ios::ate);
         auto size=file.tellg();
         if(size<0 || offset>std::uint64_t(size) || out.size()>std::uint64_t(size)-offset)
             throw std::out_of_range("disc read exceeds file");

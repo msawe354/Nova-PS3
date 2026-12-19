@@ -44,6 +44,39 @@ struct Ppu {
         const Address imm = static_cast<std::int16_t>(op);
         Address next = pc + 4;
         switch (op >> 26) {
+        case 31: {
+            const auto b=(op>>11)&31;
+            if(op&1) throw std::runtime_error("record form unsupported");
+            switch((op>>1)&1023) {
+            case 266: gpr[t]=gpr[a]+gpr[b]; break;
+            case 40: gpr[t]=gpr[b]-gpr[a]; break;
+            case 444: gpr[a]=gpr[t]|gpr[b]; break;
+            case 316: gpr[a]=gpr[t]^gpr[b]; break;
+            case 28: gpr[a]=gpr[t]&gpr[b]; break;
+            case 339: case 467: {
+                auto spr=a+32*b;
+                if(spr!=8 && spr!=9) throw std::runtime_error("unknown SPR");
+                auto& reg=spr==8?lr:ctr;
+                if((op>>1&1023)==339) gpr[t]=reg;
+                else reg=gpr[t];
+                break;
+            }
+            default: throw std::runtime_error("unsupported X form");
+            }
+            break;
+        }
+        case 58: case 62: { // ld, ldu, std, stdu
+            bool update=op&1, read=(op>>26)==58;
+            if((op&2) || (update && (!a || (read && a==t))))
+                throw std::runtime_error("invalid DS form");
+            Address ptr=base+static_cast<std::int16_t>(op&0xfffc);
+            check(ptr);
+            check(ptr+4);
+            if(read) gpr[t]=(Address(load(ptr))<<32)|load(ptr+4);
+            else { store(ptr,gpr[t]>>32); store(ptr+4,Word(gpr[t])); }
+            if(update) gpr[a]=ptr;
+            break;
+        }
         case 11: { // cmpi
             if (t & 2) throw std::runtime_error("reserved cmpi field");
             const std::int64_t lhs = (t & 1)
