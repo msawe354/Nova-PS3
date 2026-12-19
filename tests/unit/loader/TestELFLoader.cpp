@@ -23,6 +23,16 @@ int main() {
     image.store(136,0x39600003);
     image.store(140,0x44000002);
     auto cpu=nova::load_elf(image.memory);
+    {
+        auto descriptor=image;
+        descriptor.store(4,0x02020166);
+        descriptor.store(128,0x10008);
+        descriptor.store(132,0x9000);
+        auto p=nova::load_elf(descriptor.memory);
+        if(p.pc!=0x10008 || p.gpr[2]!=0x9000 || p.gpr[3]!=1 || p.gpr[1]%16) return 9;
+        if(p.load(p.load(p.gpr[4]+4))!=0x2f646576) return 10;
+        if(nova::execute(p,2)!=1) return 11;
+    }
     nova::Ppu self(416);
     self.store(0,0x53434500); self.store(4,2); self.store(8,0x80000001);
     self.store(20,272); self.store(28,144);

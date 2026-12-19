@@ -3,7 +3,8 @@
 **Experimental Cell interpreter · Vulkan compute · Windows library in English and Russian**
 
 NOVA runs a small subset of static PPC64 test programs in ELF and plain SELF.
-Encrypted retail executables cannot boot. The launcher only starts the local NOVA core and
+BCES00510 reached early PPU startup in a local test. No game frames yet.
+The launcher only starts the local NOVA core and
 the NOVA Vulkan diagnostic.
 
 [Архитектура и тесты](docs/architecture/overview.md) · [План реализации](ROADMAP.md)
@@ -43,8 +44,8 @@ ctest --test-dir build --output-on-failure
 Тест генерирует ELF с прямой точкой входа. Программа складывает 40 и 2,
 записывает номер вызова 3 в r11 и выполняет sc. Ожидаемый вывод — `PPU exit: 42`.
 
-Команда `nova --boot <каталог диска>` возвращает код 4 для зашифрованных
-сегментов SELF. Счётчики encrypted и compressed учитывают только непустые
+Команда `nova --disc <каталог диска>` проверяет метаданные без запуска игры.
+Счётчики encrypted и compressed учитывают только непустые
 сегменты PT_LOAD. Проверка цифровой подписи не реализована.
 
 - PPU реализует часть арифметики, переходов и операций с памятью.
@@ -54,6 +55,9 @@ ctest --test-dir build --output-on-failure
 - На Windows x64 JIT компилирует часто выполняемые блоки addi, addis, ori
   и ограниченные циклы bdnz. Для остальных команд используется интерпретатор.
 - HLE обрабатывает memcpy, memmove, memcmp и strlen из sys_libc.
+  Для одного потока доступны инициализация TLS и базовые операции lwmutex.
+  Реализована часть cellSysutil, cellIo и cellAudio. Аудиопорты выделяют
+  буферы в памяти PPU. Воспроизведение и уведомления пока недоступны.
   Гостевые экспорты PPU имеют приоритет. Реализована часть статических
   таблиц PRX. Динамическая загрузка модулей прошивки пока недоступна.
 - SPU поддерживает IL, AI, LQD, STQD и STOP. Передачи MFC синхронные.

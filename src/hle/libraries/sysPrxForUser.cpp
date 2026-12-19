@@ -1,6 +1,59 @@
 #include "hle/HLEModule.hpp"
 #include <algorithm>
+#include <chrono>
 namespace nova {
+namespace {
+constexpr uint32_t free_owner=0xffffffff, dead=0xfffffffe;
+void create(Ppu& c) {
+    auto p=c.gpr[3],attr=c.gpr[4];
+    c.pages.require(p,24,MemoryManager::Write);
+    auto flags=c.load(attr)|c.load(attr+4);
+    c.store(p,free_owner); c.store(p+4,0); c.store(p+8,flags);
+    c.store(p+12,0); c.store(p+16,uint32_t(p)); c.store(p+20,0);
+    c.gpr[3]=0;
+}
+template<int Action> void mutex_op(Ppu& c) {
+    auto p=c.gpr[3];
+    c.pages.require(p,24,MemoryManager::Write);
+    uint32_t owner=c.load(p),depth=c.load(p+12);
+    auto& result=c.gpr[3];
+    if(owner==dead) { result=0x80010005; return; }
+    if(Action==0) {
+        if(owner!=free_owner) { result=0x8001000a; return; }
+        c.store(p,dead);
+    } else if(Action==1) {
+        if(owner==free_owner) c.store(p,1);
+        else if(owner!=1) throw std::runtime_error("lwmutex needs thread scheduler");
+        else if(c.load(p+8)&16) c.store(p+12,depth+1);
+        else {result=0x80010008; return;}
+    } else {
+        if(owner!=1) {result=0x80010009; return;}
+        if(depth) c.store(p+12,depth-1);
+        else c.store(p,free_owner);
+    }
+    result=0;
+}
+void thread_id(Ppu& c) {
+    auto p=c.gpr[3];
+    c.pages.require(p,8,MemoryManager::Write);
+    c.store(p,0); c.store(p+4,1); c.gpr[3]=0;
+}
+void time_us(Ppu& c) {
+    using namespace std::chrono;
+    c.gpr[3]=duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+}
+}
+HostCall resolve_user(uint32_t nid) {
+    switch(nid) {
+    case 0x2f85c0ef: return create;
+    case 0x1573dc3f: return mutex_op<1>;
+    case 0x1bc200f4: return mutex_op<2>;
+    case 0xc3476d0c: return mutex_op<0>;
+    case 0x350d454e: return thread_id;
+    case 0x8461e528: case 0xa6966469: return time_us;
+    default: return nullptr;
+    }
+}
 void initialize_tls(Ppu& cpu) {
     auto& tls=cpu.tls;
     if(!tls.thread_pointer) {

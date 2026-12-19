@@ -11,9 +11,11 @@ int main() {
         kernel.dispatch(cpu);
         return r[3];
     };
+    if(call(352,64) || cpu.load(64)!=3*65536 || cpu.load(68)!=65536) return 8;
     if(!call(348,65536,65536) || !call(348,1)) return 1;
     if(call(348,65536) || cpu.load(128)!=131072) return 2;
     if(!call(348,65536)) return 3;
+    if(call(352,64) || cpu.load(68)) return 9;
     auto ptr=cpu.load(128);
     cpu.store(ptr,127);
     if(cpu.pages.allows(ptr,4,nova::MemoryManager::Execute)) return 4;

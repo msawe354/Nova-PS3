@@ -1,2 +1,8 @@
 target_sources(nova_core PRIVATE libraries/sys_libc.cpp)
 target_sources(nova_core PRIVATE libraries/sysPrxForUser.cpp)
+target_sources(nova_core PRIVATE system/cellSysmodule.cpp system/cellSysutil.cpp)
+target_sources(nova_core PRIVATE input/cellPad.cpp)
+target_sources(nova_core PRIVATE audio/cellAudio.cpp)
+if(WIN32)
+    target_link_libraries(nova_core PRIVATE xinput9_1_0)
+endif()

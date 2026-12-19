@@ -25,6 +25,8 @@ nova_test(differential differential/PPUInterpreterVsJIT.cpp)
 
 nova_test(modules integration/TestFirmwareModules.cpp)
 nova_test(virtual_memory unit/memory/TestVirtualMemory.cpp)
+nova_test(startup unit/kernel/TestStartup.cpp)
+nova_test(audio unit/audio/TestPorts.cpp)
 if(WIN32)
     find_program(PWSH pwsh)
     if(PWSH)

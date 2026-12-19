@@ -3,8 +3,8 @@
     "title_id": "BCES00510",
     "title": "God of War III",
     "app_version": "01.00",
-    "status": "blocked_before_ppu",
-    "reason": "encrypted_self",
+    "status": "early_ppu_startup",
+    "reason": "incomplete_system_modules",
     "encrypted_load_segments": 2,
     "gameplay_fps": null
   }

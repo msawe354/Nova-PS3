@@ -1,4 +1,5 @@
 #include "cpu/ppu/PPU.hpp"
+#include "timing/Timebase.hpp"
 
 namespace nova {
 void Ppu::step() {
@@ -53,8 +54,18 @@ void Ppu::step() {
             if(op&1) record(gpr[a]);
             break;
         }
-        case 34: case 38: case 40: case 42: case 44: {
-            unsigned primary=op>>26, width=primary<40?1:2;
+        case 33: case 37: {
+            bool read=(op>>26)==33;
+            if(!a || (read && a==t)) throw std::runtime_error("bad word update");
+            if(read) gpr[t]=load(base+imm); else store(base+imm,gpr[t]);
+            gpr[a]=base+imm;
+            break;
+        }
+        case 34: case 35: case 38: case 39: case 40: case 41: case 42: case 43: case 44: case 45: {
+            unsigned primary=(op>>26)&~1u, width=primary<40?1:2;
+            bool update=(op>>26)&1;
+            if(update && (!a || (a==t && primary!=38 && primary!=44)))
+                throw std::runtime_error("bad update");
             auto ptr=base+imm;
             if(primary==38 || primary==44) {
                 pages.require(ptr,width,MemoryManager::Write);
@@ -65,12 +76,69 @@ void Ppu::step() {
                 Word value=width==1?memory[ptr]:(memory[ptr]<<8)|memory[ptr+1];
                 gpr[t]=primary==42?Address(int16_t(value)):value;
             }
+            if(update) gpr[a]=ptr;
             break;
         }
         case 31: {
             const auto b=(op>>11)&31;
             if(op&1) throw std::runtime_error("record form unsupported");
             switch((op>>1)&1023) {
+            case 246: case 278: { // optional store/load cache hints
+                auto addr=base+gpr[b];
+#if defined(__GNUC__)
+                if(addr<memory.size()) {
+                    if(((op>>1)&1023)==246) __builtin_prefetch(memory.data()+addr,1);
+                    else __builtin_prefetch(memory.data()+addr,0);
+                }
+#endif
+                break;
+            }
+            case 1014: {
+                auto addr=(base+gpr[b])&~Address(127);
+                pages.require(addr,128,MemoryManager::Write);
+                std::fill_n(memory.data()+addr,128,0);
+                break;
+            }
+            case 87: case 215: {
+                auto addr=base+gpr[b];
+                bool read=((op>>1)&1023)==87;
+                pages.require(addr,1,read?MemoryManager::Read:MemoryManager::Write);
+                if(read) gpr[t]=memory[addr]; else memory[addr]=gpr[t];
+                break;
+            }
+            case 21: case 149: {
+                auto addr=base+gpr[b];
+                bool read=((op>>1)&1023)==21;
+                pages.require(addr,8,read?MemoryManager::Read:MemoryManager::Write);
+                if(read) gpr[t]=Address(load(addr))<<32|load(addr+4);
+                else { store(addr,gpr[t]>>32); store(addr+4,gpr[t]); }
+                break;
+            }
+            case 19: case 144: {
+                Word mask=0;
+                for(unsigned i=0;i<8;i++) if(op&(4096u<<i)) mask|=15u<<(4*i);
+                if(((op>>1)&1023)==19) gpr[t]=(op&0x100000)?(cr&mask):cr;
+                else cr=(cr&~mask)|(Word(gpr[t])&mask);
+                break;
+            }
+            case 371: {
+                auto tb=a+32*b;
+                if(tb!=268 && tb!=269) throw std::runtime_error("unknown time base register");
+                gpr[t]=timebase()>>(tb==269?32:0);
+                break;
+            }
+            case 233: gpr[t]=gpr[a]*gpr[b]; break;
+            case 235: gpr[t]=int32_t(gpr[a]*gpr[b]); break;
+            case 11: gpr[t]=(Address(Word(gpr[a]))*Word(gpr[b]))>>32; break;
+            case 24: gpr[a]=Word(Address(Word(gpr[t]))<<(gpr[b]&63)); break;
+            case 536: gpr[a]=Address(Word(gpr[t]))>>(gpr[b]&63); break;
+            case 27: gpr[a]=(gpr[b]&64)?0:gpr[t]<<(gpr[b]&63); break;
+            case 539: gpr[a]=(gpr[b]&64)?0:gpr[t]>>(gpr[b]&63); break;
+            case 124: gpr[a]=~(gpr[t]|gpr[b]); break;
+            case 60: gpr[a]=gpr[t]&~gpr[b]; break;
+            case 26: gpr[a]=std::countl_zero(Word(gpr[t])); break;
+            case 58: gpr[a]=std::countl_zero(gpr[t]); break;
+            case 104: gpr[t]=0-gpr[a]; break;
             case 0: case 32:
                 if(t&2) throw std::runtime_error("reserved compare");
                 if(op&64) compare(t>>2,(t&1)?gpr[a]:Address(Word(gpr[a])),(t&1)?gpr[b]:Address(Word(gpr[b])));
@@ -124,6 +192,23 @@ void Ppu::step() {
         case 19: { // bclr, bcctr
             const bool indirect = (op >> 26) == 19;
             const auto xo = (op >> 1) & 1023;
+            if(indirect && xo!=16 && xo!=528) {
+                bool x=cr&(0x80000000u>>a),y=cr&(0x80000000u>>((op>>11)&31)),v;
+                switch(xo) {
+                case 257:v=x&&y;break;
+                case 129:v=x&&!y;break;
+                case 289:v=x==y;break;
+                case 225:v=!(x&&y);break;
+                case 33:v=!(x||y);break;
+                case 449:v=x||y;break;
+                case 417:v=x||!y;break;
+                case 193:v=x!=y;break;
+                default:throw std::runtime_error("unsupported CR operation");
+                }
+                Word bit=0x80000000u>>t;
+                cr=v?cr|bit:cr&~bit;
+                break;
+            }
             if (indirect && xo != 16 && !(xo == 528 && (t & 4)))
                 throw std::runtime_error("unsupported branch");
             const Address disp = static_cast<std::int16_t>(op & 0xfffc);
@@ -136,6 +221,7 @@ void Ppu::step() {
             if (count && condition) next = target;
             break;
         }
+        case 7: gpr[t]=gpr[a]*imm; break;
         case 14: gpr[t] = base + imm; break; // addi
         case 15: gpr[t] = base + (imm << 16); break; // addis
         case 24: gpr[a] = gpr[t] | (op & 0xffff); break; // ori

@@ -1,0 +1,41 @@
+#include "hle/HLEModule.hpp"
+namespace nova {
+namespace {
+template<bool add> void registration(Ppu& p) {
+    auto& r=p.gpr;
+    if(r[3]>=4 || (add && !r[4])) {r[3]=0x8002b102;return;}
+    auto& slot=p.sysutil.callbacks[r[3]];
+    if(add) {
+        p.pages.require(r[4],8,MemoryManager::Read);
+        slot={uint32_t(r[4]),uint32_t(r[5])};
+    } else slot={};
+    r[3]=0;
+}
+void poll(Ppu& p) {
+    auto& ctx=p.sysutil;
+    while(!ctx.pending.empty()) {
+        auto& event=ctx.pending.front();
+        while(event.next<ctx.callbacks.size()) {
+            auto cb=ctx.callbacks[event.next++];
+            if(!cb.descriptor) continue;
+            auto entry=p.load(cb.descriptor);
+            p.fetch(entry);
+            p.gpr[2]=p.load(cb.descriptor+4);
+            p.gpr[3]=event.status; p.gpr[4]=event.param; p.gpr[5]=cb.data;
+            p.pc=entry;
+            return;
+        }
+        ctx.pending.pop_front();
+    }
+    p.gpr[3]=0;
+}
+}
+HostCall sysutil_function(uint32_t nid) {
+    switch(nid) {
+    case 0x9d98afa0:return registration<true>;
+    case 0x02ff3c1b:return registration<false>;
+    case 0x189a74da:return poll;
+    default:return nullptr;
+    }
+}
+}

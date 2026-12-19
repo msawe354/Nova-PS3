@@ -51,4 +51,14 @@ int main() {
     c.store(16,0x7ca32214); // add r5,r3,r4
     for(int i=0;i<5;i++) c.step();
     CHECK(c.gpr[1]==48 && c.ctr==c.lr && c.gpr[5]==c.lr+3);
+    c.pc=0;
+    c.gpr[2]=0;
+    c.store(0,0x64421234);
+    c.store(4,0x60425678);
+    c.step(); c.step();
+    CHECK(c.gpr[2]==0x12345678);
+    c.gpr[8]=0x123456789abcdef0ULL;
+    c.store(8,0x79040020);
+    c.step();
+    CHECK(c.gpr[4]==0x9abcdef0);
 }

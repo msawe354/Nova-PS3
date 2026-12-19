@@ -33,7 +33,14 @@ void length(Ppu& p) {
 HostCall resolve_hle(std::string_view module,uint32_t nid) {
     extern void initialize_tls(Ppu&);
     if(module=="sysPrxForUser" && nid==0x744680a2) return initialize_tls;
-    if(module!="sys_libc") return nullptr;
+    extern HostCall resolve_user(uint32_t);
+    if(module=="sysPrxForUser") {
+        if(nid==0x6bf66ea7) return copy;
+        if(nid==0x2d36462b) return length;
+        return resolve_user(nid);
+    }
+    extern HostCall system_function(std::string_view,uint32_t);
+    if(module!="sys_libc") return system_function(module,nid);
     switch(nid) {
     case 0x831d70a5: // memcpy
     case 0x5b162b7f: return copy; // memmove

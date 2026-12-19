@@ -31,6 +31,15 @@ public:
         if(!allows(addr,len,access)) throw std::out_of_range("guest memory access denied");
     }
     uint32_t allocate(uint64_t bytes,uint32_t alignment);
+    uint32_t available() const {
+        uint32_t freeBytes=0;
+        for(size_t addr=65536;addr+65536<=size;addr+=65536) {
+            bool free=true;
+            for(size_t i=addr/page;i<(addr+65536)/page;++i) if(rights[i]) free=false;
+            if(free) freeBytes+=65536;
+        }
+        return freeBytes;
+    }
     bool release(uint64_t start);
 private:
     std::map<uint32_t,uint32_t> allocations;

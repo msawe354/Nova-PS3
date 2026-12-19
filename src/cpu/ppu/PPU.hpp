@@ -1,5 +1,6 @@
 #pragma once
 #include "memory/MemoryManager.hpp"
+#include "hle/system/SysutilContext.hpp"
 #include <array>
 #include <bit>
 #include <cstring>
@@ -19,6 +20,7 @@ struct Ppu {
     std::vector<std::uint8_t> memory;
 
     MemoryManager pages;
+    SysutilContext sysutil;
     explicit Ppu(std::size_t bytes) : memory(bytes),pages(bytes) {}
 
     Word read_word(Address a,MemoryManager::Access access) const {

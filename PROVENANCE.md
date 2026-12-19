@@ -51,3 +51,11 @@ No existing emulator runtime or source files were used as build inputs.
   error values and the fixed RAM limit have not been validated on hardware.
 - No external emulator sources were consulted for these changes. A separate
   reviewer has not certified the historical code or this implementation.
+
+## Startup and audio
+
+Module numbers and PCM buffer fields follow public PSL1GHT declarations
+for [sysmodule](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysmodule/sysmodule.h)
+and [audio](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/audio/audio.h).
+TestStartup and TestPorts use synthetic memory. Port limits, guest errors
+and single-threaded synchronization still require hardware validation.
