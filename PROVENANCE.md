@@ -89,3 +89,7 @@ and single-threaded synchronization still require hardware validation.
   and [LV2 numbers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/file.h).
   User IDs, permissions and block sizes are virtual. All three timestamps use the
   last modification time.
+- Session game data uses the PSL1GHT [game declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/game.h)
+  and [export identifiers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libsysgame/exports.h).
+  The directory lifecycle and missing-data response are provisional. No persistent
+  HDD install, temporary directory rename or PARAM.SFO serialization is provided.

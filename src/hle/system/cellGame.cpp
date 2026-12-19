@@ -1,4 +1,5 @@
 #include "hle/HLEModule.hpp"
+#include "hle/storage/cellGameData.hpp"
 #include <filesystem>
 #include <algorithm>
 
@@ -25,12 +26,14 @@ void check(Ppu& p) {
     p.store(r[3],1); // disc
     p.store(r[4],0); // no patch
     if(r[6]) p.memory[r[6]]=0;
+    reset_game_data_request(p);
     s.content_pending=true;
     r[3]=0;
 }
 void permit(Ppu& p) {
     auto& r=p.gpr;
     if(!p.sysutil.content_pending) {r[3]=unavailable;return;}
+    if(permit_game_data(p)) return;
     constexpr char root[]="/dev_bdvd/PS3_GAME",user[]="/dev_bdvd/PS3_GAME/USRDIR";
     if(!r[3] || !r[4]) {r[3]=invalid;return;}
     p.pages.require(r[3],sizeof(root),MemoryManager::Write);
@@ -53,6 +56,8 @@ void param(Ppu& p) {
 HostCall game_function(uint32_t nid) {
     switch(nid) {
     case 0xf52639ea: return check;
+    case 0xdb9819f3: return game_data_check;
+    case 0x42a2e133: return create_game_data;
     case 0x70acec67: return permit;
     case 0x3a5d726a: return param;
     default: return nullptr;

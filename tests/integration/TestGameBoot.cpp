@@ -89,4 +89,24 @@ int main() {
     if(r[3] || !call(802,256,8)) return 14;
     if(!call(809,1664,0) || stat("/dev_hdd1/cache/dir/data.bin")!=0x80010006 ||
        stat("/dev_hdd1/cache/dir")!=0x80010006) return 21;
+    const auto text=[&](unsigned offset){return reinterpret_cast<char*>(cpu.memory.data()+offset);};
+    std::strcpy(text(1800),"../escape");
+    if(gamecall(0xdb9819f3,3,1800,1900)!=0x8002cb07) return 23;
+    std::strcpy(text(1800),"TEST00001");
+    if(gamecall(0xdb9819f3,3,1800,1900)!=2 || cpu.load(1900)!=65536 ||
+       cpu.load(1904)!=0 || gamecall(0x70acec67,600,700) || *text(600) || *text(700)) return 24;
+    std::strcpy(text(2048),"Test game");
+    std::strcpy(text(2176),"TEST00001");
+    std::strcpy(text(2188),"01.00");
+    if(gamecall(0xdb9819f3,3,1800,1900)!=2 || !gamecall(0x42a2e133,2048,600,4094) ||
+       gamecall(0x42a2e133,2048,600,700) || gamecall(0x70acec67,600,700) ||
+       std::strcmp(text(700),"/dev_hdd0/game/TEST00001/USRDIR")) return 25;
+    std::strcpy(text(64),"/dev_hdd0/game/TEST00001/USRDIR/settings");
+    r[3]=64; r[4]=0x202; r[5]=128;
+    nova::resolve_hle("sys_fs",0x718bf5f8)(cpu);
+    if(r[3] || call(803,2048,10)) return 26;
+    nova::resolve_hle("cellSysutil",0x744c1544)(cpu);
+    if(r[3] || call(818,0,0) || call(802,256,10) || std::strcmp(text(256),"Test game") ||
+       call(804,0,0) || gamecall(0xdb9819f3,3,1800,1900) || cpu.load(1904)!=1 ||
+       gamecall(0x70acec67,600,700) || std::strcmp(text(600),"/dev_hdd0/game/TEST00001")) return 27;
 }

@@ -1,4 +1,5 @@
 #include "hle/HLEModule.hpp"
+#include "hle/storage/cellGameData.hpp"
 namespace nova {
 HostCall sysutil_function(uint32_t nid);
 HostCall pad_function(uint32_t nid);
@@ -43,7 +44,7 @@ void unload(Ppu& p) {
     case 0x15: s.callbacks={}; s.pending.clear(); break;
     case 0x16: s.np={}; break;
     case 0xf035: s.trophy={}; break;
-    case 0x3e: s.content_pending=false; break;
+    case 0x3e: reset_game_data_request(p); break;
     case 0x17: s.ports=0; break;
     }
     p.gpr[3]=0;

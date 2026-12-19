@@ -1,4 +1,5 @@
 #include "hle/HLEModule.hpp"
+#include "filesystem/VFSFileTable.hpp"
 #include "filesystem/devices/DevBDVD.hpp"
 #include <algorithm>
 #include <chrono>
@@ -6,28 +7,6 @@
 #include <optional>
 
 namespace nova {
-struct DiscFileTable {
-    struct Buffer : std::vector<uint8_t> {
-        std::time_t modified=std::time(nullptr);
-    };
-    struct File {
-        std::ifstream stream;
-        uint64_t size{},pos{},flags{};
-        std::shared_ptr<Buffer> buffer;
-        std::time_t modified{};
-    };
-    std::array<File,32> slots;
-    std::optional<std::string> cache_id;
-    std::map<std::string,std::shared_ptr<Buffer>> files;
-    struct Directory { uint32_t mode; std::time_t modified; };
-    std::map<std::string, Directory> directories;
-    void clear_cache() {
-        for(auto& f:slots) f.buffer.reset();
-        files.clear();
-        directories.clear();
-        directories.emplace("/dev_hdd1/cache",Directory{0777,std::time(nullptr)});
-    }
-};
 constexpr std::string_view cache_root="/dev_hdd1/cache";
 static std::time_t disc_time(const std::filesystem::path& file) {
     using namespace std::chrono;
@@ -96,10 +75,10 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         if(op!=801 && path.ends_with('/')) path.pop_back();
         if(op==811) {
             if(path.starts_with("/dev_bdvd/")) return 0x80010026;
-            if(!s.files || !s.files->cache_id) return missing;
+            if(!s.files) return missing;
             auto& table=*s.files;
             if(table.directories.contains(path) || table.files.contains(path)) return 0x80010014;
-            if(!path.starts_with("/dev_hdd1/cache/")) return missing;
+            if(!table.writable_path(path)) return missing;
             const auto slash=path.rfind('/');
             auto leaf=path.substr(slash+1);
             if(leaf.empty() || leaf=="." || leaf==".." || leaf.find('\\')!=leaf.npos) return invalid;
@@ -135,8 +114,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         for(unsigned i=0;i<s.files->slots.size();++i) {
             auto& f=s.files->slots[i];
             if(f.stream.is_open() || f.buffer) continue;
-            if(path.starts_with("/dev_hdd1/cache/")) {
-                if(!s.files->cache_id) return missing;
+            if(s.files->writable_path(path)) {
                 if(path.ends_with('/') || path.ends_with("/.") || path.ends_with("/..") ||
                    path.find('\\')!=path.npos || (b&3)==3 || (b&~0xf03ull)) return invalid;
                 if(s.files->directories.contains(path)) return 0x80010012;
@@ -147,6 +125,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
                     if(!(b&0x200)) return missing;
                     if(files.size()>=4096) return 0x80010023;
                     files[path]=std::make_shared<DiscFileTable::Buffer>();
+                    files[path]->cache=path.starts_with("/dev_hdd1/");
                     parent->second.modified=std::time(nullptr);
                 } else if((b&0xa00)==0xa00) return 0x80010014;
                 f.buffer=files.at(path);
