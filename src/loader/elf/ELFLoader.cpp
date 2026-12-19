@@ -16,6 +16,7 @@ Ppu load_elf(std::span<const std::uint8_t> image) {
     if(start%4 || count>128 || table>image.size() || count*56>image.size()-table)
         throw std::runtime_error("invalid program table");
     Ppu cpu(64*1024*1024);
+    cpu.pages.clear();
     bool entry=false;
     std::vector<std::pair<U,U>> ranges;
     for(U i=0;i<count;i++) {
@@ -28,6 +29,7 @@ Ppu load_elf(std::span<const std::uint8_t> image) {
             throw std::runtime_error("invalid PT_LOAD segment");
         for(auto [a,b]:ranges)
             if(addr<b && addr+size>a) throw std::runtime_error("overlapping segments");
+        cpu.pages.map(addr,size,field(h+4,4)&7);
         ranges.emplace_back(addr,addr+size);
         std::copy_n(image.data()+pos,length,cpu.memory.data()+addr);
         if((field(h+4,4)&1) && start>=addr && start-addr+4<=length) entry=true;

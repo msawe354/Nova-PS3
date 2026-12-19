@@ -4,7 +4,7 @@ namespace nova {
 unsigned execute(Ppu& cpu,unsigned budget) {
     const Lv2 kernel;
     for(unsigned i=0;i<budget;i++) {
-        if(cpu.load(cpu.pc)==0x44000002) {
+        if(cpu.fetch(cpu.pc)==0x44000002) {
             auto status=kernel.dispatch(cpu);
             cpu.pc+=4;
             if(status) return *status;

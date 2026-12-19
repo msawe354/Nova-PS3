@@ -1,5 +1,8 @@
 #pragma once
+#include "memory/MemoryManager.hpp"
 #include <array>
+#include <bit>
+#include <cstring>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -14,27 +17,26 @@ struct Ppu {
     bool summary_overflow{};
     std::vector<std::uint8_t> memory;
 
-    explicit Ppu(std::size_t bytes) : memory(bytes) {}
+    MemoryManager pages;
+    explicit Ppu(std::size_t bytes) : memory(bytes),pages(bytes) {}
 
-    void check(Address a) const {
-        if (a > memory.size() || memory.size() - a < 4)
-            throw std::out_of_range("unmapped word");
-    }
-
-    Word load(Address a) const {
-        check(a);
-        Word w = 0;
-        for (unsigned i = 0; i < 4; ++i)
-            w = (w << 8) | memory[a + i];
+    Word read_word(Address a,MemoryManager::Access access) const {
+        pages.require(a,4,access);
+        Word w;
+        std::memcpy(&w,memory.data()+a,4);
+        if constexpr(std::endian::native==std::endian::little) w=std::byteswap(w);
         return w;
     }
-
-    void store(Address a, Word w) {
-        check(a);
-        for (unsigned i = 0; i < 4; ++i)
-            memory[a + i] = static_cast<std::uint8_t>(w >> (24 - 8*i));
+    Word fetch(Address a) const {
+        if(a&3) throw std::runtime_error("unaligned instruction");
+        return read_word(a,MemoryManager::Execute);
     }
-
+    Word load(Address a) const { return read_word(a,MemoryManager::Read); }
+    void store(Address a,Word w) {
+        pages.require(a,4,MemoryManager::Write);
+        if constexpr(std::endian::native==std::endian::little) w=std::byteswap(w);
+        std::memcpy(memory.data()+a,&w,4);
+    }
     void step();
 };
 }

@@ -3,7 +3,7 @@
 namespace nova {
 void Ppu::step() {
         if (pc & 3) throw std::runtime_error("unaligned instruction");
-        const Word op = load(pc);
+        const Word op = fetch(pc);
         const auto t = (op >> 21) & 31;
         const auto a = (op >> 16) & 31;
         const Address base = a ? gpr[a] : 0;
@@ -36,8 +36,7 @@ void Ppu::step() {
             if((op&2) || (update && (!a || (read && a==t))))
                 throw std::runtime_error("invalid DS form");
             Address ptr=base+static_cast<std::int16_t>(op&0xfffc);
-            check(ptr);
-            check(ptr+4);
+            pages.require(ptr,8,read?MemoryManager::Read:MemoryManager::Write);
             if(read) gpr[t]=(Address(load(ptr))<<32)|load(ptr+4);
             else { store(ptr,gpr[t]>>32); store(ptr+4,Word(gpr[t])); }
             if(update) gpr[a]=ptr;
