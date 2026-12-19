@@ -43,4 +43,44 @@ int main() {
     if(p.pc!=192 || p.gpr[2]!=512 || p.gpr[3]!=1 || p.gpr[4]!=2 || p.gpr[5]!=5) return 8;
     poll(p);
     if(!p.sysutil.pending.empty() || p.gpr[3]) return 9;
+    auto module=[&](unsigned id){p.gpr[3]=id; load(p); return p.gpr[3];};
+    if(module(0x16) || module(0x16)!=0x80012001) return 10;
+    auto invoke_np=[&](unsigned id,unsigned a=0,unsigned b=0) {
+        p.gpr[3]=a; p.gpr[4]=b;
+        nova::resolve_hle("sceNp",id)(p);
+        return p.gpr[3];
+    };
+    if(!invoke_np(0xa7bff757,128) || invoke_np(0xbd28fdbf,8192,4096) ||
+       invoke_np(0xa7bff757,128) || p.load(128)!=UINT32_MAX || invoke_np(0x4885aa18)) return 11;
+    if(module(0xf035)) return 12;
+    auto trophy=[&](unsigned id,unsigned a=0) {
+        p.gpr[3]=a; p.gpr[4]=p.gpr[5]=p.gpr[6]=0;
+        nova::resolve_hle("sceNpTrophy",id)(p);
+        return p.gpr[3];
+    };
+    if(trophy(0x39567781) || trophy(0x1c25470d,128) || !trophy(0xa7fabf4d)) return 13;
+    if(trophy(0x623cd2dc,p.load(128)) || !trophy(0x623cd2dc,p.load(128)) ||
+       trophy(0xa7fabf4d)) return 14;
+    if(module(0xa)) return 15;
+    p.gpr[3]=2048; p.gpr[4]=1; p.gpr[6]=4; p.gpr[7]=100; p.gpr[8]=1200; p.gpr[9]=1;
+    nova::resolve_hle("cellSpurs",0x95180230)(p);
+    if(p.gpr[3] || p.load(2056)!=4) return 16;
+    p.gpr[3]=2048; p.gpr[4]=512; p.gpr[5]=4;
+    nova::resolve_hle("cellSpurs",0x07529113)(p);
+    if(p.gpr[3] || p.load(2072)!=p.load(512)) return 17;
+    if(module(0x31)) return 18;
+    p.pc=0;
+    p.store(0,(48u<<26)|(1<<21)|128);
+    p.store(4,(54u<<26)|(1<<21)|144);
+    p.store(8,(50u<<26)|(2<<21)|144);
+    p.store(12,(52u<<26)|(2<<21)|152);
+    p.store(128,std::bit_cast<uint32_t>(1.1f));
+    for(int i=0;i<4;i++) p.step();
+    if(p.load(128)!=p.load(152)) return 19;
+    p.gpr[3]=0;
+    nova::resolve_hle("cellSysutilAvconfExt",0x83a3ce59)(p);
+    if(p.gpr[3]) return 20;
+    p.gpr[4]=160;
+    nova::resolve_hle("cellSysutilAvconfExt",0x655a0364)(p);
+    if(p.gpr[3] || p.load(160)!=p.load(128)) return 21;
 }

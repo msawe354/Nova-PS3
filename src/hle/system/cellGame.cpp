@@ -1,0 +1,61 @@
+#include "hle/HLEModule.hpp"
+#include <filesystem>
+#include <algorithm>
+
+namespace nova {
+namespace {
+constexpr uint32_t invalid=0x8002cb07,unavailable=0x8002cb04;
+void check(Ppu& p) {
+    auto& s=p.sysutil;
+    auto& r=p.gpr;
+    if(!s.disc || !s.game) {r[3]=unavailable;return;}
+    if(!r[3] || !r[4]) {r[3]=invalid;return;}
+    p.pages.require(r[3],4,MemoryManager::Write);
+    p.pages.require(r[4],4,MemoryManager::Write);
+    if(r[6]) p.pages.require(r[6],1,MemoryManager::Write);
+    if(r[5]) {
+        p.pages.require(r[5],12,MemoryManager::Write);
+        std::error_code ec;
+        auto space=std::filesystem::space(".",ec);
+        if(ec) {r[3]=unavailable; return;}
+        p.store(r[5],std::min<uint64_t>(INT32_MAX,space.available/1024));
+        p.store(r[5]+4,UINT32_MAX);
+        p.store(r[5]+8,0);
+    }
+    p.store(r[3],1); // disc
+    p.store(r[4],0); // no patch
+    if(r[6]) p.memory[r[6]]=0;
+    s.content_pending=true;
+    r[3]=0;
+}
+void permit(Ppu& p) {
+    auto& r=p.gpr;
+    if(!p.sysutil.content_pending) {r[3]=unavailable;return;}
+    constexpr char root[]="/dev_bdvd/PS3_GAME",user[]="/dev_bdvd/PS3_GAME/USRDIR";
+    if(!r[3] || !r[4]) {r[3]=invalid;return;}
+    p.pages.require(r[3],sizeof(root),MemoryManager::Write);
+    p.pages.require(r[4],sizeof(user),MemoryManager::Write);
+    std::memcpy(p.memory.data()+r[3],root,sizeof(root));
+    std::memcpy(p.memory.data()+r[4],user,sizeof(user));
+    p.sysutil.content_pending=false;
+    r[3]=0;
+}
+void param(Ppu& p) {
+    auto& r=p.gpr;
+    const auto& m=p.sysutil.metadata;
+    auto value=r[3]==0?&m.title:r[3]==100?&m.id:r[3]==106?&m.version:nullptr;
+    if(!value || !r[4] || value->size()>=r[5]) {r[3]=invalid;return;}
+    p.pages.require(r[4],value->size()+1,MemoryManager::Write);
+    std::memcpy(p.memory.data()+r[4],value->c_str(),value->size()+1);
+    r[3]=0;
+}
+}
+HostCall game_function(uint32_t nid) {
+    switch(nid) {
+    case 0xf52639ea: return check;
+    case 0x70acec67: return permit;
+    case 0x3a5d726a: return param;
+    default: return nullptr;
+    }
+}
+}

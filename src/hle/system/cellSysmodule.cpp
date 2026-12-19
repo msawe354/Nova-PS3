@@ -2,51 +2,90 @@
 namespace nova {
 HostCall sysutil_function(uint32_t nid);
 HostCall pad_function(uint32_t nid);
+HostCall gcm_function(uint32_t nid);
 HostCall audio_function(uint32_t nid);
+HostCall spurs_function(uint32_t nid);
+HostCall fs_function(uint32_t nid);
+HostCall np_function(uint32_t nid);
+HostCall trophy_function(uint32_t nid);
+HostCall game_function(uint32_t nid);
+HostCall video_function(uint32_t nid);
+std::shared_ptr<void> create_decoder(unsigned index);
 void release_audio(Ppu& p);
+namespace {
+constexpr uint32_t duplicate=0x80012001,unknown=0x80012002,unloaded=0x80012003;
+bool* flag(SysutilContext& s,uint64_t id) {
+    switch(id) {
+    case 0xa: return &s.spurs;
+    case 0xe: return &s.fs;
+    case 0x10: return &s.gcm.loaded;
+    case 0x11: return &s.audio.loaded;
+    case 0x15: return &s.loaded;
+    case 0x16: return &s.np.loaded;
+    case 0xf035: return &s.trophy.loaded;
+    case 0x3e: return &s.game;
+    case 0x31: return &s.avconf;
+    case 0x17: return &s.io;
+    default: return nullptr;
+    }
+}
+void unload(Ppu& p) {
+    auto& s=p.sysutil;
+    auto id=p.gpr[3];
+    auto loaded=flag(s,id);
+    if(!loaded || !*loaded) {p.gpr[3]=loaded?unloaded:unknown; return;}
+    *loaded=false;
+    switch(id) {
+    case 0xe: s.files.reset(); break;
+    case 0x10: s.gcm={}; break;
+    case 0x11: release_audio(p); break;
+    case 0x15: s.callbacks={}; s.pending.clear(); break;
+    case 0x16: s.np={}; break;
+    case 0xf035: s.trophy={}; break;
+    case 0x3e: s.content_pending=false; break;
+    case 0x17: s.ports=0; break;
+    }
+    p.gpr[3]=0;
+}
+}
 HostCall system_function(std::string_view name,uint32_t nid) {
+    if(name=="cellSysutilAvconfExt") return video_function(nid);
+    if(name=="cellGame") return game_function(nid);
+    if(name=="sceNpTrophy") return trophy_function(nid);
+    if(name=="sceNp") return np_function(nid);
+    if(name=="cellFs") return fs_function(nid);
+    if(name=="cellSpurs") return spurs_function(nid);
+    if(name=="cellGcmSys") return gcm_function(nid);
     if(name=="cellAudio") return audio_function(nid);
     if(name=="cellSysutil") return sysutil_function(nid);
     if(name=="cellIo") return pad_function(nid);
     if(name!="cellSysmodule") return nullptr;
     if(nid==0x32267a31) return [](Ppu& p) {
-        if(p.gpr[3]==0x11) {
-            p.gpr[3]=p.sysutil.audio.loaded?0x80012002:0;
-            p.sysutil.audio.loaded=true;
+        auto id=p.gpr[3];
+        if(id==0x24 || id==0x25) {
+            auto& decoder=p.sysutil.video[id-0x24];
+            if(decoder) {p.gpr[3]=duplicate;return;}
+            decoder=create_decoder(id-0x24);
+            p.gpr[3]=0;
             return;
         }
-        if(p.gpr[3]==0x17) {
-            p.gpr[3]=p.sysutil.io?0x80012002:0;
-            p.sysutil.io=true;
-            return;
-        }
-        if(p.gpr[3]!=0x15) throw std::runtime_error("unimplemented system module "+std::to_string(p.gpr[3]));
-        p.gpr[3]=p.sysutil.loaded?0x80012002:0;
-        p.sysutil.loaded=true;
+        auto loaded=flag(p.sysutil,p.gpr[3]);
+        if(!loaded) throw std::runtime_error("unimplemented system module "+std::to_string(p.gpr[3]));
+        p.gpr[3]=*loaded?duplicate:0;
+        *loaded=true;
     };
     if(nid==0x5a59e258) return [](Ppu& p) {
-        if(p.gpr[3]==0x11) { p.gpr[3]=p.sysutil.audio.loaded?0:0x80012003; return; }
-        if(p.gpr[3]==0x17) { p.gpr[3]=p.sysutil.io?0:0x80012003; return; }
-        p.gpr[3]=p.gpr[3]!=0x15?0x80012001:p.sysutil.loaded?0:0x80012003;
+        auto id=p.gpr[3];
+        if(id==0x24 || id==0x25) {p.gpr[3]=p.sysutil.video[id-0x24]?0:unloaded;return;}
+        auto loaded=flag(p.sysutil,p.gpr[3]);
+        p.gpr[3]=!loaded?unknown:*loaded?0:unloaded;
     };
     if(nid==0x112a5ee9) return [](Ppu& p) {
-        if(p.gpr[3]==0x11) {
-            p.gpr[3]=p.sysutil.audio.loaded?0:0x80012003;
-            release_audio(p);
-            p.sysutil.audio.loaded=false;
-            return;
-        }
-        if(p.gpr[3]==0x17) {
-            p.gpr[3]=p.sysutil.io?0:0x80012003;
-            p.sysutil.io=false;
-            p.sysutil.ports=0;
-            return;
-        }
-        if(p.gpr[3]!=0x15) {p.gpr[3]=0x80012001;return;}
-        p.gpr[3]=p.sysutil.loaded?0:0x80012003;
-        p.sysutil.loaded=false;
-        p.sysutil.callbacks={};
-        p.sysutil.pending.clear();
+        auto id=p.gpr[3];
+        if(id!=0x24 && id!=0x25) return unload(p);
+        auto& decoder=p.sysutil.video[id-0x24];
+        p.gpr[3]=decoder?0:unloaded;
+        decoder.reset();
     };
     return nullptr;
 }

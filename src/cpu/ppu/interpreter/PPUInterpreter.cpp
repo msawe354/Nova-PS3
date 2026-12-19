@@ -17,6 +17,23 @@ void Ppu::step() {
         };
         auto record=[&](Address x){ compare(0,int64_t(x),int64_t(0)); };
         switch (op >> 26) {
+        case 48: case 49: case 50: case 51:
+        case 52: case 53: case 54: case 55: {
+            const auto primary=op>>26;
+            bool update=primary&1,wide=primary&2,write=primary&4;
+            if(update && !a) throw std::runtime_error("invalid floating point update");
+            auto addr=base+imm;
+            pages.require(addr,wide?8:4,write?MemoryManager::Write:MemoryManager::Read);
+            if(write && wide) {
+                auto bits=std::bit_cast<uint64_t>(fpr[t]);
+                store(addr,bits>>32);
+                store(addr+4,Word(bits));
+            } else if(write) store(addr,std::bit_cast<Word>(float(fpr[t])));
+            else if(wide) fpr[t]=std::bit_cast<double>((Address(load(addr))<<32)|load(addr+4));
+            else fpr[t]=std::bit_cast<float>(load(addr));
+            if(update) gpr[a]=addr;
+            break;
+        }
         case 10:
             if(t&2) throw std::runtime_error("reserved cmpli");
             compare(t>>2,(t&1)?gpr[a]:Address(Word(gpr[a])),Address(op&65535));

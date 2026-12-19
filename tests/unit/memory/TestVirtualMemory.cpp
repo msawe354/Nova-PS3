@@ -23,4 +23,17 @@ int main() {
     if(call(349,ptr) || !call(349,ptr)) return 5;
     if(cpu.pages.allows(ptr,1,nova::MemoryManager::Read)) return 6;
     if(call(348,65536) || cpu.load(ptr)!=0) return 7;
+    auto reserve=[&](uint64_t size,uint64_t align,unsigned out=64) {
+        auto& r=cpu.gpr;
+        r[11]=330; r[3]=size; r[4]=0x400; r[5]=align; r[6]=out;
+        kernel.dispatch(cpu);
+        return r[3];
+    };
+    auto free=cpu.pages.available();
+    if(!reserve(1,0) || !reserve(0x20000000,0,4095) || !kernel.reservations.empty()) return 11;
+    if(reserve(0x20000000,0) || cpu.load(64)!=0x30000000) return 12;
+    if(cpu.pages.available()!=free || cpu.pages.allows(cpu.load(64),1,nova::MemoryManager::Read)) return 13;
+    if(reserve(0x10000000,0x20000000) || cpu.load(64)!=0x60000000) return 14;
+    if(!reserve(0x90000000,0) || call(331,0x30000000) || !call(331,0x30000000)) return 15;
+    if(reserve(0x20000000,0) || cpu.load(64)!=0x30000000) return 16;
 }

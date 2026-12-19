@@ -21,9 +21,10 @@ static std::vector<std::uint8_t> read_file(const std::filesystem::path& path,siz
 
 int boot(const std::filesystem::path& path,bool disc,bool inspect,std::ostream& log) {
     auto executable=path;
+    SFOMetadata info;
     if(disc) {
         Bdvd mount(path);
-        auto info=parse_sfo(read_file(mount.resolve("/dev_bdvd/PS3_GAME/PARAM.SFO"),1<<20));
+        info=parse_sfo(read_file(mount.resolve("/dev_bdvd/PS3_GAME/PARAM.SFO"),1<<20));
         log<<info.id<<" | "<<info.title<<" | "<<info.version<<'\n';
         executable=mount.resolve("/dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN");
     }
@@ -46,6 +47,8 @@ int boot(const std::filesystem::path& path,bool disc,bool inspect,std::ostream& 
     }
     HybridModuleManager modules;
     auto cpu=load_elf(bytes,&modules);
+    if(disc) cpu.sysutil.disc=std::make_shared<Bdvd>(path);
+    cpu.sysutil.metadata=std::move(info);
     if(inspect) { log<<"ELF entry "<<cpu.pc<<'\n'; return 0; }
     log<<"PPU entry 0x"<<std::hex<<cpu.pc<<" TOC 0x"<<cpu.gpr[2]<<std::dec<<std::endl;
     unsigned result;

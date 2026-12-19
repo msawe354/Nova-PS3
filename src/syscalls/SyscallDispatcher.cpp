@@ -1,9 +1,19 @@
 #include "kernel/LV2Kernel.hpp"
 
 namespace nova {
-std::optional<unsigned> Lv2::dispatch(Ppu& cpu) const {
+uint32_t disc_call(Ppu&,uint32_t);
+std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
         auto& r=cpu.gpr;
         switch(r[11]) {
+        case 330: case 331:
+            r[3]=mapper_call(cpu);
+            return {};
+        case 169: case 160: case 161: case 163:
+            r[3]=spu_call(cpu);
+            return {};
+        case 801: case 802: case 804: case 818:
+            r[3]=disc_call(cpu,r[11]);
+            return {};
         case 147: r[3]=79800000; return {};
         case 1: r[3]=pid; return {}; // process_getpid
         case 3: return unsigned(r[3]); // process_exit

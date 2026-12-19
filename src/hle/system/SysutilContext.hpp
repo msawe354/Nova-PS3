@@ -1,8 +1,13 @@
 #pragma once
+#include "rsx/RSXMemory.hpp"
+#include "loader/sfo/SFOMetadata.hpp"
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <memory>
 namespace nova {
+class Bdvd;
+struct DiscFileTable;
 struct AudioContext {
     struct Port {
         uint32_t base{},channels{},blocks{},bytes{};
@@ -12,6 +17,25 @@ struct AudioContext {
     std::array<Port,8> ports{};
 };
 struct SysutilContext {
+    bool avconf{};
+    float gamma=1.f;
+    std::array<std::shared_ptr<void>,2> video;
+    bool game{},content_pending{};
+    SFOMetadata metadata;
+    struct TrophyService {
+        bool loaded{},initialized{};
+        std::array<uint32_t,16> handles{};
+        uint32_t serial{};
+    } trophy;
+    struct NetworkPlatform {
+        bool loaded{};
+        uint64_t pool{},bytes{};
+    } np;
+    bool fs{};
+    std::shared_ptr<const Bdvd> disc;
+    std::shared_ptr<DiscFileTable> files;
+    bool spurs{};
+    rsx::IoMap gcm;
     AudioContext audio;
     bool loaded=false;
     bool io=false;
