@@ -1,9 +1,27 @@
 #include "ppu.hpp"
+#include "elf.hpp"
 #include "io/bdvd.hpp"
 #include <string_view>
 #include <iostream>
 
 int main(int argc, char** argv) {
+    if(argc==3 && std::string_view(argv[1])=="--elf") {
+        try {
+            std::ifstream f(argv[2],std::ios::binary|std::ios::ate);
+            auto length=f.tellg();
+            if(length<64 || length>64*1024*1024) throw std::runtime_error("invalid ELF file size");
+            std::vector<std::uint8_t> bytes(length);
+            if(!f.seekg(0).read(reinterpret_cast<char*>(bytes.data()),length))
+                throw std::runtime_error("cannot read ELF");
+            auto cpu=nova::load_elf(bytes);
+            auto result=nova::execute(cpu,1000000);
+            std::cout<<"PPU exit: "<<result<<"\n";
+            return 0;
+        } catch(const std::exception& e) {
+            std::cerr<<e.what()<<'\n';
+            return 1;
+        }
+    }
     if(argc==3 && std::string_view(argv[1])=="--disc") {
         try {
             nova::Bdvd disc(argv[2]);
