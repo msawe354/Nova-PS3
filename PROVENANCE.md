@@ -84,3 +84,8 @@ and single-threaded synchronization still require hardware validation.
   comparison has been performed. The tests cover dispatch and lifecycle only.
   See the Linux [Cell MFC definitions](https://github.com/torvalds/linux/blob/v5.10/arch/powerpc/include/asm/spu.h)
   for command identifiers and the public [SPURS exports](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libspurs/exports.h).
+- File metadata uses the public PSL1GHT [file ABI](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/lv2/sysfs.h),
+  [export identifiers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libsysfs/exports.h)
+  and [LV2 numbers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/file.h).
+  User IDs, permissions and block sizes are virtual. All three timestamps use the
+  last modification time.

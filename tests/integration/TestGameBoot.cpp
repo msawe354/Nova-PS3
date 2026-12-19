@@ -38,6 +38,18 @@ int main() {
        std::strcmp(reinterpret_cast<char*>(cpu.memory.data()+800),"TEST00001")) return 10;
     std::strcpy(reinterpret_cast<char*>(cpu.memory.data()+64),"/dev_bdvd/PS3_GAME/PARAM.SFO");
     auto& r=cpu.gpr;
+    auto stat=[&](const char* path,unsigned out=1536) {
+        std::strcpy(reinterpret_cast<char*>(cpu.memory.data()+64),path);
+        r[3]=64; r[4]=out;
+        nova::resolve_hle("sys_fs",0x7de6dced)(cpu);
+        return r[3];
+    };
+    cpu.store(1588,0xfeedface);
+    if(stat("/dev_bdvd/PS3_GAME/") || cpu.load(1536)!=0040555) return 15;
+    if(stat("/dev_bdvd/../PARAM.SFO")!=0x80010006 || stat("/dev_bdvd/absent")!=0x80010006) return 16;
+    if(stat("/dev_bdvd/PS3_GAME/PARAM.SFO",4045)!=0x8001000d) return 17;
+    if(stat("/dev_bdvd/PS3_GAME/PARAM.SFO") || cpu.load(1536)!=0100444 ||
+       cpu.load(1576)!=data.size() || cpu.load(1584)!=2048 || cpu.load(1588)!=0xfeedface) return 18;
     r[3]=64; r[4]=0; r[5]=128;
     nova::resolve_hle("cellFs",0x718bf5f8)(cpu);
     if(r[3]) return 3;
@@ -47,6 +59,7 @@ int main() {
         kernel.dispatch(cpu);
         return r[3];
     };
+    if(call(809,1664,0) || std::memcmp(cpu.memory.data()+1536,cpu.memory.data()+1664,52)) return 19;
     if(call(818,-4,2) || cpu.load(148)!=data.size()-4) return 4;
     if(!call(802,4095,8) || call(802,256,8) || cpu.load(148)!=4) return 5;
     if(std::memcmp(cpu.memory.data()+256,data.data()+data.size()-4,4)) return 6;
@@ -55,12 +68,25 @@ int main() {
     cpu.store(1024,0x41424300);
     r[3]=1024;mount(cpu);
     if(r[3] || std::strcmp(reinterpret_cast<char*>(cpu.memory.data()+1056),"/dev_hdd1/cache")) return 11;
-    std::strcpy(reinterpret_cast<char*>(cpu.memory.data()+64),"/dev_hdd1/cache/data.bin");
+    auto mkdir=[&](const char* path) {
+        std::strcpy(reinterpret_cast<char*>(cpu.memory.data()+64),path);
+        r[3]=64; r[4]=0700;
+        nova::resolve_hle("sys_fs",0xba901fe6)(cpu);
+        return r[3];
+    };
+    if(mkdir("/dev_hdd1/cache/dir/child")!=0x80010006 || mkdir("/dev_hdd1/cache/dir") ||
+       mkdir("/dev_hdd1/cache/dir")!=0x80010014 || !mkdir("/dev_hdd1/cache/..") ||
+       stat("/dev_hdd1/cache/dir") || cpu.load(1536)!=0040700) return 22;
+    std::strcpy(reinterpret_cast<char*>(cpu.memory.data()+64),"/dev_hdd1/cache/dir/data.bin");
     r[3]=64;r[4]=0x202;r[5]=128;
     nova::resolve_hle("cellFs",0x718bf5f8)(cpu);
     if(r[3] || call(803,1024,4) || cpu.load(148)!=4) return 12;
+    if(stat("/dev_hdd1/cache/dir/data.bin") || cpu.load(1576)!=4 || cpu.load(1584)!=4096 ||
+       call(809,1664,0) || std::memcmp(cpu.memory.data()+1536,cpu.memory.data()+1664,52)) return 20;
     r[3]=1024;mount(cpu);
     if(r[3]!=1 || call(818,0,0) || call(802,256,8) || cpu.load(256)!=0x41424300) return 13;
     nova::resolve_hle("cellSysutil",0x744c1544)(cpu);
     if(r[3] || !call(802,256,8)) return 14;
+    if(!call(809,1664,0) || stat("/dev_hdd1/cache/dir/data.bin")!=0x80010006 ||
+       stat("/dev_hdd1/cache/dir")!=0x80010006) return 21;
 }

@@ -15,7 +15,8 @@ public:
             throw std::runtime_error("not a PS3 game directory");
     }
 
-    std::filesystem::path resolve(std::string_view name) const {
+    std::filesystem::path resolve(std::string_view name, bool allow_directory=false) const {
+        if(allow_directory && (name=="/dev_bdvd" || name=="/dev_bdvd/")) return root;
         constexpr std::string_view prefix="/dev_bdvd/";
         if(!name.starts_with(prefix)) throw std::invalid_argument("unmounted path");
         name.remove_prefix(prefix.size());
@@ -29,7 +30,8 @@ public:
         }
         path=std::filesystem::canonical(path);
         auto rel=path.lexically_relative(root);
-        if(rel.empty() || *rel.begin()==".." || !std::filesystem::is_regular_file(path))
+        if(rel.empty() || *rel.begin()==".." || (!std::filesystem::is_regular_file(path) &&
+           !(allow_directory && std::filesystem::is_directory(path))))
             throw std::invalid_argument("outside disc");
         return path;
     }

@@ -54,7 +54,7 @@ HostCall system_function(std::string_view name,uint32_t nid) {
     if(name=="cellGame") return game_function(nid);
     if(name=="sceNpTrophy") return trophy_function(nid);
     if(name=="sceNp") return np_function(nid);
-    if(name=="cellFs") return fs_function(nid);
+    if(name=="cellFs" || name=="sys_fs") return fs_function(nid);
     if(name=="cellSpurs") return spurs_function(nid);
     if(name=="cellGcmSys") return gcm_function(nid);
     if(name=="cellAudio") return audio_function(nid);
