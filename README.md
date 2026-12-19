@@ -9,7 +9,21 @@
 
 </div>
 
-## Первый запуск
+## Windows · Лаунчер RU / EN
+
+1. Запусти `build-launcher.cmd` на Windows x64 с .NET Framework 4.8.
+2. Распакуй [RPCS3](https://rpcs3.net/download) в `build/engine`, чтобы там лежал `rpcs3.exe`.
+3. Открой `build/NovaPS3.exe`. Кнопка **Прошивка** позволяет установить [PS3UPDAT.PUP от Sony](https://www.playstation.com/en-us/support/hardware/ps3/system-software/).
+4. Выбери папку своего диска с подкаталогом `PS3_GAME`. После установки прошивки нажми **Играть**.
+
+**EN** switches the launcher to English. Use **Firmware** to install the PUP,
+then **Game folder** to select a disc dump and **Play** to start RPCS3.
+Language and last folder are saved locally in `build/nova.local`.
+
+Лаунчер запускает отдельный процесс RPCS3. Проверить чтение дисков можно
+без эмулятора командой `pwsh -File tests/disc.ps1`.
+
+## Собственное ядро NOVA · Тестовая программа
 
 NOVA исполняет короткую программу из четырёх машинных команд PowerPC.
 Она складывает 40 и 2, записывает результат в память по адресу 0x80
@@ -39,7 +53,7 @@ ctest --test-dir build --output-on-failure
 3. Добавить SPU и вывод первого кадра через RSX/Vulkan.
 4. Проверить God of War III и Grand Theft Auto V на воспроизводимых сценах.
 
-Игры пока не запускаются. Первая цель — 30 FPS при 720p, следующая — 60 FPS
+Ядро NOVA пока не запускает игры. Первая цель — 30 FPS при 720p, следующая — 60 FPS
 с сохранением скорости игры. Измерений пока нет.
 
 Исходный код написан для NOVA. Проект не связан с Sony или командой RPCS3.
