@@ -17,6 +17,7 @@ int main() {
     if(!call(348,65536)) return 3;
     if(call(352,64) || cpu.load(68)) return 9;
     auto ptr=cpu.load(128);
+    if(cpu.pages.release(ptr)) return 10;
     cpu.store(ptr,127);
     if(cpu.pages.allows(ptr,4,nova::MemoryManager::Execute)) return 4;
     if(call(349,ptr) || !call(349,ptr)) return 5;

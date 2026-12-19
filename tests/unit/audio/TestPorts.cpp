@@ -1,4 +1,5 @@
 #include "hle/HLEModule.hpp"
+#include "kernel/LV2Kernel.hpp"
 
 int main() {
     nova::Ppu p(10*65536);
@@ -29,6 +30,10 @@ int main() {
     if(p.load(base) || p.load(516)!=1 || p.load(524)!=2 || p.load(532)!=8 ||
        p.load(536)!=16384 || pcm!=base+128) return 7;
     p.store(pcm,123);
+    p.gpr[11]=349;
+    p.gpr[3]=base;
+    nova::Lv2{}.dispatch(p);
+    if(p.gpr[3]!=0x80010002 || p.load(pcm)!=123 || p.pages.available()!=65536) return 14;
     if(call(close) || !call(close) || !call(config,0,512)) return 8;
     if(call(open,256,128) || call(config,0,512) || p.load(p.load(540))) return 9;
     if(call(0xca5ac370) || p.pages.available()!=free) return 10;

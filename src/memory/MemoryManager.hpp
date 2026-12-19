@@ -30,7 +30,8 @@ public:
     void require(uint64_t addr,uint64_t len,Access access) const {
         if(!allows(addr,len,access)) throw std::out_of_range("guest memory access denied");
     }
-    uint32_t allocate(uint64_t bytes,uint32_t alignment);
+    enum class Owner { Runtime, Guest };
+    uint32_t allocate(uint64_t bytes,uint32_t alignment,Owner owner=Owner::Runtime);
     uint32_t available() const {
         uint32_t freeBytes=0;
         for(size_t addr=65536;addr+65536<=size;addr+=65536) {
@@ -40,9 +41,10 @@ public:
         }
         return freeBytes;
     }
-    bool release(uint64_t start);
+    bool release(uint64_t start,Owner owner=Owner::Runtime);
 private:
-    std::map<uint32_t,uint32_t> allocations;
+    struct Allocation { uint32_t bytes; Owner owner; };
+    std::map<uint32_t,Allocation> allocations;
     size_t size;
     std::vector<uint8_t> rights;
     void bounds(uint64_t addr,uint64_t len) const {
