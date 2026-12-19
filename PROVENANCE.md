@@ -1,0 +1,30 @@
+# Provenance and isolation
+
+Earlier development included inspection of RPCS3 sources (CLI handling,
+SPU opcode declarations and the repository layout) and use of a separate
+RPCS3 runtime. The existing history is not certified clean-room work.
+The earlier emulator and its firmware are not build inputs or runtime
+dependencies of the standalone package.
+
+## Independent implementation procedure
+
+1. Record the public architecture reference, revision and relevant section
+   or an original black-box test case for each new hardware behavior.
+2. Keep source inspection separate from implementation. Supply independent
+   implementers only with reviewed behavior descriptions and original tests.
+3. Track prior exposure. Require independent reimplementation and review of
+   affected modules before labeling any component clean-room.
+4. Test with generated inputs. Keep firmware, game data, local paths and
+   proprietary binaries out of commits.
+
+## Standalone changes
+
+- ELF parser and PPU harness use hand-built test data in tests/elf.cpp.
+  This is a limited direct-entry test ABI.
+- Vulkan diagnostic uses Khronos Vulkan-Headers 1.3.290 and
+  @webgpu/glslang 0.0.15 as build dependencies. The compute shader
+  follows the project's earlier texture test. It is not an independent
+  validation of RSX hardware behavior.
+- The Windows library uses .NET Framework and local disc metadata only.
+  No contact with another emulator is needed.
+- Independent review of the existing Cell implementation remains pending.
