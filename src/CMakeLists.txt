@@ -11,3 +11,4 @@ set_target_properties(nova PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_D
 if(MINGW)
     target_link_options(nova PRIVATE -static)
 endif()
+add_subdirectory(jit)
