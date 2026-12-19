@@ -2,11 +2,13 @@
 #include "core/Emulator.hpp"
 #include "kernel/LV2Kernel.hpp"
 namespace nova {
-unsigned execute(Ppu& cpu,unsigned budget) {
+unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) {
     const Lv2 kernel;
     JITManager jit;
     while(budget) {
-        if(auto n=jit.run(cpu,budget)) { budget-=n; continue; }
+        if(modules && !modules->empty()) {
+            if(modules->invoke(cpu)) { --budget; continue; }
+        } else if(auto n=jit.run(cpu,budget)) { budget-=n; continue; }
         --budget;
         if(cpu.fetch(cpu.pc)==0x44000002) {
             auto status=kernel.dispatch(cpu);

@@ -1,7 +1,7 @@
 #include "loader/elf/ELFLoader.hpp"
 
 namespace nova {
-Ppu load_elf(std::span<const std::uint8_t> image) {
+Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) {
     using U=std::uint64_t;
     auto field=[&](U off,unsigned bytes) {
         if(off>image.size() || bytes>image.size()-off) throw std::runtime_error("truncated ELF");
@@ -35,6 +35,17 @@ Ppu load_elf(std::span<const std::uint8_t> image) {
         if((field(h+4,4)&1) && start>=addr && start-addr+4<=length) entry=true;
     }
     if(!entry) throw std::runtime_error("entry outside executable segment");
+    if(modules) {
+        HybridModuleManager staged;
+        for(U i=0;i<count;++i) {
+            U h=table+i*56;
+            if(field(h,4)!=0x60000002) continue;
+            U addr=field(h+16,8);
+            if(addr>UINT32_MAX || field(h+40,8)<32) throw std::runtime_error("PRX parameter range");
+            staged.read_parameters(cpu,addr);
+        }
+        *modules=std::move(staged);
+    }
     cpu.pc=start;
     return cpu;
 }

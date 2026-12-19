@@ -12,3 +12,6 @@ if(MINGW)
     target_link_options(nova PRIVATE -static)
 endif()
 add_subdirectory(jit)
+
+add_subdirectory(hle)
+add_subdirectory(lle)

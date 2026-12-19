@@ -1,0 +1,18 @@
+#pragma once
+#include "hle/HLEModule.hpp"
+#include <map>
+#include <string>
+namespace nova {
+class HybridModuleManager {
+    struct Guest { uint32_t entry,toc; };
+    using Key=std::pair<std::string,uint32_t>;
+    std::map<Key,Guest> exports;
+    std::map<uint64_t,Key> imports;
+public:
+    void read_parameters(const Ppu& cpu,uint32_t param);
+    void add_export(std::string module,uint32_t nid,uint32_t entry,uint32_t toc);
+    void bind(uint32_t stub,std::string module,uint32_t nid);
+    bool invoke(Ppu& cpu) const;
+    bool empty() const { return imports.empty(); }
+};
+}

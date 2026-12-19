@@ -35,9 +35,10 @@ int boot(const std::filesystem::path& path,bool disc,bool inspect,std::ostream& 
         if(self.encrypted) return 4;
         bytes=self.unpack();
     }
-    auto cpu=load_elf(bytes);
+    HybridModuleManager modules;
+    auto cpu=load_elf(bytes,&modules);
     if(inspect) { log<<"ELF entry "<<cpu.pc<<'\n'; return 0; }
-    auto result=execute(cpu,1000000);
+    auto result=execute(cpu,1000000,&modules);
     log<<"PPU exit: "<<result<<'\n';
     return 0;
 }
