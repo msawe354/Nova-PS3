@@ -1,0 +1,26 @@
+#pragma once
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string_view>
+
+namespace nova {
+enum class Mode { Launcher, Help, Auto, Boot, Inspect, Executable };
+struct CommandLineOptions {
+    Mode mode;
+    std::filesystem::path input;
+};
+inline constexpr std::string_view usage =
+    "NOVA PS3\n"
+#ifdef _WIN32
+    "  nova               Open the game library\n"
+#endif
+    "  nova PATH          Boot a disc directory or run an ELF/SELF file\n"
+    "  nova --boot DIR    Boot a directory containing PS3_GAME\n"
+    "  nova --disc DIR    Inspect a disc without running it\n"
+    "  nova --elf FILE    Run an ELF/SELF file\n"
+    "  nova --help        Show this help\n";
+
+using Arguments = std::span<std::filesystem::path::value_type* const>;
+std::optional<CommandLineOptions> parse_command_line(Arguments args);
+}

@@ -15,13 +15,19 @@ the NOVA Vulkan diagnostic.
 
 ```powershell
 ./build-native.ps1
-./build/NOVA/NovaPS3.exe
+./build/NOVA/nova.exe
 ```
 
 Скрипт проверяет SHA-256 архивов Vulkan-Headers и glslang, собирает два
 исполняемых файла C++ и лаунчер, выполняет проверки PPU и Vulkan.
 Папку `build/NOVA` можно переносить целиком. Файл `nova.local` содержит
 локальные пути библиотеки. Не публикуй его.
+
+Без аргументов `nova.exe` открывает двуязычную библиотеку `NovaPS3.exe` из своей папки.
+Для прямого запуска перетащи папку диска или файл ELF/SELF на `nova.exe`.
+В командной строке доступны `--boot DIR`, `--disc DIR`, `--elf FILE` и `--help`.
+Относительные пути считаются от папки, из которой вызвана команда.
+В Windows CMake собирает библиотеку игр вместе с ядром при наличии .NET Framework csc.
 
 | Управление | Назначение |
 | --- | --- |
@@ -37,8 +43,8 @@ the NOVA Vulkan diagnostic.
 cmake -S . -B build -G Ninja
 cmake --build build
 ctest --test-dir build --output-on-failure
-./build/NOVA/nova.exe --elf build/nova-demo.elf
-./build/NOVA/nova.exe --elf build/nova-demo.self
+./build/nova.exe --elf build/nova-demo.elf
+./build/nova.exe --elf build/nova-demo.self
 ```
 
 Тест генерирует ELF с прямой точкой входа. Программа складывает 40 и 2,
