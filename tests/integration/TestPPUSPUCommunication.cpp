@@ -1,5 +1,5 @@
-#include "ppu.hpp"
-#include "cell/spu.hpp"
+#include "cpu/ppu/PPU.hpp"
+#include "spu/SPU.hpp"
 
 int main() {
     nova::Ppu p(512);

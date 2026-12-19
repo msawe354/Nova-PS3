@@ -5,7 +5,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <array>
-#include "fifo.hpp"
+#include "rsx/fifo/FIFOParser.hpp"
 #include <chrono>
 #include <algorithm>
 

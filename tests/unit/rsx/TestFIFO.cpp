@@ -1,4 +1,4 @@
-#include "rsx/fifo.hpp"
+#include "rsx/fifo/FIFOParser.hpp"
 int main() {
     auto cpu=nova::rsx::clear_program();
     unsigned calls=0, color=0;

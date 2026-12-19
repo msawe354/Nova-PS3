@@ -1,12 +1,7 @@
-#pragma once
-#include "ppu.hpp"
-#include <optional>
-#include <string>
+#include "kernel/LV2Kernel.hpp"
 
 namespace nova {
-struct Lv2 {
-    std::uint32_t pid=1;
-    std::optional<unsigned> dispatch(Ppu& cpu) const {
+std::optional<unsigned> Lv2::dispatch(Ppu& cpu) const {
         auto& r=cpu.gpr;
         switch(r[11]) {
         case 1: r[3]=pid; return {}; // process_getpid
@@ -16,5 +11,5 @@ struct Lv2 {
         }
         throw std::runtime_error("unsupported LV2 syscall "+std::to_string(r[11]));
     }
-};
+
 }

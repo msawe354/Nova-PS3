@@ -1,5 +1,5 @@
 #pragma once
-#include "../ppu.hpp"
+#include "cpu/ppu/PPU.hpp"
 #include <stdexcept>
 
 namespace nova::rsx {

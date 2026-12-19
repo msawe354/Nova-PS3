@@ -1,4 +1,4 @@
-#include "ppu.hpp"
+#include "cpu/ppu/PPU.hpp"
 #include <iostream>
 #define CHECK(expr) do { if (!(expr)) { std::cerr << #expr << '\n'; return 1; } } while (0)
 

@@ -7,3 +7,7 @@
 *.rap
 *.self
 *.bin
+/userdata/
+/firmware/
+*.elf
+nova.local

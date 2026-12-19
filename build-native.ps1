@@ -16,8 +16,10 @@ Get-BuildArchive 'https://codeload.github.com/KhronosGroup/Vulkan-Headers/zip/re
 Get-BuildArchive 'https://registry.npmjs.org/@webgpu/glslang/-/glslang-0.0.15.tgz' 'glslang.tgz' '7B193E085256435213B281D4782154EBBDF2C1EF1C8CB1D38CF75D8BE82D97F8'
 Invoke-BuildStep node @('tools/shader.cjs','../build/deps/package/dist/node-devel/glslang.js')
 Copy-Item build/texture.spv build/NOVA/
-Invoke-BuildStep g++ @('-std=c++23','-static','-O2','src/main.cpp','-o','build/NOVA/nova.exe')
-Invoke-BuildStep g++ @('-std=c++23','-static','-I','build/deps/Vulkan-Headers-1.3.290/include','src/rsx/vulkan.cpp','-o','build/NOVA/NovaVulkan.exe')
+Invoke-BuildStep cmake @('-S','.','-B','build/release','-G','Ninja','-DCMAKE_BUILD_TYPE=Release','-DCMAKE_CXX_COMPILER=g++')
+Invoke-BuildStep cmake @('--build','build/release','--target','nova','--parallel','2')
+Copy-Item build/release/nova.exe build/NOVA/
+Invoke-BuildStep g++ @('-std=c++23','-static','-Isrc','src/cpu/ppu/interpreter/PPUInterpreter.cpp','-I','build/deps/Vulkan-Headers-1.3.290/include','src/gpu/vulkan/VulkanDiagnostics.cpp','-o','build/NOVA/NovaVulkan.exe')
 Invoke-BuildStep ./build-launcher.cmd @()
 Push-Location build/NOVA
 try {

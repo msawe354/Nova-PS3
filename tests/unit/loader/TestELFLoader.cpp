@@ -1,5 +1,5 @@
-#include "elf.hpp"
-#include "self.hpp"
+#include "loader/elf/ELFLoader.hpp"
+#include "loader/self/SELFHeader.hpp"
 #include <fstream>
 
 int main() {

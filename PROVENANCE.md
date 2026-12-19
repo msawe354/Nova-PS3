@@ -19,7 +19,7 @@ dependencies of the standalone package.
 
 ## Standalone changes
 
-- ELF parser and PPU harness use hand-built test data in tests/elf.cpp.
+- ELF parser and PPU harness use hand-built test data in tests/unit/loader/TestELFLoader.cpp.
   This is a limited direct-entry test ABI.
 - Vulkan diagnostic uses Khronos Vulkan-Headers 1.3.290 and
   @webgpu/glslang 0.0.15 as build dependencies. The compute shader

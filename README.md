@@ -6,9 +6,11 @@ NOVA runs a small subset of static PPC64 test programs in ELF and plain SELF.
 Encrypted retail executables cannot boot. The launcher only starts the local NOVA core and
 the NOVA Vulkan diagnostic.
 
+[Архитектура и тесты](docs/architecture/overview.md) · [План реализации](ROADMAP.md)
+
 ## Сборка для Windows x64
 
-Нужны PowerShell 7, MinGW-w64 с C++23, Node.js, tar, .NET Framework 4.8 и драйвер Vulkan.
+Нужны PowerShell 7, MinGW-w64 с C++23, CMake 3.20+, Ninja, Node.js, tar, .NET Framework 4.8 и драйвер Vulkan.
 
 ```powershell
 ./build-native.ps1
