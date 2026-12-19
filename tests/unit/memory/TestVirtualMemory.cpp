@@ -1,10 +1,27 @@
 #include "kernel/LV2Kernel.hpp"
+#include "hle/HLEModule.hpp"
 int main() {
     nova::Ppu cpu(3*65536);
     cpu.pages.clear();
     cpu.pages.map(0,4096,6);
     cpu.pages.map(65536,16,5);
     nova::Lv2 kernel;
+    cpu.gpr[11]=47; cpu.gpr[3]=1; cpu.gpr[4]=750;
+    kernel.dispatch(cpu);
+    if(cpu.gpr[3]) return 28;
+    cpu.gpr[11]=48; cpu.gpr[3]=1; cpu.gpr[4]=128;
+    kernel.dispatch(cpu);
+    if(cpu.gpr[3] || cpu.load(128)!=750) return 29;
+    cpu.gpr[11]=145; cpu.gpr[3]=128; cpu.gpr[4]=136;
+    kernel.dispatch(cpu);
+    if(cpu.gpr[3] || !cpu.load(132) || cpu.load(136) || cpu.load(140)>=1000000000) return 25;
+    cpu.store(128,123);
+    cpu.gpr[3]=128; cpu.gpr[4]=4092;
+    kernel.dispatch(cpu);
+    if(!cpu.gpr[3] || cpu.load(128)!=123) return 26;
+    cpu.gpr[11]=144; cpu.gpr[3]=128; cpu.gpr[4]=132;
+    kernel.dispatch(cpu);
+    if(cpu.gpr[3] || int32_t(cpu.load(128))>840 || int32_t(cpu.load(128))< -720) return 27;
     auto call=[&](unsigned nr,unsigned a,unsigned out=128) {
         auto& r=cpu.gpr;
         r[11]=nr; r[3]=a; r[4]=0x200; r[5]=out;
@@ -30,10 +47,37 @@ int main() {
         return r[3];
     };
     auto free=cpu.pages.available();
-    if(!reserve(1,0) || !reserve(0x20000000,0,4095) || !kernel.reservations.empty()) return 11;
+    if(!reserve(1,0) || !reserve(0x20000000,0,4095) || !cpu.vm.reservations.empty()) return 11;
     if(reserve(0x20000000,0) || cpu.load(64)!=0x30000000) return 12;
     if(cpu.pages.available()!=free || cpu.pages.allows(cpu.load(64),1,nova::MemoryManager::Read)) return 13;
     if(reserve(0x10000000,0x20000000) || cpu.load(64)!=0x60000000) return 14;
     if(!reserve(0x90000000,0) || call(331,0x30000000) || !call(331,0x30000000)) return 15;
     if(reserve(0x20000000,0) || cpu.load(64)!=0x30000000) return 16;
+    nova::Ppu guest(4<<20);
+    guest.pages.clear();
+    guest.pages.map(0,65536,7);
+    auto& r=guest.gpr;
+    r[11]=330; r[3]=0x20000000; r[4]=0x400; r[6]=128;
+    kernel.dispatch(guest);
+    auto base=guest.load(128);
+    auto invoke=[&](uint32_t nid,uint64_t a,uint64_t b=0,uint64_t c=0) {
+        r[3]=a; r[4]=b; r[5]=c;
+        nova::resolve_hle("sysPrxForUser",nid)(guest);
+        return r[3];
+    };
+    auto before=guest.pages.available();
+    if(invoke(0xb257540b,1<<20,0x400,132)) return 17;
+    auto id=guest.load(132);
+    if(invoke(0xdc578057,base,id,0x40000) || !invoke(0x409ad939,id)) return 18;
+    guest.store(base,0xabcdef12);
+    nova::Spu s;
+    s.transfer(nova::Spu::Dma::Get,guest,base,0,16);
+    if(s.word(0)!=0xabcdef12 || guest.pages.allows(1<<20,4,nova::MemoryManager::Read)) return 19;
+    r[11]=331; r[3]=base; kernel.dispatch(guest);
+    if(!r[3] || invoke(0x4643ba6e,base,136) || guest.load(136)!=id) return 20;
+    try {guest.load(base);return 21;} catch(const std::out_of_range&) {}
+    if(invoke(0xdc578057,base+(1<<20),id,0x80000) || guest.load(base+(1<<20))!=0xabcdef12) return 22;
+    try {guest.store(base+(1<<20),0);return 24;} catch(const std::out_of_range&) {}
+    if(invoke(0x4643ba6e,base+(1<<20),136) || invoke(0x409ad939,id) ||
+       guest.pages.available()!=before) return 23;
 }

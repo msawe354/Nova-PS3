@@ -8,7 +8,7 @@ uint32_t MemoryManager::allocate(uint64_t bytes,uint32_t alignment,Owner owner) 
         while(i<end && rights[i]==0) ++i;
         if(i!=end) { addr=(i*page/alignment)*alignment; continue; }
         allocations.emplace(addr,Allocation{uint32_t(bytes),owner});
-        map(addr,bytes,Read|Write);
+        map(addr,bytes,owner==Owner::Mapper?0:Read|Write);
         return static_cast<uint32_t>(addr);
     }
     return 0;

@@ -59,3 +59,22 @@ for [sysmodule](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysmod
 and [audio](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/audio/audio.h).
 TestStartup and TestPorts use synthetic memory. Port limits, guest errors
 and single-threaded synchronization still require hardware validation.
+
+## Memory, SPU and RSX
+
+- The public PSL1GHT headers document [memory flags and syscall numbers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/memory.h),
+  [raw SPU offsets](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/spu.h),
+  [GCM interfaces](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h)
+  and [NV40 channel masks](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h).
+- Numeric SPU opcode fields were checked against the
+  [Linux SPU opcode table](https://github.com/torvalds/linux/blob/v5.10/arch/powerpc/xmon/spu-insns.h).
+  Tests construct their own instruction streams. Raw SPU scheduling is cooperative.
+- [Game content declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/game.h)
+  informed the disc metadata interface. Local HLE object layouts, error values
+  and the memory budget are provisional. No firmware or game files are distributed.
+- VMX operand encodings were checked against the
+  [LLVM PowerPC instruction definitions](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Target/PowerPC/PPCInstrAltivec.td).
+  TestPPUVector exercises big-endian lane order and overlapping source and destination registers.
+- SPURS group calls and sizes follow public [SPURS declarations](https://github.com/ps3dev/PSL1GHT/tree/master/ppu/include/spurs).
+  The synthetic worker test directly supplies SPU instructions. It does not exercise
+  a commercial taskset. The bootstrap priority and exit handler order are provisional.

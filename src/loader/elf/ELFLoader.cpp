@@ -15,9 +15,9 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
     const U start=field(24,8), table=field(32,8), count=field(56,2);
     if(start%4 || count>128 || table>image.size() || count*56>image.size()-table)
         throw std::runtime_error("invalid program table");
-    Ppu cpu(64*1024*1024);
-    cpu.pages.clear();
     const bool descriptor=field(7,1)==0x66;
+    Ppu cpu((descriptor?256u:64u)*1024*1024);
+    cpu.pages.clear();
     bool entry=false;
     std::vector<std::pair<U,U>> code;
     std::vector<std::pair<U,U>> ranges;

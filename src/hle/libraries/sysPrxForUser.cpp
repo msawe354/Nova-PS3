@@ -3,6 +3,17 @@
 #include <chrono>
 namespace nova {
 namespace {
+void at_exit(Ppu& p) {
+    auto descriptor=p.gpr[3];
+    if(!descriptor || descriptor>UINT32_MAX || p.exit_handlers.size()>=256) {
+        p.gpr[3]=UINT64_MAX;
+        return;
+    }
+    p.translate(descriptor,8,MemoryManager::Read);
+    p.fetch(p.load(descriptor));
+    p.exit_handlers.push_back(uint32_t(descriptor));
+    p.gpr[3]=0;
+}
 constexpr uint32_t free_owner=0xffffffff, dead=0xfffffffe;
 void create(Ppu& c) {
     auto p=c.gpr[3],attr=c.gpr[4];
@@ -44,14 +55,20 @@ void time_us(Ppu& c) {
 }
 }
 HostCall resolve_user(uint32_t nid) {
+    extern HostCall mapper_function(uint32_t);
     switch(nid) {
+    case 0x2c847572: case 0x96328741: return at_exit;
+    case 0x68b9b011: return [](Ppu& p) {
+        auto offset=p.translate(p.gpr[3],p.gpr[5],MemoryManager::Write);
+        std::fill_n(p.memory.data()+offset,p.gpr[5],uint8_t(p.gpr[4]));
+    };
     case 0x2f85c0ef: return create;
     case 0x1573dc3f: return mutex_op<1>;
     case 0x1bc200f4: return mutex_op<2>;
     case 0xc3476d0c: return mutex_op<0>;
     case 0x350d454e: return thread_id;
     case 0x8461e528: case 0xa6966469: return time_us;
-    default: return nullptr;
+    default: return mapper_function(nid);
     }
 }
 void initialize_tls(Ppu& cpu) {

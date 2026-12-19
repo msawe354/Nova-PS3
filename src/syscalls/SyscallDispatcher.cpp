@@ -1,10 +1,34 @@
 #include "kernel/LV2Kernel.hpp"
+#include "scheduler/guest/SpursScheduler.hpp"
 
 namespace nova {
 uint32_t disc_call(Ppu&,uint32_t);
+uint32_t current_time(Ppu&);
+uint32_t local_timezone(Ppu&);
 std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
         auto& r=cpu.gpr;
         switch(r[11]) {
+        case 190: {
+            auto& scheduler=cpu.sysutil.scheduler;
+            auto worker=scheduler?scheduler->find(r[3]):nullptr;
+            r[3]=!worker?0x80010005:worker->spu.send(uint32_t(r[4]))?0:0x8001000a;
+            return {};
+        }
+        case 47: case 48: {
+            if(r[3]!=1) { r[3]=0x80010005; return {}; }
+            if(r[11]==47) {
+                if(r[4]>3071) {r[3]=0x80010002;return {};}
+                main_priority=uint32_t(r[4]);
+            } else {
+                if(!r[4]) {r[3]=0x8001000d;return {};}
+                try {cpu.store(r[4],main_priority);}
+                catch(const std::out_of_range&) {r[3]=0x8001000d;return {};}
+            }
+            r[3]=0;
+            return {};
+        }
+        case 145: r[3]=current_time(cpu); return {};
+        case 144: r[3]=local_timezone(cpu); return {};
         case 330: case 331:
             r[3]=mapper_call(cpu);
             return {};

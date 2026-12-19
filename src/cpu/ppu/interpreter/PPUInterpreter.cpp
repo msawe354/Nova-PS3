@@ -1,5 +1,8 @@
 #include "cpu/ppu/PPU.hpp"
 #include "timing/Timebase.hpp"
+#include "FloatingPointInstructions.hpp"
+#include "cpu/ppu/vmx/VMXInterpreter.hpp"
+#include <atomic>
 
 namespace nova {
 void Ppu::step() {
@@ -16,14 +19,26 @@ void Ppu::step() {
             cr=(cr&~(15u<<shift))|(flags<<shift);
         };
         auto record=[&](Address x){ compare(0,int64_t(x),int64_t(0)); };
+        auto sum=[&](Address x,Address y,bool increment) {
+            Address value=x+y+Address(increment);
+            carry=value<x || (increment && value==x);
+            return value;
+        };
         switch (op >> 26) {
+        case 4: vmx::execute(vr,op,cr); break;
+        case 59: case 63: floating_point(*this,op); break;
+        case 8: gpr[t]=sum(~gpr[a],imm,true); break;
+        case 12: case 13:
+            gpr[t]=sum(gpr[a],imm,false);
+            if(op>>26==13) record(gpr[t]);
+            break;
         case 48: case 49: case 50: case 51:
         case 52: case 53: case 54: case 55: {
             const auto primary=op>>26;
             bool update=primary&1,wide=primary&2,write=primary&4;
             if(update && !a) throw std::runtime_error("invalid floating point update");
             auto addr=base+imm;
-            pages.require(addr,wide?8:4,write?MemoryManager::Write:MemoryManager::Read);
+            translate(addr,wide?8:4,write?MemoryManager::Write:MemoryManager::Read);
             if(write && wide) {
                 auto bits=std::bit_cast<uint64_t>(fpr[t]);
                 store(addr,bits>>32);
@@ -85,12 +100,12 @@ void Ppu::step() {
                 throw std::runtime_error("bad update");
             auto ptr=base+imm;
             if(primary==38 || primary==44) {
-                pages.require(ptr,width,MemoryManager::Write);
-                if(width==2) memory[ptr]=gpr[t]>>8;
-                memory[ptr+width-1]=gpr[t];
+                auto offset=translate(ptr,width,MemoryManager::Write);
+                if(width==2) memory[offset]=gpr[t]>>8;
+                memory[offset+width-1]=gpr[t];
             } else {
-                pages.require(ptr,width,MemoryManager::Read);
-                Word value=width==1?memory[ptr]:(memory[ptr]<<8)|memory[ptr+1];
+                auto offset=translate(ptr,width,MemoryManager::Read);
+                Word value=width==1?memory[offset]:(memory[offset]<<8)|memory[offset+1];
                 gpr[t]=primary==42?Address(int16_t(value)):value;
             }
             if(update) gpr[a]=ptr;
@@ -98,8 +113,100 @@ void Ppu::step() {
         }
         case 31: {
             const auto b=(op>>11)&31;
-            if(op&1) throw std::runtime_error("record form unsupported");
+            auto xo=(op>>1)&1023;
+            if(xo==9 || xo==73 || xo==75) {
+                auto lhs=gpr[a],rhs=gpr[b];
+                if(xo==75) {
+                    auto product=int64_t(int32_t(lhs))*int32_t(rhs);
+                    gpr[t]=product>>32;
+                } else {
+                    auto lo=Address(Word(lhs))*Word(rhs);
+                    auto mid=(lhs>>32)*Word(rhs)+(lo>>32);
+                    auto cross=Address(Word(lhs))*(rhs>>32)+Word(mid);
+                    auto hi=(lhs>>32)*(rhs>>32)+(mid>>32)+(cross>>32);
+                    if(xo==73) {
+                        if(lhs>>63) hi-=rhs;
+                        if(rhs>>63) hi-=lhs;
+                    }
+                    gpr[t]=hi;
+                }
+                if(op&1) record(gpr[t]);
+                break;
+            }
+            if(xo==457 || xo==459 || xo==489 || xo==491) {
+                bool word=xo&2;
+                auto x=word?Address(Word(gpr[a])):gpr[a];
+                auto y=word?Address(Word(gpr[b])):gpr[b];
+                if(!y) throw std::runtime_error("PPU division by zero");
+                if(xo&32) {
+                    auto lhs=word?int64_t(int32_t(x)):int64_t(x);
+                    auto rhs=word?int64_t(int32_t(y)):int64_t(y);
+                    if(lhs==(word?INT32_MIN:INT64_MIN) && rhs==-1)
+                        throw std::runtime_error("PPU signed division overflow");
+                    gpr[t]=lhs/rhs;
+                } else gpr[t]=x/y;
+                if(op&1) record(gpr[t]);
+                break;
+            }
+            if(xo==824 || xo==792 || xo==794 || xo==826 || xo==827) {
+                bool word=xo==824 || xo==792;
+                auto shift=xo==824?b:xo==792?(gpr[b]&63):xo==794?(gpr[b]&127):b+32*(xo&1);
+                int64_t value=word?int64_t(int32_t(gpr[t])):int64_t(gpr[t]);
+                carry=value<0 && (shift>=64 || (Address(value)&((Address(1)<<shift)-1))!=0);
+                gpr[a]=value>>(shift>63?63:shift);
+                if(op&1) record(gpr[a]);
+                break;
+            }
+            if(xo==10 || xo==138 || xo==202 || xo==234 ||
+               xo==8 || xo==136 || xo==200 || xo==232) {
+                auto x=(xo&2)?gpr[a]:~gpr[a];
+                auto y=xo>=232?UINT64_MAX:xo>=200?0:gpr[b];
+                gpr[t]=sum(x,y,xo==8 || (xo>=136 && carry));
+                if(op&1) record(gpr[t]);
+                break;
+            }
+            bool result_t=xo==233 || xo==235 || xo==11 || xo==104 || xo==266 || xo==40;
+            bool result_a=xo==24 || xo==536 || xo==27 || xo==539 || xo==124 || xo==60 ||
+                xo==26 || xo==58 || xo==986 || xo==922 || xo==954 || xo==444 || xo==316 ||
+                xo==28 || xo==284 || xo==412 || xo==476;
+            if((op&1) && !result_a && !result_t) throw std::runtime_error("record form unsupported");
             switch((op>>1)&1023) {
+            case 854: // eieio
+            case 598: // sync
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                break;
+            case 6: case 38: {
+                auto delta=(base+gpr[b])&15;
+                for(unsigned i=0;i<16;i++) vr[t][i]=i+(xo==6?delta:16-delta);
+                break;
+            }
+            case 103: case 359: case 231: case 487: {
+                bool write=xo&128;
+                auto addr=translate((base+gpr[b])&~Address(15),16,
+                    write?MemoryManager::Write:MemoryManager::Read);
+                if(write) std::memcpy(memory.data()+addr,vr[t].data(),16);
+                else std::memcpy(vr[t].data(),memory.data()+addr,16);
+                break;
+            }
+            case 7: case 39: case 71: case 135: case 167: case 199: {
+                auto width=1u<<((xo>>5)&3);
+                bool write=xo&128;
+                auto ea=(base+gpr[b])&~Address(width-1);
+                auto addr=translate(ea,width,write?MemoryManager::Write:MemoryManager::Read);
+                auto lane=vr[t].data()+(ea&15);
+                if(write) std::memcpy(memory.data()+addr,lane,width);
+                else std::memcpy(lane,memory.data()+addr,width);
+                break;
+            }
+            case 983: store(base+gpr[b],Word(std::bit_cast<uint64_t>(fpr[t]))); break;
+            case 4: { // tw
+                Word lhs=gpr[a],rhs=gpr[b];
+                if(((t&16) && int32_t(lhs)<int32_t(rhs)) ||
+                   ((t&8) && int32_t(lhs)>int32_t(rhs)) ||
+                   ((t&4) && lhs==rhs) || ((t&2) && lhs<rhs) || ((t&1) && lhs>rhs))
+                    throw std::runtime_error("guest PPU trap (tw)");
+                break;
+            }
             case 246: case 278: { // optional store/load cache hints
                 auto addr=base+gpr[b];
 #if defined(__GNUC__)
@@ -112,21 +219,21 @@ void Ppu::step() {
             }
             case 1014: {
                 auto addr=(base+gpr[b])&~Address(127);
-                pages.require(addr,128,MemoryManager::Write);
+                addr=translate(addr,128,MemoryManager::Write);
                 std::fill_n(memory.data()+addr,128,0);
                 break;
             }
             case 87: case 215: {
                 auto addr=base+gpr[b];
                 bool read=((op>>1)&1023)==87;
-                pages.require(addr,1,read?MemoryManager::Read:MemoryManager::Write);
+                addr=translate(addr,1,read?MemoryManager::Read:MemoryManager::Write);
                 if(read) gpr[t]=memory[addr]; else memory[addr]=gpr[t];
                 break;
             }
             case 21: case 149: {
                 auto addr=base+gpr[b];
                 bool read=((op>>1)&1023)==21;
-                pages.require(addr,8,read?MemoryManager::Read:MemoryManager::Write);
+                translate(addr,8,read?MemoryManager::Read:MemoryManager::Write);
                 if(read) gpr[t]=Address(load(addr))<<32|load(addr+4);
                 else { store(addr,gpr[t]>>32); store(addr+4,gpr[t]); }
                 break;
@@ -152,6 +259,9 @@ void Ppu::step() {
             case 27: gpr[a]=(gpr[b]&64)?0:gpr[t]<<(gpr[b]&63); break;
             case 539: gpr[a]=(gpr[b]&64)?0:gpr[t]>>(gpr[b]&63); break;
             case 124: gpr[a]=~(gpr[t]|gpr[b]); break;
+            case 284: gpr[a]=~(gpr[t]^gpr[b]); break;
+            case 412: gpr[a]=gpr[t]|~gpr[b]; break;
+            case 476: gpr[a]=~(gpr[t]&gpr[b]); break;
             case 60: gpr[a]=gpr[t]&~gpr[b]; break;
             case 26: gpr[a]=std::countl_zero(Word(gpr[t])); break;
             case 58: gpr[a]=std::countl_zero(gpr[t]); break;
@@ -182,6 +292,7 @@ void Ppu::step() {
             }
             default: throw std::runtime_error("unsupported X form");
             }
+            if(op&1) record(gpr[result_t?t:a]);
             break;
         }
         case 58: case 62: { // ld, ldu, std, stdu
@@ -189,7 +300,7 @@ void Ppu::step() {
             if((op&2) || (update && (!a || (read && a==t))))
                 throw std::runtime_error("invalid DS form");
             Address ptr=base+static_cast<std::int16_t>(op&0xfffc);
-            pages.require(ptr,8,read?MemoryManager::Read:MemoryManager::Write);
+            translate(ptr,8,read?MemoryManager::Read:MemoryManager::Write);
             if(read) gpr[t]=(Address(load(ptr))<<32)|load(ptr+4);
             else { store(ptr,gpr[t]>>32); store(ptr+4,Word(gpr[t])); }
             if(update) gpr[a]=ptr;
@@ -209,6 +320,15 @@ void Ppu::step() {
         case 19: { // bclr, bcctr
             const bool indirect = (op >> 26) == 19;
             const auto xo = (op >> 1) & 1023;
+            if(indirect && xo==150) { // isync
+                std::atomic_thread_fence(std::memory_order_acquire);
+                break;
+            }
+            if(indirect && xo==0 && !(op&0x0063f801u)) { // mcrf
+                auto bits=(cr>>(28-a))&15u;
+                cr=(cr&~(15u<<(28-t)))|(bits<<(28-t));
+                break;
+            }
             if(indirect && xo!=16 && xo!=528) {
                 bool x=cr&(0x80000000u>>a),y=cr&(0x80000000u>>((op>>11)&31)),v;
                 switch(xo) {

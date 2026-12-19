@@ -9,6 +9,8 @@ void HybridModuleManager::bind(uint32_t stub,std::string module,uint32_t nid) {
         throw std::runtime_error("invalid or duplicate import");
 }
 bool HybridModuleManager::invoke(Ppu& cpu) const {
+    if(imports.empty() || cpu.pc<imports.begin()->first || cpu.pc>imports.rbegin()->first)
+        return false;
     auto i=imports.find(cpu.pc);
     if(i==imports.end()) return false;
     cpu.fetch(cpu.pc);

@@ -34,6 +34,7 @@ void unload(Ppu& p) {
     auto id=p.gpr[3];
     auto loaded=flag(s,id);
     if(!loaded || !*loaded) {p.gpr[3]=loaded?unloaded:unknown; return;}
+    if(id==0xa && s.scheduler) {p.gpr[3]=0x80012004;return;}
     *loaded=false;
     switch(id) {
     case 0xe: s.files.reset(); break;

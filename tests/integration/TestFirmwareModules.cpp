@@ -4,6 +4,23 @@
 
 int main() {
     using namespace nova;
+    {
+        Ppu p(256);
+        p.store(0,0x39600003); // process_exit
+        p.store(4,0x44000002);
+        p.store(32,0x90400080); // stw r2,128(0)
+        p.store(36,0x4e800020);
+        auto add=resolve_hle("sysPrxForUser",0x2c847572);
+        for(unsigned descriptor:{64,72}) {
+            p.store(descriptor,32);
+            p.store(descriptor+4,descriptor);
+            p.gpr[3]=descriptor;
+            add(p);
+            if(p.gpr[3]) return 6;
+        }
+        p.gpr[3]=7;
+        if(execute(p,6)!=7 || p.load(128)!=64 || !p.exit_handlers.empty()) return 7;
+    }
     Ppu image(1024);
     image.store(0,0x7f454c46);
     image.store(4,0x02020100);

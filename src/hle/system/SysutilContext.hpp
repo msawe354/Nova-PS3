@@ -8,6 +8,7 @@
 namespace nova {
 class Bdvd;
 struct DiscFileTable;
+struct SpursScheduler;
 struct AudioContext {
     struct Port {
         uint32_t base{},channels{},blocks{},bytes{};
@@ -35,6 +36,7 @@ struct SysutilContext {
     std::shared_ptr<const Bdvd> disc;
     std::shared_ptr<DiscFileTable> files;
     bool spurs{};
+    std::shared_ptr<SpursScheduler> scheduler;
     rsx::IoMap gcm;
     AudioContext audio;
     bool loaded=false;

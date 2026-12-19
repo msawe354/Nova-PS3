@@ -5,23 +5,23 @@ namespace nova {
 namespace {
 void copy(Ppu& p) {
     auto d=p.gpr[3],s=p.gpr[4],n=p.gpr[5];
-    p.pages.require(s,n,MemoryManager::Read);
-    p.pages.require(d,n,MemoryManager::Write);
+    s=p.translate(s,n,MemoryManager::Read);
+    d=p.translate(d,n,MemoryManager::Write);
     if(n) std::memmove(p.memory.data()+d,p.memory.data()+s,n);
 }
 void compare(Ppu& p) {
     auto a=p.gpr[3],b=p.gpr[4],n=p.gpr[5];
-    p.pages.require(a,n,MemoryManager::Read);
-    p.pages.require(b,n,MemoryManager::Read);
+    a=p.translate(a,n,MemoryManager::Read);
+    b=p.translate(b,n,MemoryManager::Read);
     int result=n?std::memcmp(p.memory.data()+a,p.memory.data()+b,n):0;
     p.gpr[3]=(result>0)-(result<0);
 }
 void length(Ppu& p) {
     auto start=p.gpr[3],addr=start;
     for(;;) {
-        p.pages.require(addr,1,MemoryManager::Read);
-        auto n=std::min<uint64_t>(p.memory.size()-addr,MemoryManager::page-addr%MemoryManager::page);
-        auto ptr=p.memory.data()+addr;
+        auto offset=p.translate(addr,1,MemoryManager::Read);
+        auto n=std::min<uint64_t>(p.memory.size()-offset,MemoryManager::page-offset%MemoryManager::page);
+        auto ptr=p.memory.data()+offset;
         if(auto end=static_cast<const uint8_t*>(std::memchr(ptr,0,n))) {
             p.gpr[3]=addr-start+(end-ptr);
             return;

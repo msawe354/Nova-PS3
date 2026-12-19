@@ -1,0 +1,31 @@
+#include "cpu/ppu/PPU.hpp"
+#include "cpu/ppu/vmx/VMXInterpreter.hpp"
+int main() {
+    nova::Ppu p(256);
+    auto step=[&](unsigned op) {p.store(p.pc,op); p.step();};
+    auto x=[&](unsigned code,unsigned t,unsigned b) {
+        step((31u<<26)|(t<<21)|(b<<11)|(code<<1));
+    };
+    auto v=[&](unsigned code,unsigned t,unsigned a,unsigned b) {
+        step((4u<<26)|(t<<21)|(a<<16)|(b<<11)|code);
+    };
+    for(unsigned i=0;i<32;++i) p.memory[128+i]=i;
+    p.gpr[1]=133; p.gpr[2]=144; p.gpr[3]=176;
+    x(103,1,1); x(359,2,2); x(6,3,1);
+    v(43|(3<<6),1,1,2);
+    x(231,1,3);
+    for(unsigned i=0;i<16;++i) if(p.memory[176+i]!=5+i) return 1;
+    v(908,2,31,0);
+    v(128,1,1,2);
+    if(nova::vmx::lane(p.vr[1],0,4)!=0x05060707) return 2;
+    v(1220,1,1,1);
+    v(1030,4,1,1);
+    if((p.cr&0xf0)!=0x80 || p.vr[4][5]!=255) return 3;
+    v(1030,4,1,2);
+    if((p.cr&0xf0)!=0x20) return 4;
+    x(71,1,1);
+    if(nova::vmx::lane(p.vr[1],4,4)!=0x04050607) return 5;
+    v(140,2,1,2);
+    if(nova::vmx::lane(p.vr[2],8,4)!=0x04050607 ||
+       nova::vmx::lane(p.vr[2],12,4)!=UINT32_MAX) return 6;
+}

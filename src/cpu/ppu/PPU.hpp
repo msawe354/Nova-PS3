@@ -1,5 +1,6 @@
 #pragma once
 #include "memory/MemoryManager.hpp"
+#include "memory/virtual/VirtualAddressSpace.hpp"
 #include "memory/mmio/MMIORegion.hpp"
 #include "hle/system/SysutilContext.hpp"
 #include <array>
@@ -15,13 +16,22 @@ struct Ppu {
     using Address = std::uint64_t;
     std::array<Address, 32> gpr{};
     std::array<double,32> fpr{};
+    std::array<std::array<uint8_t,16>,32> vr{};
     Address pc{}, lr{}, ctr{};
     struct { Address source{},initialized{},size{},thread_pointer{}; } tls;
     Word cr{};
-    bool summary_overflow{};
+    std::vector<Word> exit_handlers;
+    bool summary_overflow{},carry{};
     std::vector<std::uint8_t> memory;
 
     MemoryManager pages;
+    VirtualAddressSpace vm;
+    Address translate(Address a,Address n,MemoryManager::Access access) const {
+        if(a>=0x30000000 && access!=MemoryManager::Execute)
+            return vm.physical(a,n,access==MemoryManager::Write);
+        pages.require(a,n,access);
+        return a;
+    }
     SysutilContext sysutil;
     std::array<std::shared_ptr<MMIORegion>,5> raw_spu{};
     MMIORegion& raw_device(Address a) const {
@@ -33,7 +43,7 @@ struct Ppu {
     explicit Ppu(std::size_t bytes) : memory(bytes),pages(bytes) {}
 
     Word read_word(Address a,MemoryManager::Access access) const {
-        pages.require(a,4,access);
+        a=translate(a,4,access);
         Word w;
         std::memcpy(&w,memory.data()+a,4);
         if constexpr(std::endian::native==std::endian::little) w=std::byteswap(w);
@@ -49,7 +59,7 @@ struct Ppu {
     }
     void store(Address a,Word w) {
         if(a>=0xe0000000ull) return raw_device(a).write(a&0xfffff,w);
-        pages.require(a,4,MemoryManager::Write);
+        a=translate(a,4,MemoryManager::Write);
         if constexpr(std::endian::native==std::endian::little) w=std::byteswap(w);
         std::memcpy(memory.data()+a,&w,4);
     }
