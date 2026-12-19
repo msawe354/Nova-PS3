@@ -15,7 +15,45 @@ uint32_t init_attr(Ppu& p) {
     p.store(addr+24,8);
     return 0;
 }
-uint32_t create(Ppu& p) {
+// Legacy tasksets supply their argument and eight SPU priorities explicitly.
+uint32_t legacy_attr(Ppu& p) {
+    const auto& r=p.gpr;
+    if(!r[3] || !r[7]) return nullptr_error;
+    if(r[3]&7) return alignment;
+    if(r[4]!=1 || !r[8] || r[8]>8) return invalid;
+    std::array<uint8_t,8> priority;
+    auto src=p.translate(r[7],priority.size(),MemoryManager::Read);
+    std::copy_n(p.memory.data()+src,priority.size(),priority.begin());
+    if(std::ranges::any_of(priority,[](auto v){return v>15;})) return invalid;
+    auto dst=p.translate(r[3],40,MemoryManager::Write);
+    std::fill_n(p.memory.data()+dst,40,0);
+    p.store(r[3],1);
+    p.store(r[3]+4,r[5]);
+    p.store(r[3]+8,r[6]>>32);
+    p.store(r[3]+12,r[6]);
+    std::copy(priority.begin(),priority.end(),p.memory.data()+dst+16);
+    p.store(r[3]+24,r[8]);
+    return 0;
+}
+bool taskset_name(Ppu& p,uint64_t ptr,std::string& name) {
+    if(!ptr || ptr>UINT32_MAX) return false;
+    for(unsigned i=0;i<256;++i) {
+        auto c=p.memory[p.translate(ptr+i,1,MemoryManager::Read)];
+        if(!c) return true;
+        name.push_back(char(c));
+    }
+    return false;
+}
+uint32_t set_name(Ppu& p) {
+    auto attr=p.gpr[3],name=p.gpr[4];
+    if(!attr || !name) return nullptr_error;
+    if(attr&7) return alignment;
+    std::string value;
+    if(p.load(attr)!=1 || !taskset_name(p,name,value)) return invalid;
+    p.store(attr+28,name);
+    return 0;
+}
+uint32_t create(Ppu& p,uint32_t revision) {
     auto group=p.gpr[3],addr=p.gpr[4],attr=p.gpr[5];
     if(!group || !addr || !attr) return nullptr_error;
     if((addr&127) || (attr&7)) return alignment;
@@ -24,11 +62,12 @@ uint32_t create(Ppu& p) {
     auto& g=scheduler->groups.at(group);
     auto src=p.translate(attr,40,MemoryManager::Read);
     auto dst=p.translate(addr,128,MemoryManager::Write);
-    if(p.load(attr) || g.tasksets.size()>=16) return invalid;
+    if(p.load(attr)!=revision || g.tasksets.size()>=16) return invalid;
     for(auto& [base,owner]:scheduler->groups) {
         if((addr>=base && addr<base+4096ull) || owner.tasksets.contains(addr)) return invalid;
     }
     SpursScheduler::Group::Taskset ts;
+    if(revision && p.load(attr+28) && !taskset_name(p,p.load(attr+28),ts.name)) return invalid;
     ts.argument=(uint64_t(p.load(attr+8))<<32)|p.load(attr+12);
     std::copy_n(p.memory.data()+src+16,8,ts.priorities.begin());
     ts.contention=p.load(attr+24);
@@ -55,7 +94,10 @@ HostCall taskset_function(uint32_t nid) {
         p.gpr[3]=invalid;
     };
     if(nid==0xc2acdf43) return [](Ppu& p){p.gpr[3]=init_attr(p);};
-    if(nid==0x4a6465e3) return [](Ppu& p){p.gpr[3]=create(p);};
+    if(nid==0x4a6465e3) return [](Ppu& p){p.gpr[3]=create(p,0);};
+    if(nid==0x16394a4e) return [](Ppu& p){p.gpr[3]=legacy_attr(p);};
+    if(nid==0x652b70e2) return [](Ppu& p){p.gpr[3]=set_name(p);};
+    if(nid==0xc10931cb) return [](Ppu& p){p.gpr[3]=create(p,1);};
     return nullptr;
 }
 }

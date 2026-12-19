@@ -3,7 +3,8 @@
 **Experimental Cell interpreter · Vulkan compute · Windows library in English and Russian**
 
 NOVA runs a small subset of static PPC64 test programs in ELF and plain SELF.
-BCES00510 reached early PPU startup in a local test. No game frames yet.
+BCES00510 reached SPURS taskset setup in a local test. Boot currently stops at
+`cellSpursEventFlagInitialize` (NID `0x5ef96465`). No game frames yet.
 The launcher only starts the local NOVA core and
 the NOVA Vulkan diagnostic.
 

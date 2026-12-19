@@ -93,3 +93,6 @@ and single-threaded synchronization still require hardware validation.
   and [export identifiers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libsysgame/exports.h).
   The directory lifecycle and missing-data response are provisional. No persistent
   HDD install, temporary directory rename or PARAM.SFO serialization is provided.
+- The legacy SPURS taskset attributes use an experimental prefix shared between
+  the initializer, name setter and creation HLE calls. Tests verify argument,
+  name, priority and contention transfer. The layout has no hardware validation.

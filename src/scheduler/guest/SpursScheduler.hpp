@@ -15,6 +15,7 @@ struct SpursScheduler {
     };
     struct Group {
         struct Taskset {
+            std::string name;
             uint64_t argument{};
             std::array<uint8_t,8> priorities{};
             uint32_t contention{};

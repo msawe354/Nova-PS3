@@ -28,6 +28,27 @@ int main() {
     nova::resolve_hle("cellSpurs",0x1ebcf459)(p);
     if(r[3]) return 12;
     auto& scheduler=*p.sysutil.scheduler;
+    auto legacy=[&](unsigned contention) {
+        r[3]=1536; r[4]=1; r[5]=0x310000; r[6]=0x1122334455667788ull;
+        r[7]=1800; r[8]=contention;
+        nova::resolve_hle("cellSpurs",0x16394a4e)(p);
+        return r[3];
+    };
+    p.store(1800,0x10000000);
+    if(!legacy(1) || p.load(1536)) return 22;
+    p.store(1800,0x01030000);
+    if(!legacy(9) || legacy(2) || !call(0x4a6465e3,8192,1536)) return 23;
+    p.store(1816,0x50505500);
+    r[3]=1536; r[4]=1816;
+    nova::resolve_hle("cellSpurs",0x652b70e2)(p);
+    if(r[3] || call(0xc10931cb,8192,1536)) return 26;
+    p.store(1816,0);
+    const auto& ts=scheduler.groups.at(4096).tasksets.at(8192);
+    if(ts.name!="PPU" || ts.argument!=0x1122334455667788ull ||
+       ts.priorities[1]!=3 || ts.contention!=2) return 24;
+    r[3]=8192;
+    nova::resolve_hle("cellSpurs",0x1ebcf459)(p);
+    if(r[3]) return 25;
     auto* w=scheduler.find(p.load(256));
     if(!w) return 5;
     p.store(0,(0xdu<<21)|(29<<7)|3);
