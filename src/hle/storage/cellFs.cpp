@@ -1,12 +1,50 @@
 #include "hle/HLEModule.hpp"
 #include "filesystem/devices/DevBDVD.hpp"
 #include <algorithm>
+#include <optional>
 
 namespace nova {
 struct DiscFileTable {
-    struct File { std::ifstream stream; uint64_t size{},pos{}; };
+    using Buffer=std::vector<uint8_t>;
+    struct File {
+        std::ifstream stream;
+        uint64_t size{},pos{},flags{};
+        std::shared_ptr<Buffer> buffer;
+    };
     std::array<File,32> slots;
+    std::optional<std::string> cache_id;
+    std::map<std::string,std::shared_ptr<Buffer>> files;
+    void clear_cache() {
+        for(auto& f:slots) f.buffer.reset();
+        files.clear();
+    }
 };
+constexpr std::string_view cache_root="/dev_hdd1/cache";
+HostCall cache_function(uint32_t id) {
+    if(id==0x744c1544) return [](Ppu& p) {
+        auto& table=p.sysutil.files;
+        if(!table || !table->cache_id) {p.gpr[3]=0x8002bc04;return;}
+        table->clear_cache(); p.gpr[3]=0;
+    };
+    if(id==0x1e7bff94) return [](Ppu& p) {
+        auto addr=p.gpr[3];
+        if(!addr) {p.gpr[3]=0x8002bc03;return;}
+        auto start=p.translate(addr,32,MemoryManager::Read);
+        auto ptr=p.memory.data()+start;
+        auto end=std::find(ptr,ptr+32,0);
+        if(end==ptr+32) {p.gpr[3]=0x8002bc03;return;}
+        std::string name(ptr,end);
+        auto dst=p.translate(addr+32,cache_root.size()+1,MemoryManager::Write);
+        auto& table=p.sysutil.files;
+        if(!table) table=std::make_shared<DiscFileTable>();
+        bool reuse=table->cache_id==name;
+        if(!reuse) table->clear_cache();
+        table->cache_id=name;
+        std::memcpy(p.memory.data()+dst,cache_root.data(),cache_root.size()+1);
+        p.gpr[3]=reuse?1:0;
+    };
+    return nullptr;
+}
 uint32_t disc_call(Ppu& p,uint32_t op) {
     constexpr uint32_t fault=0x8001000d,missing=0x80010006,invalid=0x80010002,
                        badfd=0x8001002a,io=0x8001002b;
@@ -15,20 +53,35 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
     auto writable=[&](uint64_t addr,uint64_t n){return addr && p.pages.allows(addr,n,MemoryManager::Write);};
     auto result=[&](uint64_t n){ if(d) {p.store(d,n>>32); p.store(d+4,n);} };
     if(op==801) {
-        if(!s.disc) return missing;
-        if(b) return 0x80010026; // read-only disc
         if(!a || !writable(c,4)) return fault;
         std::string path;
         for(;;++a) {
-            if(!p.pages.allows(a,1,MemoryManager::Read)) return fault;
-            if(!p.memory[a]) break;
+            auto offset=p.translate(a,1,MemoryManager::Read);
+            if(!p.memory[offset]) break;
             if(path.size()>=1024) return invalid;
-            path+=char(p.memory[a]);
+            path+=char(p.memory[offset]);
         }
         if(!s.files) s.files=std::make_shared<DiscFileTable>();
         for(unsigned i=0;i<s.files->slots.size();++i) {
             auto& f=s.files->slots[i];
-            if(f.stream.is_open()) continue;
+            if(f.stream.is_open() || f.buffer) continue;
+            if(path.starts_with("/dev_hdd1/cache/")) {
+                if(!s.files->cache_id) return missing;
+                if(path.ends_with('/') || path.find("..")!=path.npos || (b&3)==3 || (b&~0xf03ull)) return invalid;
+                auto& files=s.files->files;
+                if(!files.contains(path)) {
+                    if(!(b&0x200)) return missing;
+                    if(files.size()>=4096) return 0x80010023;
+                    files[path]=std::make_shared<DiscFileTable::Buffer>();
+                } else if((b&0xa00)==0xa00) return 0x80010014;
+                f.buffer=files.at(path);
+                if((b&0x400) && (b&3)) f.buffer->clear();
+                f.pos=0; f.flags=b;
+                p.store(c,i+3);
+                return 0;
+            }
+            if(!s.disc || !path.starts_with("/dev_bdvd/")) return missing;
+            if(b) return 0x80010026;
             try { f.stream.open(s.disc->resolve(path),std::ios::binary|std::ios::ate); }
             catch(const std::filesystem::filesystem_error&) {return missing;}
             catch(const std::invalid_argument&) {return invalid;}
@@ -43,8 +96,12 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
     }
     if(!s.files || a<3 || a-3>=s.files->slots.size()) return badfd;
     auto& f=s.files->slots[a-3];
-    if(!f.stream.is_open()) return badfd;
-    if(op==804) { f.stream.close(); return 0; }
+    if(!f.stream.is_open() && !f.buffer) return badfd;
+    if(op==804) {
+        if(f.buffer) f.buffer.reset(); else f.stream.close();
+        return 0;
+    }
+    if(f.buffer) f.size=f.buffer->size();
     if((d || op==818) && !writable(d,8)) return fault;
     if(op==818) {
         if(c>2) return invalid;
@@ -55,12 +112,38 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         result(pos);
         return 0;
     }
+    if(op==803) {
+        if(!f.buffer || !(f.flags&3)) return badfd;
+        auto pos=f.flags&0x100?f.size:f.pos;
+        constexpr uint64_t limit=64ull<<20;
+        if(pos>limit || c>limit-pos) return 0x80010023;
+        if(c) {
+            if(!b) return fault;
+            auto src=p.translate(b,c,MemoryManager::Read);
+            if(pos+c>f.size) {
+                uint64_t total=pos+c-f.size;
+                for(auto& entry:s.files->files) total+=entry.second->size();
+                if(total>limit) return 0x80010023;
+                f.buffer->resize(pos+c);
+            }
+            std::memcpy(f.buffer->data()+pos,p.memory.data()+src,c);
+            f.pos=pos+c;
+        }
+        result(c);return 0;
+    }
     if(op!=802) return invalid;
+    if(f.buffer && (f.flags&3)==1) return badfd;
     auto n=std::min(c,f.size-std::min(f.size,f.pos));
     if(n) {
-        if(!writable(b,n)) return fault;
-        f.stream.clear();
-        if(!f.stream.seekg(f.pos).read(reinterpret_cast<char*>(p.memory.data()+b),n)) return io;
+        if(!b) return fault;
+        uint64_t offset;
+        try {offset=p.translate(b,n,MemoryManager::Write);}
+        catch(const std::out_of_range&) {return fault;}
+        if(f.buffer) std::memcpy(p.memory.data()+offset,f.buffer->data()+f.pos,n);
+        else {
+            f.stream.clear();
+            if(!f.stream.seekg(f.pos).read(reinterpret_cast<char*>(p.memory.data()+offset),n)) return io;
+        }
         f.pos+=n;
     }
     result(n);
@@ -71,6 +154,7 @@ HostCall fs_function(uint32_t nid) {
     switch(nid) {
     case 0x718bf5f8: return run_fs<801>;
     case 0x4d5ff8e2: return run_fs<802>;
+    case 0xecdcf2ab: return run_fs<803>;
     case 0x2cb51f0d: return run_fs<804>;
     case 0xa397d042: return run_fs<818>;
     default: return nullptr;

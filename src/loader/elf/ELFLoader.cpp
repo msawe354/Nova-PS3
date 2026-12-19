@@ -50,6 +50,8 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
         cpu.gpr[2]=cpu.load(start+4);
         auto stack=cpu.pages.allocate(1024*1024,1024*1024);
         if(!stack) throw std::runtime_error("no PPU stack space");
+        cpu.stack=stack;
+        cpu.stack_size=1024*1024;
         cpu.gpr[1]=stack+1024*1024-0x100;
         constexpr char executable[]="/dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN";
         auto argv=cpu.gpr[1]+64;

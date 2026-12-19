@@ -8,6 +8,15 @@ uint32_t local_timezone(Ppu&);
 std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
         auto& r=cpu.gpr;
         switch(r[11]) {
+        case 43: cpu.threads.reschedule=true; r[3]=0;return {};
+        case 44: cpu.threads.join(cpu);return {};
+        case 49: {
+            auto out=r[3];
+            if(!out || !cpu.stack) { r[3]=0x8001000d;return {}; }
+            cpu.translate(out,8,MemoryManager::Write);
+            cpu.store(out,cpu.stack); cpu.store(out+4,cpu.stack_size); r[3]=0;
+            return {};
+        }
         case 190: {
             auto& scheduler=cpu.sysutil.scheduler;
             auto worker=scheduler?scheduler->find(r[3]):nullptr;
@@ -15,13 +24,18 @@ std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
             return {};
         }
         case 47: case 48: {
-            if(r[3]!=1) { r[3]=0x80010005; return {}; }
+            ThreadState* target=&cpu;
+            if(r[3]!=cpu.id) {
+                auto it=cpu.threads.other.find(uint32_t(r[3]));
+                if(r[3]>UINT32_MAX || it==cpu.threads.other.end()) {r[3]=0x80010005;return {};}
+                target=&it->second;
+            }
             if(r[11]==47) {
                 if(r[4]>3071) {r[3]=0x80010002;return {};}
-                main_priority=uint32_t(r[4]);
+                target->priority=uint32_t(r[4]);
             } else {
                 if(!r[4]) {r[3]=0x8001000d;return {};}
-                try {cpu.store(r[4],main_priority);}
+                try {cpu.store(r[4],target->priority);}
                 catch(const std::out_of_range&) {r[3]=0x8001000d;return {};}
             }
             r[3]=0;
@@ -35,13 +49,16 @@ std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
         case 169: case 160: case 161: case 163:
             r[3]=spu_call(cpu);
             return {};
-        case 801: case 802: case 804: case 818:
+        case 801: case 802: case 803: case 804: case 818:
             r[3]=disc_call(cpu,r[11]);
             return {};
         case 147: r[3]=79800000; return {};
         case 1: r[3]=pid; return {}; // process_getpid
         case 3: return unsigned(r[3]); // process_exit
-        case 41: return unsigned(r[3]); // ppu_thread_exit, sole thread
+        case 41:
+            if(cpu.threads.other.empty()) return unsigned(r[3]);
+            cpu.threads.finish(cpu);
+            return {};
         case 348: case 349:
             r[3]=memory_call(cpu);
             return {};

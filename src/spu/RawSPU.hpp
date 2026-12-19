@@ -41,9 +41,9 @@ struct RawSpu final : Spu, MMIORegion {
         default: throw std::runtime_error("unsupported raw SPU register write");
         }
     }
-    void tick() {
+    void tick(Ppu* cpu=nullptr) {
         if(!running) return;
-        step();
+        step(cpu);
         if(stopped) running=false;
     }
 };

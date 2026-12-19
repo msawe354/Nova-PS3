@@ -25,6 +25,7 @@ uint32_t initialize(Ppu& p) {
     for(auto& [other,g]:scheduler.groups)
         if(addr<other+4096ull && other<addr+4096) return busy;
     SpursScheduler::Group g;
+    g.address=uint32_t(addr);
     g.priority=priority;
     g.ppu_priority=ppu_priority;
     g.exit_when_idle=p.load(attr+20)!=0;
@@ -51,6 +52,19 @@ template<unsigned Operation> void service(Ppu& p) {
         if(!r[4]) {r[3]=null_pointer;return;}
         if constexpr(Operation==1) p.store(r[4],g.workers.size());
         if constexpr(Operation==2) p.store(r[4],g.id);
+        if constexpr(Operation==4) {
+            auto out=r[4];
+            auto offset=p.translate(out,280,MemoryManager::Write);
+            std::fill_n(p.memory.data()+offset,280,0);
+            p.store(out,g.workers.size());
+            p.store(out+4,g.priority);
+            p.store(out+8,g.ppu_priority);
+            p.memory[offset+12]=g.exit_when_idle;
+            p.store(out+36,g.id);
+            for(unsigned i=0;i<g.workers.size();i++) p.store(out+40+4*i,g.workers[i].id);
+            std::copy(g.name.begin(),g.name.end(),p.memory.data()+offset+88);
+            p.store(out+104,g.name.size());
+        }
         if constexpr(Operation==3) {
             if(!r[5]) {r[3]=null_pointer;return;}
             unsigned n=std::min<unsigned>(p.load(r[5]),g.workers.size());
@@ -86,13 +100,17 @@ uint32_t attribute(Ppu& p,bool init) {
 }
 }
 HostCall spurs_function(uint32_t nid) {
+    extern HostCall taskset_function(uint32_t);
+    extern HostCall workload_function(uint32_t);
+    if(auto fn=workload_function(nid)) return fn;
     if(nid==0xaa6269a8) return [](Ppu& p){p.gpr[3]=initialize(p);};
     if(nid==0xca4c4600) return service<0>;
     if(nid==0xc56defb5) return service<1>;
     if(nid==0x39c173fb) return service<2>;
     if(nid==0x6c960f6d) return service<3>;
+    if(nid==0x1f402f8f) return service<4>;
     if(nid==0x95180230) return [](Ppu& p){p.gpr[3]=attribute(p,true);};
     if(nid==0x07529113) return [](Ppu& p){p.gpr[3]=attribute(p,false);};
-    return nullptr;
+    return taskset_function(nid);
 }
 }

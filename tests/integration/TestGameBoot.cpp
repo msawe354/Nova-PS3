@@ -51,4 +51,16 @@ int main() {
     if(!call(802,4095,8) || call(802,256,8) || cpu.load(148)!=4) return 5;
     if(std::memcmp(cpu.memory.data()+256,data.data()+data.size()-4,4)) return 6;
     if(call(802,256,8) || cpu.load(148) || call(804,0,0) || !call(802,256,8)) return 7;
+    auto mount=nova::resolve_hle("cellSysutil",0x1e7bff94);
+    cpu.store(1024,0x41424300);
+    r[3]=1024;mount(cpu);
+    if(r[3] || std::strcmp(reinterpret_cast<char*>(cpu.memory.data()+1056),"/dev_hdd1/cache")) return 11;
+    std::strcpy(reinterpret_cast<char*>(cpu.memory.data()+64),"/dev_hdd1/cache/data.bin");
+    r[3]=64;r[4]=0x202;r[5]=128;
+    nova::resolve_hle("cellFs",0x718bf5f8)(cpu);
+    if(r[3] || call(803,1024,4) || cpu.load(148)!=4) return 12;
+    r[3]=1024;mount(cpu);
+    if(r[3]!=1 || call(818,0,0) || call(802,256,8) || cpu.load(256)!=0x41424300) return 13;
+    nova::resolve_hle("cellSysutil",0x744c1544)(cpu);
+    if(r[3] || !call(802,256,8)) return 14;
 }

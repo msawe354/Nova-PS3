@@ -1,0 +1,39 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <map>
+#include <chrono>
+namespace nova {
+struct Ppu;
+inline uint64_t thread_clock() {
+    using namespace std::chrono;
+    return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+}
+struct ThreadState {
+    using Word = std::uint32_t;
+    using Address = std::uint64_t;
+    std::array<Address, 32> gpr{};
+    std::array<double,32> fpr{};
+    std::array<std::array<uint8_t,16>,32> vr{};
+    Address pc{}, lr{}, ctr{};
+    struct { Address source{},initialized{},size{},thread_pointer{}; } tls;
+    Word cr{};
+
+    bool summary_overflow{},carry{};
+    Word id=1,priority=1001,stack{},stack_size{};
+    Word mutex{},condition{},depth{},joining{};
+    Address deadline{},join_result{};
+    bool joinable{},ended{};
+    Address exit_code{};
+    static constexpr Address return_pc=0xfffffff8;
+};
+struct GuestScheduler {
+    std::map<uint32_t,ThreadState> other;
+    uint32_t serial=1,slice{};
+    bool reschedule{};
+    void schedule(Ppu&);
+    void finish(Ppu&);
+    void create(Ppu&);
+    void join(Ppu&);
+};
+}

@@ -32,7 +32,10 @@ bool HybridModuleManager::invoke(Ppu& cpu) const {
     auto fn=resolve_hle(module,nid);
     if(!fn) throw std::runtime_error("unresolved import "+module+" NID "+std::to_string(nid));
     auto stub=cpu.pc;
-    fn(cpu);
+    try { fn(cpu); }
+    catch(const std::exception& e) {
+        throw std::runtime_error(module+" NID "+std::to_string(nid)+": "+e.what());
+    }
     if(cpu.pc==stub) cpu.pc=cpu.lr&~uint64_t(3);
     return true;
 }

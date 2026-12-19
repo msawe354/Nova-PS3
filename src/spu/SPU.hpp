@@ -1,5 +1,6 @@
 #pragma once
 #include "cpu/ppu/PPU.hpp"
+#include "timing/Timebase.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -27,12 +28,24 @@ struct Spu {
         return true;
     }
 
-    // Synchronous subset of MFC transfers. Only full quadwords.
+    struct Mfc {
+        U32 local{},high{},ea{},size{},tag{},mask{};
+        std::optional<U32> status;
+        std::optional<U32> atomic_status;
+        ReservationTable::Ticket reservation;
+    } mfc;
+    U32 event_mask{},events{};
+    uint64_t decrementer_start=timebase();
+    U32 decrementer_value=UINT32_MAX;
+    bool decrementer_expired{};
+    // Synchronous MFC transfers.
     enum class Dma { Get, Put };
     void transfer(Dma cmd, Ppu& cpu, U32 ea, U32 local, U32 size) {
+        bool small=size==1 || size==2 || size==4 || size==8;
+        if(small && (((ea^local)&15) || (ea&(size-1)))) throw std::out_of_range("invalid short DMA");
         ea=cpu.translate(ea,size,cmd==Dma::Get?MemoryManager::Read:MemoryManager::Write);
         std::span<std::uint8_t> ram(cpu.memory);
-        if (!size || size>16384 || ((ea|local|size)&15) ||
+        if (!size || size>16384 || (!small && ((ea|local|size)&15)) ||
             ea>ram.size() || size>ram.size()-ea ||
             local>ls.size() || size>ls.size()-local)
             throw std::out_of_range("invalid MFC transfer");
@@ -48,58 +61,7 @@ struct Spu {
         return w;
     }
 
-    void step() {
-        if(stopped) return;
-        if(pc&3) throw std::runtime_error("unaligned SPU PC");
-        const U32 op=word(pc);
-        auto& dst=reg[op&127];
-        const auto& src=reg[(op>>7)&127];
-        const U32 imm=static_cast<std::int32_t>(op<<8)>>22;
-        const U32 addr=(src[0]+imm*16)&0x3fff0;
-        const auto code=op>>21,channel=(op>>7)&127;
-        auto next=(pc+4)&0x3fffc;
-        waiting=false;
-        if((op>>14)==0) { stopped=true; stop_code=op; }
-        else if(code==0x00d && channel==29) {
-            if(inbox.empty()) {waiting=true; return;}
-            dst={inbox.front(),0,0,0};
-            inbox.pop_front();
-        } else if(code==0x10d && (channel==28 || channel==30)) {
-            auto& slot=channel==28?outbox:interrupt;
-            if(slot) {waiting=true; return;}
-            slot=dst[0];
-        } else if(code==0x00f && channel>=28 && channel<=30) {
-            dst={channel==29?U32(inbox.size()):U32(!(channel==28?outbox:interrupt)),0,0,0};
-        } else if((code&~3u)==0x190 || (code&~3u)==0x100 || (code&~3u)==0x108) {
-            auto kind=code&~3u;
-            if(kind==0x190 || ((dst[0]!=0)==(kind==0x108)))
-                next=(pc+4u*U32(int16_t(op>>7)))&0x3fffc;
-        } else if(code==0x001 || code==0x201) { // LNOP / NOP
-            pc=next;
-            return;
-        }
-        else if((op>>23)==0x81) dst.fill(static_cast<std::int16_t>(op>>7)); // IL
-        else if((op>>24)==0x1c) { // AI
-            for(unsigned i=0;i<4;++i) dst[i]=src[i]+imm;
-        } else if((op>>24)==0x34) { // LQD
-            for(unsigned i=0;i<4;++i) dst[i]=word(addr+i*4);
-        } else if((op>>24)==0x24) { // STQD
-            for(unsigned i=0;i<16;++i) ls[addr+i]=dst[i/4]>>(24-8*(i%4));
-        } else {
-            for(unsigned i=0;i<4;++i) {
-                auto a=src[i],b=reg[(op>>14)&127][i];
-                switch(code) {
-                case 0xc0: dst[i]=a+b; break;
-                case 0x40: dst[i]=b-a; break;
-                case 0xc1: dst[i]=a&b; break;
-                case 0x41: dst[i]=a|b; break;
-                case 0x241: dst[i]=a^b; break;
-                case 0x3c0: dst[i]=a==b?UINT32_MAX:0; break;
-                default: throw std::runtime_error("unsupported SPU instruction");
-                }
-            }
-        }
-        pc=next;
-    }
+    void step(Ppu* cpu=nullptr);
+    bool channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data);
 };
 }

@@ -83,4 +83,12 @@ int main() {
     p.gpr[4]=160;
     nova::resolve_hle("cellSysutilAvconfExt",0x655a0364)(p);
     if(p.gpr[3] || p.load(160)!=p.load(128)) return 21;
+    auto init=nova::resolve_hle("cellSysmodule",0x63ff6ff9);
+    auto fini=nova::resolve_hle("cellSysmodule",0x96c07adf);
+    init(p);
+    if(p.gpr[3] || !p.sysutil.loaded) return 22;
+    init(p);
+    if(p.gpr[3]!=0x80012001) return 23;
+    fini(p);
+    if(p.gpr[3] || p.sysutil.loaded || p.sysutil.spurs || p.sysutil.avconf) return 24;
 }

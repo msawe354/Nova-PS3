@@ -1,5 +1,7 @@
 #pragma once
+#include "scheduler/guest/GuestThread.hpp"
 #include "memory/MemoryManager.hpp"
+#include "memory/atomic/ReservationTable.hpp"
 #include "memory/virtual/VirtualAddressSpace.hpp"
 #include "memory/mmio/MMIORegion.hpp"
 #include "hle/system/SysutilContext.hpp"
@@ -11,25 +13,20 @@
 #include <vector>
 
 namespace nova {
-struct Ppu {
-    using Word = std::uint32_t;
-    using Address = std::uint64_t;
-    std::array<Address, 32> gpr{};
-    std::array<double,32> fpr{};
-    std::array<std::array<uint8_t,16>,32> vr{};
-    Address pc{}, lr{}, ctr{};
-    struct { Address source{},initialized{},size{},thread_pointer{}; } tls;
-    Word cr{};
+struct Ppu : ThreadState {
+    GuestScheduler threads;
     std::vector<Word> exit_handlers;
-    bool summary_overflow{},carry{};
     std::vector<std::uint8_t> memory;
 
     MemoryManager pages;
     VirtualAddressSpace vm;
+    mutable ReservationTable reservations;
+    ReservationTable::Ticket reserved;
     Address translate(Address a,Address n,MemoryManager::Access access) const {
         if(a>=0x30000000 && access!=MemoryManager::Execute)
-            return vm.physical(a,n,access==MemoryManager::Write);
-        pages.require(a,n,access);
+            a=vm.physical(a,n,access==MemoryManager::Write);
+        else pages.require(a,n,access);
+        if(access==MemoryManager::Write) reservations.invalidate(a,n);
         return a;
     }
     SysutilContext sysutil;

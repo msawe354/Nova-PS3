@@ -41,4 +41,58 @@ int main() {
        cpu.load(mmio+0x4004)!=0x12345678 || cpu.load(mmio+0x4014)!=0x400) return 11;
     if(syscall(161,0,0)) return 12;
     try {cpu.load(ls); return 13;} catch(const std::out_of_range&) {}
+    nova::Spu dma;
+    auto channel=[&](unsigned code,unsigned ch,uint32_t value=0) {
+        dma.reg[7][0]=value;
+        uint32_t op=(code<<21)|(ch<<7)|7;
+        for(unsigned i=0;i<4;i++) dma.ls[dma.pc+i]=op>>(24-8*i);
+        dma.step(&cpu);
+        return dma.reg[7][0];
+    };
+    auto write=[&](unsigned ch,uint32_t v){channel(0x10d,ch,v);};
+    cpu.store(260,0x11223344);
+    write(16,516); write(17,0); write(18,260); write(19,4); write(20,3);
+    write(21,0x40);
+    if(dma.word(516)!=0x11223344) return 14;
+    write(18,276); write(21,0x22);
+    if(cpu.load(276)!=0x11223344) return 15;
+    write(22,8); write(23,2);
+    if(channel(0xf,24)!=1 || channel(0xd,24)!=8 || channel(0xf,24)) return 16;
+    auto pc=dma.pc;
+    channel(0xd,24);
+    if(!dma.waiting || dma.pc!=pc) return 17;
+    try { dma.transfer(nova::Spu::Dma::Put,cpu,260,512,4);return 18; }
+    catch(const std::out_of_range&) {}
+    dma.pc=160;
+    write(1,0x20);
+    write(7,0);
+    if(channel(0xd,11)!=0x20) return 19;
+    auto until=nova::timebase()+80000;
+    while(!channel(0xf,0) && nova::timebase()<until) dma.pc=168;
+    if(channel(0xd,0)!=0x20 || dma.waiting) return 20;
+    write(2,0x20);
+    if(channel(0xf,0)) return 21;
+    dma.pc=0;
+    write(16,512); write(18,256); write(19,128);
+    write(21,0xd0);
+    if(channel(0xd,27)!=4 || dma.word(516)!=0x11223344) return 22;
+    cpu.store(264,cpu.load(264)); // same-value write still invalidates
+    dma.ls[516]=0x55;
+    write(21,0xb4);
+    if(channel(0xd,27)!=1 || cpu.load(260)!=0x11223344) return 23;
+    cpu.pc=0;
+    cpu.gpr[6]=260;
+    cpu.store(0,(31u<<26)|(3<<21)|(6<<11)|(20<<1));
+    cpu.store(4,(31u<<26)|(3<<21)|(6<<11)|(150<<1)|1);
+    cpu.step();
+    if(cpu.gpr[3]!=0x11223344) return 24;
+    write(21,0xd0);
+    dma.ls[516]=0x55;
+    write(21,0xb4);
+    cpu.step();
+    if(channel(0xd,27)!=0 || cpu.cr>>28 || cpu.load(260)!=0x55223344) return 25;
+    cpu.pc=0;cpu.step();
+    cpu.store(384,42);
+    cpu.gpr[3]=99;cpu.step();
+    if(cpu.cr>>28!=2 || cpu.load(260)!=99) return 26;
 }

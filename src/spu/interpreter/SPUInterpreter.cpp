@@ -1,0 +1,208 @@
+#include "spu/SPU.hpp"
+#include <atomic>
+
+
+namespace nova {
+namespace {
+using Quad=Spu::Quad;
+using U32=Spu::U32;
+uint8_t byte(const Quad& q,unsigned index) {
+    return uint8_t(q[index/4]>>(24-8*(index%4)));
+}
+template<class F> Quad bytes(F fn) {
+    Quad q{};
+    for(unsigned i=0;i<16;++i) q[i/4]=(q[i/4]<<8)|uint8_t(fn(i));
+    return q;
+}
+}
+void Spu::step(Ppu* cpu) {
+        if(stopped) return;
+        if(pc&3) throw std::runtime_error("unaligned SPU PC");
+        const U32 op=word(pc);
+        auto& dst=reg[op&127];
+        const auto& src=reg[(op>>7)&127];
+        const U32 imm=static_cast<std::int32_t>(op<<8)>>22;
+        const U32 addr=(src[0]+imm*16)&0x3fff0;
+        const auto code=op>>21,channel=(op>>7)&127;
+        const auto ri16=code&~3u,ri10=code&~7u;
+        const auto& rhs=reg[(op>>14)&127];
+        auto i16=(op>>7)&65535;
+        auto i7=(op>>14)&127;
+        auto next=(pc+4)&0x3fffc;
+        waiting=false;
+        if((op>>14)==0) { stopped=true; stop_code=op; }
+        else if(code==0x00d && channel==29) {
+            if(inbox.empty()) {waiting=true; return;}
+            dst={inbox.front(),0,0,0};
+            inbox.pop_front();
+        } else if(code==0x10d && (channel==28 || channel==30)) {
+            auto& slot=channel==28?outbox:interrupt;
+            if(slot) {waiting=true; return;}
+            slot=dst[0];
+        } else if(code==0x00f && channel>=28 && channel<=30) {
+            dst={channel==29?U32(inbox.size()):U32(!(channel==28?outbox:interrupt)),0,0,0};
+        } else if(code==0xd || code==0xf || code==0x10d) {
+            if(!channel_op(cpu,code,channel,dst)) {waiting=true;return;}
+        } else if((code&~3u)==0x190 || (code&~3u)==0x100 || (code&~3u)==0x108) {
+            auto kind=code&~3u;
+            if(kind==0x190 || ((dst[0]!=0)==(kind==0x108)))
+                next=(pc+4u*U32(int16_t(op>>7)))&0x3fffc;
+        } else if(code==2 || code==3) {
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+        } else if(code==0x1ac || (code&~31u)==0x80) { // Branch-target hints
+            auto target=code==0x1ac?src[0]:(code&16?pc:0)+4*i16;
+#if defined(__GNUC__)
+            __builtin_prefetch(ls.data()+(target&0x3fffc));
+#else
+            (void)target;
+#endif
+        } else if(code==0x001 || code==0x201) { // LNOP / NOP
+            pc=next;
+            return;
+        }
+        else if((code&~15u)==0x210) dst.fill((op>>7)&0x3ffff); // ila
+        else if(ri16==0x208) dst.fill(i16<<16);
+        else if(ri16==0x20c) dst.fill(i16|(i16<<16));
+        else if(ri16==0x304) {for(auto& x:dst) x|=i16;}
+        else if(ri16==0x194) dst=bytes([&](unsigned i){return i16&(0x8000u>>i)?255:0;});
+        else if(ri16==0x180 || ri16==0x188 || ri16==0x198) {
+            if(ri16!=0x180) dst={next,0,0,0};
+            next=((ri16==0x198?pc:0)+i16*4)&0x3fffc;
+        } else if(code==0x1a8 || code==0x1a9 || code==0x128 || code==0x129) {
+            auto target=src[0]&0x3fffc;
+            bool taken=code>=0x1a8 || ((dst[0]!=0)==(code==0x129));
+            if(code==0x1a9) dst={next,0,0,0};
+            if(taken) next=target;
+        } else if(ri16==0x110 || ri16==0x118) {
+            if(((dst[0]&65535)!=0)==(ri16==0x118)) next=(pc+i16*4)&0x3fffc;
+        } else if(ri16==0x184 || ri16==0x19c || ri16==0x104 || ri16==0x11c ||
+                  code==0x1c4 || code==0x144) {
+            auto local=(code==0x1c4 || code==0x144?src[0]+rhs[0]:
+                        i16*4+((ri16&0x18)?pc:0))&0x3fff0;
+            if(code&0x80) for(unsigned i=0;i<4;i++) dst[i]=word(local+i*4);
+            else for(unsigned i=0;i<16;i++) ls[local+i]=byte(dst,i);
+        } else if((code&~127u)==0x580) { // shufb, RT is the control register
+            reg[(op>>21)&127]=bytes([&](unsigned i)->unsigned {
+                auto sel=byte(dst,i);
+                if(sel&128) return sel<192?0:sel<224?255:128;
+                return byte(sel&16?rhs:src,sel&15);
+            });
+        } else if((code&~127u)==0x400) {
+            Quad result;
+            for(unsigned i=0;i<4;i++) result[i]=(src[i]&~dst[i])|(rhs[i]&dst[i]);
+            reg[(op>>21)&127]=result;
+        } else if((code&~3u)==0x1f4 || (code&~3u)==0x1d4) {
+            unsigned n=1u<<(code&3),off=(src[0]+(code>=0x1f4?i7:rhs[0]))&(16-n);
+            dst=bytes([&](unsigned i){return i>=off && i<off+n?(n>=4?0:4-n)+i-off:16+i;});
+        } else if(((code&~3u)==0x1fc || (code&~3u)==0x1dc || (code&~3u)==0x1cc) && (code&3)!=2) {
+            auto n=code>=0x1fc?i7:code>=0x1dc?rhs[0]:rhs[0]>>3;
+            dst=bytes([&](unsigned i){
+                if(!(code&3)) return int(byte(src,(i+n)&15));
+                auto j=(code&3)==1?i-((-n)&31):i+(n&31);
+                return j>=16?0:int(byte(src,j));
+            });
+        } else if(code==0x1b0 || code==0x1b1 || code==0x1b2) {
+            auto width=4u>>(code&3),bits=0u;
+            for(unsigned i=width-1;i<16;i+=width) bits=(bits<<1)|(byte(src,i)&1);
+            dst={bits,0,0,0};
+        } else if(code>=0x1b4 && code<=0x1b6) {
+            unsigned width=4u>>(code&3);
+            dst=bytes([&](unsigned i){return 0u-((src[0]>>(16/width-1-i/width))&1);});
+        } else if(((code&~3u)==0x1d8 || (code&~3u)==0x1f8) && (code&3)!=2) {
+            auto n=code>=0x1f8?i7:rhs[0];
+            bool right=(code&3)==1;
+            unsigned shift=(right?-n:n)&7;
+            Quad result=src;
+            if(shift) for(unsigned i=0;i<4;++i) {
+                if(right) result[i]=(src[i]>>shift)|(i?src[i-1]<<(32-shift):0);
+                else result[i]=(src[i]<<shift)|((i==3 && (code&3))?0:src[(i+1)&3]>>(32-shift));
+            }
+            dst=result;
+        } else if(ri10==0xe8 || ri10==0x68 || ri10==0x268 || ri10==0x2e8 || ri10==0x3e8 ||
+                  code==0xc8 || code==0x48 || code==0x248 || code==0x2c8 || code==0x3c8) {
+            auto kind=ri10&~0x20u;
+            for(unsigned i=0;i<4;i++) {
+                U32 result=0;
+                for(auto shift:{0,16}) {
+                    uint16_t a=src[i]>>shift,b=(ri10&0x20)?imm:rhs[i]>>shift;
+                    uint16_t value=kind==0xc8?a+b:kind==0x48?b-a:kind==0x248?-(int16_t(a)>int16_t(b)):
+                        kind==0x2c8?-(a>b):-(a==b);
+                    result|=U32(value)<<shift;
+                }
+                dst[i]=result;
+            }
+        } else if(ri10==0x270 || ri10==0x2f0 || ri10==0x3f0 || code==0x250 ||
+                  code==0x2d0 || code==0x3d0 || code==0x053 || code==0x0d3) {
+            dst=bytes([&](unsigned i){
+                int a=byte(src,i),b=(ri10&0x20)?uint8_t(imm):byte(rhs,i);
+                if(code==0x53) return std::abs(a-b);
+                if(code==0xd3) return (a+b+1)/2;
+                return ri10<0x280?-(int8_t(a)>int8_t(b)):ri10<0x300?-(a>b):-(a==b);
+            });
+        } else if(ri10==0xa8 || ri10==0xb0 || ri10==0x28 || ri10==0x30 || ri10==0x228 || ri10==0x230) {
+            auto mask=(ri10&8)?(imm&65535)*0x10001u:(imm&255)*0x1010101u;
+            for(unsigned i=0;i<4;i++) dst[i]=ri10<0x80?src[i]|mask:ri10<0x200?src[i]&mask:src[i]^mask;
+        } else if(ri10==0x3a0 || ri10==0x3a8 || code==0x3c4 || code==0x3cc) {
+            for(unsigned i=0;i<4;i++) {
+                U32 a=src[i],b=(ri10&32)?imm:rhs[i];
+                dst[i]=(code&8)?U32(uint16_t(a))*uint16_t(b):U32(int16_t(a)*int16_t(b));
+            }
+        } else if(code==0x1f0) {
+            dst={src[0]|src[1]|src[2]|src[3],0,0,0};
+        } else if(code==0x2b4) {
+            dst=bytes([&](unsigned i){return std::popcount(byte(src,i));});
+        } else if(ri10==0xa0 || ri10==0x20 || ri10==0x220 || ri10==0x60 ||
+                  ri10==0x260 || ri10==0x2e0 || ri10==0x3e0) {
+            for(unsigned i=0;i<4;++i) {
+                auto x=src[i];
+                switch(ri10) {
+                case 0xa0: dst[i]=x&imm; break;
+                case 0x20: dst[i]=x|imm; break;
+                case 0x220: dst[i]=x^imm; break;
+                case 0x60: dst[i]=imm-x; break;
+                case 0x260: dst[i]=0u-(int32_t(x)>int32_t(imm)); break;
+                case 0x2e0: dst[i]=0u-(x>imm); break;
+                case 0x3e0: dst[i]=0u-(x==imm); break;
+                }
+            }
+        } else if((op>>23)==0x81) dst.fill(static_cast<std::int16_t>(op>>7)); // IL
+        else if((op>>24)==0x1c) { // AI
+            for(unsigned i=0;i<4;++i) dst[i]=src[i]+imm;
+        } else if((op>>24)==0x34) { // LQD
+            for(unsigned i=0;i<4;++i) dst[i]=word(addr+i*4);
+        } else if((op>>24)==0x24) { // STQD
+            for(unsigned i=0;i<16;++i) ls[addr+i]=dst[i/4]>>(24-8*(i%4));
+        } else {
+            for(unsigned i=0;i<4;++i) {
+                auto a=src[i],b=reg[(op>>14)&127][i];
+                switch(code) {
+                case 0x58: dst[i]=std::rotl(a,int(b&31));break;
+                case 0x59: dst[i]=U32(uint64_t(a)>>((-b)&63));break;
+                case 0x5a: dst[i]=U32(int64_t(int32_t(a))>>((-b)&63));break;
+                case 0x5b: dst[i]=U32(uint64_t(a)<<(b&63));break;
+                case 0x78: dst[i]=std::rotl(a,int(i7&31));break;
+                case 0x2a5: dst[i]=std::countl_zero(a);break;
+                case 0x240: dst[i]=0u-(int32_t(a)>int32_t(b));break;
+                case 0x2c0: dst[i]=0u-(a>b);break;
+                case 0x2c1: dst[i]=a&~b;break;
+                case 0x2c9: dst[i]=a|~b;break;
+                case 0x249: dst[i]=~(a^b);break;
+                case 0x049: dst[i]=~(a|b);break;
+                case 0x0c9: dst[i]=~(a&b);break;
+                case 0x2ae: dst[i]=U32(int16_t(a));break;
+                case 0x79: dst[i]=U32(uint64_t(a)>>((-i7)&63)); break;
+                case 0x7a: dst[i]=U32(int64_t(int32_t(a))>>((-i7)&63)); break;
+                case 0x7b: dst[i]=U32(uint64_t(a)<<(i7&63)); break;
+                case 0xc0: dst[i]=a+b; break;
+                case 0x40: dst[i]=b-a; break;
+                case 0xc1: dst[i]=a&b; break;
+                case 0x41: dst[i]=a|b; break;
+                case 0x241: dst[i]=a^b; break;
+                case 0x3c0: dst[i]=a==b?UINT32_MAX:0; break;
+                default: throw std::runtime_error("unsupported SPU opcode "+std::to_string(code));
+                }
+            }
+        }
+        pc=next;
+    }
+}

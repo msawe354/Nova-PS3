@@ -18,6 +18,7 @@ struct AudioContext {
     std::array<Port,8> ports{};
 };
 struct SysutilContext {
+    bool modules_initialized{};
     bool avconf{};
     float gamma=1.f;
     std::array<std::shared_ptr<void>,2> video;

@@ -58,7 +58,9 @@ int boot(const std::filesystem::path& path,bool disc,bool inspect,std::ostream& 
         if(!(cpu.pc&3) && cpu.pages.allows(cpu.pc,4,MemoryManager::Execute))
             log<<" op=0x"<<cpu.fetch(cpu.pc);
         log<<" lr=0x"<<cpu.lr<<" r3=0x"<<cpu.gpr[3]<<" r4=0x"<<cpu.gpr[4]
-           <<" r5=0x"<<cpu.gpr[5]<<" r6=0x"<<cpu.gpr[6]<<" r11=0x"<<cpu.gpr[11]<<std::dec<<std::endl;
+           <<" r5=0x"<<cpu.gpr[5]<<" r6=0x"<<cpu.gpr[6]
+           <<" r7=0x"<<cpu.gpr[7]<<" r8=0x"<<cpu.gpr[8]<<" r9=0x"<<cpu.gpr[9]
+           <<" r10=0x"<<cpu.gpr[10]<<" r11=0x"<<cpu.gpr[11]<<std::dec<<std::endl;
         throw;
     }
     log<<"PPU exit: "<<result<<'\n';

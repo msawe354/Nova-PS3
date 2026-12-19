@@ -100,4 +100,13 @@ int main() {
     CHECK(c.gpr[5]==0 && c.cr>>28==2);
     c.step();
     CHECK(c.gpr[6]==UINT64_MAX && c.cr>>28==8);
+    c.pc=0;
+    c.gpr[1]=64;c.gpr[2]=uint64_t(-8);
+    c.store(0,(31u<<26)|(1<<21)|(1<<16)|(2<<11)|(181<<1));
+    c.step();
+    CHECK(c.gpr[1]==56 && c.load(60)==64);
+    c.gpr[2]=4;
+    c.store(4,(31u<<26)|(3<<21)|(1<<16)|(2<<11)|(534<<1));
+    c.step();
+    CHECK(c.gpr[3]==0x40000000);
 }

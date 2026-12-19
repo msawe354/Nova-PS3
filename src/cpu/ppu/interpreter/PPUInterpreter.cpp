@@ -114,6 +114,48 @@ void Ppu::step() {
         case 31: {
             const auto b=(op>>11)&31;
             auto xo=(op>>1)&1023;
+            if(xo==53 || xo==181 || xo==55 || xo==183 || xo==119 || xo==247 ||
+               xo==279 || xo==311 || xo==343 || xo==375 || xo==407 || xo==439 ||
+               xo==341 || xo==373 || xo==534 || xo==662 || xo==790 || xo==918) {
+                bool update=xo&32,write=xo&128,reverse=xo>=512;
+                bool sign=xo==343 || xo==375 || xo==341 || xo==373;
+                if((op&1) || (update && (!a || (!write && a==t))))
+                    throw std::runtime_error("invalid indexed load/store");
+                unsigned width=xo==53 || xo==181?8:xo==119 || xo==247?1:
+                    (xo>=279 && xo<=439 && xo!=341 && xo!=373) || xo>=790?2:4;
+                auto ea=base+gpr[b];
+                auto offset=translate(ea,width,write?MemoryManager::Write:MemoryManager::Read);
+                Address value=0;
+                for(unsigned i=0;i<width;i++) {
+                    auto shift=8*(reverse?i:width-i-1);
+                    if(write) memory[offset+i]=uint8_t(gpr[t]>>shift);
+                    else value|=Address(memory[offset+i])<<shift;
+                }
+                if(!write) gpr[t]=sign?Address(width==2?int16_t(value):int32_t(value)):value;
+                if(update) gpr[a]=ea;
+                break;
+            }
+            if(xo==20 || xo==84 || xo==150 || xo==214) {
+                bool write=xo==150 || xo==214;
+                auto n=(xo==20 || xo==150)?4u:8u;
+                auto ea=base+gpr[b];
+                if((ea&(n-1)) || bool(op&1)!=write) throw std::runtime_error("invalid PPU atomic");
+                auto offset=translate(ea,n,MemoryManager::Read);
+                if(!write) {
+                    gpr[t]=n==4?load(ea):(Address(load(ea))<<32)|load(ea+4);
+                    reserved=reservations.reserve(offset,memory);
+                } else {
+                    bool success=ReservationTable::matches(reserved,offset,memory);
+                    reserved.reset();
+                    if(success) {
+                        translate(ea,n,MemoryManager::Write);
+                        if(n==8) store(ea,Word(gpr[t]>>32));
+                        store(ea+n-4,Word(gpr[t]));
+                    }
+                    cr=(cr&0x0fffffffu)|(success?0x20000000u:0)|(summary_overflow?0x10000000u:0);
+                }
+                break;
+            }
             if(xo==9 || xo==73 || xo==75) {
                 auto lhs=gpr[a],rhs=gpr[b];
                 if(xo==75) {

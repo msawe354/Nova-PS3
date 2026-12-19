@@ -13,7 +13,13 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) {
     std::optional<unsigned> exiting;
     constexpr uint64_t return_to_exit=0xfffffffc;
     while(budget) {
-        if(cpu.sysutil.scheduler) cpu.sysutil.scheduler->tick();
+        if(!exiting) {
+            if(cpu.pc==ThreadState::return_pc && !cpu.ended) cpu.threads.finish(cpu);
+            if(cpu.ended && cpu.threads.other.empty()) return unsigned(cpu.exit_code);
+            if(cpu.threads.reschedule || (!cpu.threads.other.empty() && ++cpu.threads.slice>=256))
+                cpu.threads.schedule(cpu);
+        }
+        if(cpu.sysutil.scheduler) cpu.sysutil.scheduler->tick(&cpu);
         if(exiting && cpu.pc==return_to_exit) {
             if(cpu.exit_handlers.empty()) return *exiting;
             auto descriptor=cpu.exit_handlers.back();
@@ -23,13 +29,13 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) {
             cpu.lr=return_to_exit;
         }
         for(unsigned i=0;i<kernel.raw_limit;++i)
-            if(kernel.raw[i]) kernel.raw[i]->tick();
+            if(kernel.raw[i]) kernel.raw[i]->tick(&cpu);
         if(trace && start_budget-budget<180) std::fprintf(stderr,"%x %08x %x %x %x %x %x %x\n",
             unsigned(cpu.pc),cpu.fetch(cpu.pc),unsigned(cpu.gpr[1]),unsigned(cpu.gpr[2]),
             unsigned(cpu.gpr[3]),unsigned(cpu.gpr[4]),unsigned(cpu.gpr[9]),unsigned(cpu.gpr[31]));
         if(modules && !modules->empty()) {
             if(modules->invoke(cpu)) { --budget; continue; }
-        } else if(!kernel.raw_limit) {
+        } else if(!kernel.raw_limit && cpu.threads.other.empty()) {
             if(auto n=jit.run(cpu,budget)) { budget-=n; continue; }
         }
         --budget;

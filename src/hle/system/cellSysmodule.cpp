@@ -61,6 +61,25 @@ HostCall system_function(std::string_view name,uint32_t nid) {
     if(name=="cellSysutil") return sysutil_function(nid);
     if(name=="cellIo") return pad_function(nid);
     if(name!="cellSysmodule") return nullptr;
+    if(nid==0x63ff6ff9) return [](Ppu& p) {
+        // Automatic loads can precede explicit initialization.
+        p.gpr[3]=p.sysutil.modules_initialized?duplicate:0;
+        p.sysutil.modules_initialized=true;
+    };
+    if(nid==0x96c07adf) return [](Ppu& p) {
+        auto& s=p.sysutil;
+        if(!s.modules_initialized) {p.gpr[3]=unloaded;return;}
+        if(s.scheduler) {p.gpr[3]=0x80012004;return;}
+        for(unsigned id:{0xe,0x10,0x11,0x15,0x16,0x17,0x31,0x3e,0xf035,0xa}) {
+            if(*flag(s,id)) {
+                p.gpr[3]=id;
+                unload(p);
+            }
+        }
+        s.video={};
+        s.modules_initialized=false;
+        p.gpr[3]=0;
+    };
     if(nid==0x32267a31) return [](Ppu& p) {
         auto id=p.gpr[3];
         if(id==0x24 || id==0x25) {

@@ -17,7 +17,8 @@ void at_exit(Ppu& p) {
 constexpr uint32_t free_owner=0xffffffff, dead=0xfffffffe;
 void create(Ppu& c) {
     auto p=c.gpr[3],attr=c.gpr[4];
-    c.pages.require(p,24,MemoryManager::Write);
+    c.translate(p,24,MemoryManager::Write);
+    c.translate(attr,8,MemoryManager::Read);
     auto flags=c.load(attr)|c.load(attr+4);
     c.store(p,free_owner); c.store(p+4,0); c.store(p+8,flags);
     c.store(p+12,0); c.store(p+16,uint32_t(p)); c.store(p+20,0);
@@ -25,7 +26,7 @@ void create(Ppu& c) {
 }
 template<int Action> void mutex_op(Ppu& c) {
     auto p=c.gpr[3];
-    c.pages.require(p,24,MemoryManager::Write);
+    c.translate(p,24,MemoryManager::Write);
     uint32_t owner=c.load(p),depth=c.load(p+12);
     auto& result=c.gpr[3];
     if(owner==dead) { result=0x80010005; return; }
@@ -33,12 +34,17 @@ template<int Action> void mutex_op(Ppu& c) {
         if(owner!=free_owner) { result=0x8001000a; return; }
         c.store(p,dead);
     } else if(Action==1) {
-        if(owner==free_owner) c.store(p,1);
-        else if(owner!=1) throw std::runtime_error("lwmutex needs thread scheduler");
+        if(owner==free_owner) c.store(p,c.id);
+        else if(owner==dead) {result=0x80010002;return;}
+        else if(owner!=c.id) {
+            c.mutex=p;
+            c.deadline=c.gpr[4]?thread_clock()+c.gpr[4]:0;
+            c.threads.reschedule=true;
+        }
         else if(c.load(p+8)&16) c.store(p+12,depth+1);
         else {result=0x80010008; return;}
     } else {
-        if(owner!=1) {result=0x80010009; return;}
+        if(owner!=c.id) {result=0x80010009; return;}
         if(depth) c.store(p+12,depth-1);
         else c.store(p,free_owner);
     }
@@ -46,8 +52,8 @@ template<int Action> void mutex_op(Ppu& c) {
 }
 void thread_id(Ppu& c) {
     auto p=c.gpr[3];
-    c.pages.require(p,8,MemoryManager::Write);
-    c.store(p,0); c.store(p+4,1); c.gpr[3]=0;
+    c.translate(p,8,MemoryManager::Write);
+    c.store(p,0); c.store(p+4,c.id); c.gpr[3]=0;
 }
 void time_us(Ppu& c) {
     using namespace std::chrono;
@@ -56,7 +62,21 @@ void time_us(Ppu& c) {
 }
 HostCall resolve_user(uint32_t nid) {
     extern HostCall mapper_function(uint32_t);
+    extern HostCall condition_function(uint32_t);
+    if(auto fn=condition_function(nid)) return fn;
     switch(nid) {
+    case 0x4f7172c9: return [](Ppu& p) {
+        auto addr=p.gpr[3];
+        auto contains=[&](const ThreadState& t) {
+            return !t.ended && addr>=t.stack && addr-t.stack<t.stack_size;
+        };
+        p.gpr[3]=contains(p) || std::ranges::any_of(p.threads.other,[&](const auto& pair) {
+            return contains(pair.second);
+        });
+    };
+    case 0x24a1ea07: return [](Ppu& p){p.threads.create(p);};
+    case 0x13b1aada: return [](Ppu& p){p.threads.join(p);};
+    case 0xaff080a4: return [](Ppu& p){p.threads.finish(p);};
     case 0x2c847572: case 0x96328741: return at_exit;
     case 0x68b9b011: return [](Ppu& p) {
         auto offset=p.translate(p.gpr[3],p.gpr[5],MemoryManager::Write);

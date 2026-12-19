@@ -78,3 +78,9 @@ and single-threaded synchronization still require hardware validation.
 - SPURS group calls and sizes follow public [SPURS declarations](https://github.com/ps3dev/PSL1GHT/tree/master/ppu/include/spurs).
   The synthetic worker test directly supplies SPU instructions. It does not exercise
   a commercial taskset. The bootstrap priority and exit handler order are provisional.
+- SPU execution was checked locally with an instruction and channel trace.
+  The policy entry at 0xA00, local-store context, taskset attribute prefix,
+  worker indexing and idle dispatch are experimental. No independent hardware
+  comparison has been performed. The tests cover dispatch and lifecycle only.
+  See the Linux [Cell MFC definitions](https://github.com/torvalds/linux/blob/v5.10/arch/powerpc/include/asm/spu.h)
+  for command identifiers and the public [SPURS exports](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libspurs/exports.h).

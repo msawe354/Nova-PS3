@@ -31,6 +31,8 @@ void poll(Ppu& p) {
 }
 }
 HostCall sysutil_function(uint32_t nid) {
+    extern HostCall cache_function(uint32_t);
+    if(auto f=cache_function(nid)) return f;
     switch(nid) {
     case 0x9d98afa0:return registration<true>;
     case 0x02ff3c1b:return registration<false>;

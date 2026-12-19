@@ -1,0 +1,37 @@
+#include "core/Emulator.hpp"
+int main() {
+    nova::Ppu p(512*1024);
+    p.pages.clear();
+    p.pages.map(0,65536,7);
+    auto& r=p.gpr;
+    auto user=[&](uint32_t id,uint64_t a,uint64_t b=0,uint64_t c=0) {
+        r[3]=a; r[4]=b; r[5]=c;
+        nova::resolve_hle("sysPrxForUser",id)(p);
+        return r[3];
+    };
+    p.store(128,1024); p.store(132,4096);
+    p.store(1024,0x38630001); // addi r3,r3,1
+    p.store(1028,0x4e800020); // blr
+    auto before=p.pages.available();
+    r[6]=1000; r[7]=16384; r[8]=1;
+    if(user(0x24a1ea07,256,128,41) || p.load(260)!=2) return 1;
+    auto stack=p.threads.other.at(2).stack;
+    if(!user(0x4f7172c9,stack) || user(0x4f7172c9,stack+65536)) return 13;
+    if(user(0x2f85c0ef,512,384) || user(0xda0eb71a,600,512,384)) return 2;
+    if(user(0x1573dc3f,512) || user(0x2a6d9d51,600)) return 3;
+    p.threads.schedule(p);
+    if(p.id!=2 || !r[13] || r[2]!=4096 || p.load(512)!=UINT32_MAX) return 4;
+    if(user(0x1573dc3f,512) || user(0xef87a695,600) || user(0x1bc200f4,512)) return 5;
+    r[3]=41;
+    p.threads.schedule(p);
+    if(p.id!=1 || p.load(512)!=1 || r[13]) return 6;
+    if(user(0x1bc200f4,512) || user(0x1c9a942c,600)) return 7;
+    if(user(0x13b1aada,2,768)) return 8;
+    p.store(0,0x39600003); p.store(4,0x44000002);
+    if(nova::execute(p,8)!=0 || p.load(772)!=42 || !p.threads.other.empty()) return 9;
+    if(p.pages.available()!=before) return 10;
+    if(user(0x4f7172c9,stack)) return 14;
+    if(user(0xda0eb71a,600,512,384) || user(0x1573dc3f,512) || user(0x2a6d9d51,600,10)) return 11;
+    p.threads.schedule(p);
+    if(r[3]!=0x8001000b || p.load(512)!=1) return 12;
+}

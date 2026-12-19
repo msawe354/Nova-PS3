@@ -1,0 +1,102 @@
+#include "cpu/ppu/PPU.hpp"
+#include <algorithm>
+#include <thread>
+
+namespace nova {
+void initialize_tls(Ppu&);
+void GuestScheduler::create(Ppu& p) {
+    auto& r=p.gpr;
+    auto out=r[3],descriptor=r[4],arg=r[5],priority=r[6],size=r[7],flags=r[8];
+    if(!out || !descriptor || !size || size>p.memory.size() || priority>3071 || flags>1) {
+        r[3]=0x80010002;return;
+    }
+    p.translate(out,8,MemoryManager::Write);
+    ThreadState child;
+    child.pc=p.load(descriptor);
+    p.fetch(child.pc);
+    child.gpr[2]=p.load(descriptor+4);
+    child.gpr[3]=arg;
+    child.lr=ThreadState::return_pc;
+    child.joinable=flags&1;
+    child.priority=priority;
+    child.stack_size=(size+65535)&~65535ull;
+    child.stack=p.pages.allocate(child.stack_size,65536);
+    if(!child.stack) {r[3]=0x80010004;return;}
+    std::fill_n(p.memory.data()+child.stack,child.stack_size,0);
+    child.gpr[1]=child.stack+child.stack_size-256;
+    child.id=++serial;
+    child.tls=p.tls;
+    child.tls.thread_pointer=0;
+    auto saved=p.tls;
+    auto old13=r[13];
+    p.tls=child.tls;
+    try {initialize_tls(p);}
+    catch(...) {p.tls=saved;p.pages.release(child.stack);throw;}
+    child.tls=p.tls;
+    child.gpr[13]=r[13];
+    p.tls=saved;r[13]=old13;
+    p.store(out,0);p.store(out+4,child.id);
+    other.emplace(child.id,std::move(child));
+    r[3]=0;
+}
+void GuestScheduler::finish(Ppu& p) {
+    p.ended=true;
+    p.exit_code=p.gpr[3];
+    if(p.stack) p.pages.release(p.stack);
+    if(p.tls.thread_pointer) p.pages.release(p.tls.thread_pointer-0x7100);
+    reschedule=true;
+}
+void GuestScheduler::join(Ppu& p) {
+    auto& r=p.gpr;
+    auto it=other.find(r[3]);
+    if(r[3]>UINT32_MAX || it==other.end() || !it->second.joinable) {r[3]=0x80010005;return;}
+    if(r[4]) p.translate(r[4],8,MemoryManager::Write);
+    p.joining=r[3]; p.join_result=r[4]; r[3]=0;
+    it->second.joinable=false;
+    reschedule=true;
+}
+void GuestScheduler::schedule(Ppu& p) {
+    reschedule=false;slice=0;
+    auto last=p.id;
+    if(!p.ended || p.joinable || std::ranges::any_of(other,[&](auto& x){return x.second.joining==last;}))
+        other[last]=static_cast<ThreadState&>(p);
+    p.reserved.reset();
+    for(;;) {
+        auto now=thread_clock(),wake=uint64_t(-1);
+        auto best=other.end();
+        for(auto it=other.begin();it!=other.end();++it) {
+            auto& t=it->second;
+            if(t.ended) continue;
+            if(t.joining && !other.at(t.joining).ended) continue;
+            if(t.deadline && now>=t.deadline) {
+                if(!t.condition) t.mutex=0;
+                t.condition=0; t.deadline=0;
+                t.gpr[3]=0x8001000b;
+            }
+            if(t.deadline) wake=std::min(wake,t.deadline);
+            if(t.condition || (t.mutex && p.load(t.mutex)!=UINT32_MAX)) continue;
+            if(best==other.end() || (best->first<=last && it->first>last)) best=it;
+        }
+        if(best!=other.end()) {
+            static_cast<ThreadState&>(p)=best->second;
+            other.erase(best);
+            if(p.joining) {
+                auto result=other.at(p.joining).exit_code;
+                other.erase(p.joining);p.joining=0;
+                if(p.join_result) {
+                    p.store(p.join_result,result>>32);
+                    p.store(p.join_result+4,result);
+                }
+            }
+            if(p.mutex) {
+                p.store(p.mutex,p.id);p.store(p.mutex+12,p.depth);
+                p.mutex=p.depth=0;p.deadline=0;
+            }
+            return;
+        }
+        if(wake==UINT64_MAX) throw std::runtime_error("no runnable guest PPU thread");
+        if(wake-now>1000000) throw std::runtime_error("guest wait exceeds scheduler time slice");
+        std::this_thread::sleep_for(std::chrono::microseconds(wake-now));
+    }
+}
+}

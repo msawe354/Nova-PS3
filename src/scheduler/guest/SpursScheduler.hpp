@@ -1,6 +1,8 @@
 #pragma once
 #include "spu/SPU.hpp"
 #include <map>
+#include <cstdio>
+#include <cstdlib>
 
 namespace nova {
 struct SpursScheduler {
@@ -8,19 +10,39 @@ struct SpursScheduler {
         uint32_t id;
         Spu spu;
         bool running{};
+        int workload=-1;
+        unsigned traced{};
     };
     struct Group {
-        uint32_t id{},priority{},ppu_priority{};
+        struct Taskset {
+            uint64_t argument{};
+            std::array<uint8_t,8> priorities{};
+            uint32_t contention{};
+        };
+        std::map<uint32_t,Taskset> tasksets;
+        struct Workload {
+            std::string class_name,instance_name;
+            uint32_t handler{},handler_arg{};
+            std::vector<uint8_t> code;
+            uint64_t data{};
+            std::array<uint8_t,8> priority{};
+            unsigned minimum{},maximum{},ready{},running{},idle_request{};
+            bool shutdown{};
+        };
+        std::map<uint32_t,Workload> workloads;
+        uint32_t id{},address{},priority{},ppu_priority{};
         bool exit_when_idle{};
         std::string name;
         std::vector<Worker> workers;
         bool busy() const {
+            if(!tasksets.empty() || !workloads.empty()) return true;
             return std::ranges::any_of(workers,[](auto& w){return w.running;});
         }
     };
     std::map<uint32_t,Group> groups;
     uint32_t next_id=0x04000000;
     bool active{};
+    bool trace=std::getenv("NOVA_SPU_TRACE")!=nullptr;
     Worker* find(uint64_t id) {
         for(auto& [addr,group]:groups)
             for(auto& w:group.workers) if(w.id==id) return &w;
@@ -33,16 +55,74 @@ struct SpursScheduler {
         w.spu.waiting=false;
         w.running=active=true;
     }
-    void tick() {
+    void dispatch(Group& g) {
+        constexpr uint32_t entry=0xa00;
+        for(unsigned i=0;i<g.workers.size();i++) {
+            auto& w=g.workers[i];
+            if(w.running) continue;
+            auto best=g.workloads.end();
+            for(auto it=g.workloads.begin();it!=g.workloads.end();++it) {
+                auto& job=it->second;
+                if(!job.ready || job.shutdown || !job.priority[i] || job.running>=job.maximum) continue;
+                if(best==g.workloads.end() || job.priority[i]>best->second.priority[i]) best=it;
+            }
+            // An idle request can use a worker only after all ready work is serviced.
+            if(best==g.workloads.end()) {
+                for(auto it=g.workloads.begin();it!=g.workloads.end();++it) {
+                    auto& job=it->second;
+                    if(job.shutdown || !job.priority[i] || job.running>=job.maximum ||
+                       !job.idle_request) continue;
+                    if(best==g.workloads.end() || job.priority[i]>best->second.priority[i]) best=it;
+                }
+            }
+            if(best==g.workloads.end()) continue;
+            auto& job=best->second;
+            auto& s=w.spu;
+            // Policy code reads a 64-bit group EA and its worker index from LS.
+            auto store_word=[&](unsigned offset,uint32_t value) {
+                for(unsigned j=0;j<4;j++) s.ls[offset+j]=uint8_t(value>>(24-8*j));
+            };
+            store_word(0x1c0,0);
+            store_word(0x1c4,g.address);
+            store_word(0x1c8,i);
+            store_word(0x1dc,best->first);
+            std::copy(job.code.begin(),job.code.end(),s.ls.begin()+entry);
+            s.reg={};
+            s.reg[1][0]=0x3fff0;
+            s.reg[4]={uint32_t(job.data>>32),uint32_t(job.data),0,0};
+            w.workload=best->first;
+            if(job.ready) --job.ready;
+            else --job.idle_request;
+            ++job.running;
+            start(w,entry);
+        }
+    }
+    void tick(Ppu* cpu=nullptr) {
         if(!active) return;
         active=false;
         for(auto& [addr,group]:groups) {
             for(auto& w:group.workers) {
                 if(!w.running) continue;
-                w.spu.step();
+                if(trace && w.traced<48 && &w==&group.workers.front()) {
+                    std::fprintf(stderr,"SPU pc=%x opcode=%x r3=%x r4=%x\n",
+                        w.spu.pc,w.spu.word(w.spu.pc)>>21,w.spu.reg[3][0],w.spu.reg[4][0]);
+                    ++w.traced;
+                }
+                try { w.spu.step(cpu); }
+                catch(const std::exception& e) {
+                    throw std::runtime_error(std::string(e.what())+" at SPU PC "+std::to_string(w.spu.pc)+
+                        " EA "+std::to_string(w.spu.mfc.ea)+" LSA "+std::to_string(w.spu.mfc.local)+
+                        " bytes "+std::to_string(w.spu.mfc.size)+
+                        " (worker "+std::to_string(w.id)+")");
+                }
                 w.running=!w.spu.stopped;
+                if(!w.running && w.workload>=0) {
+                    --group.workloads.at(w.workload).running;
+                    w.workload=-1;
+                }
                 active|=w.running;
             }
+            dispatch(group);
         }
     }
 };
