@@ -17,10 +17,18 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
         throw std::runtime_error("invalid program table");
     Ppu cpu(64*1024*1024);
     cpu.pages.clear();
+    const bool descriptor=field(7,1)==0x66;
     bool entry=false;
+    std::vector<std::pair<U,U>> code;
     std::vector<std::pair<U,U>> ranges;
     for(U i=0;i<count;i++) {
         const U h=table+56*i;
+        if(field(h,4)==7) {
+            cpu.tls.source=field(h+16,8);
+            cpu.tls.initialized=field(h+32,8);
+            cpu.tls.size=field(h+40,8);
+            if(cpu.tls.initialized>cpu.tls.size) throw std::runtime_error("bad PT_TLS");
+        }
         if(field(h,4)==2 || field(h,4)==3) throw std::runtime_error("dynamic ELF unsupported");
         if(field(h,4)!=1) continue;
         U pos=field(h+8,8), addr=field(h+16,8), length=field(h+32,8), size=field(h+40,8);
@@ -32,9 +40,32 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
         cpu.pages.map(addr,size,field(h+4,4)&7);
         ranges.emplace_back(addr,addr+size);
         std::copy_n(image.data()+pos,length,cpu.memory.data()+addr);
-        if((field(h+4,4)&1) && start>=addr && start-addr+4<=length) entry=true;
+        if(field(h+4,4)&1) code.emplace_back(addr,addr+length);
+        if(start>=addr && start-addr+(descriptor?8:4)<=length) entry=true;
     }
-    if(!entry) throw std::runtime_error("entry outside executable segment");
+    if(!entry) throw std::runtime_error("entry outside loaded segments");
+    U pc=start;
+    if(descriptor) {
+        pc=cpu.load(start);
+        cpu.gpr[2]=cpu.load(start+4);
+        auto stack=cpu.pages.allocate(1024*1024,1024*1024);
+        if(!stack) throw std::runtime_error("no PPU stack space");
+        cpu.gpr[1]=stack+1024*1024-0x100;
+        constexpr char executable[]="/dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN";
+        auto argv=cpu.gpr[1]+64;
+        cpu.store(argv+4,argv+32);
+        std::copy_n(executable,sizeof(executable),cpu.memory.data()+argv+32);
+        cpu.gpr[3]=1;
+        cpu.gpr[4]=argv;
+        cpu.gpr[5]=argv+16;
+        cpu.gpr[7]=1;
+        cpu.gpr[8]=cpu.tls.source;
+        cpu.gpr[9]=cpu.tls.initialized;
+        cpu.gpr[10]=cpu.tls.size;
+    }
+    if(pc%4 || std::none_of(code.begin(),code.end(),[&](auto range) {
+        return pc>=range.first && pc+4<=range.second;
+    })) throw std::runtime_error("entry outside executable segment");
     if(modules) {
         HybridModuleManager staged;
         for(U i=0;i<count;++i) {
@@ -46,7 +77,7 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
         }
         *modules=std::move(staged);
     }
-    cpu.pc=start;
+    cpu.pc=pc;
     return cpu;
 }
 

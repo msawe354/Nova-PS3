@@ -12,6 +12,13 @@ bool HybridModuleManager::invoke(Ppu& cpu) const {
     auto i=imports.find(cpu.pc);
     if(i==imports.end()) return false;
     cpu.fetch(cpu.pc);
+    // Direct binding skips the PPU import stub's TOC spill.
+    if(cpu.gpr[1]) {
+        auto slot=cpu.gpr[1]+40;
+        cpu.pages.require(slot,8,MemoryManager::Write);
+        cpu.store(slot,cpu.gpr[2]>>32);
+        cpu.store(slot+4,cpu.gpr[2]);
+    }
     if(auto e=exports.find(i->second);e!=exports.end()) {
         auto [entry,toc]=e->second;
         cpu.fetch(entry);

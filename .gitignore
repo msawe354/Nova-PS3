@@ -11,3 +11,5 @@
 /firmware/
 *.elf
 nova.local
+
+*.local

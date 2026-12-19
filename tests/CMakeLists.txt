@@ -25,3 +25,12 @@ nova_test(differential differential/PPUInterpreterVsJIT.cpp)
 
 nova_test(modules integration/TestFirmwareModules.cpp)
 nova_test(virtual_memory unit/memory/TestVirtualMemory.cpp)
+if(WIN32)
+    find_program(PWSH pwsh)
+    if(PWSH)
+        add_test(NAME encrypted_self COMMAND "${PWSH}" -NoProfile -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestEncryptedSelf.ps1"
+            "$<TARGET_FILE:nova>" "${CMAKE_BINARY_DIR}/nova-demo.self")
+        set_tests_properties(encrypted_self PROPERTIES FIXTURES_REQUIRED plain_self)
+    endif()
+endif()

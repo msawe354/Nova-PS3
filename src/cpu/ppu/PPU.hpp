@@ -13,6 +13,7 @@ struct Ppu {
     using Address = std::uint64_t;
     std::array<Address, 32> gpr{};
     Address pc{}, lr{}, ctr{};
+    struct { Address source{},initialized{},size{},thread_pointer{}; } tls;
     Word cr{};
     bool summary_overflow{};
     std::vector<std::uint8_t> memory;

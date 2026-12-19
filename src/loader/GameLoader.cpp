@@ -1,3 +1,4 @@
+#include "loader/self/SELFMetadata.hpp"
 #include "loader/GameLoader.hpp"
 #include "loader/sfo/SFOMetadata.hpp"
 #include "loader/elf/ELFLoader.hpp"
@@ -32,13 +33,31 @@ int boot(const std::filesystem::path& path,bool disc,bool inspect,std::ostream& 
         log<<"SELF: ph="<<self.count<<" load="<<self.loads.size()
            <<" encrypted="<<self.encrypted<<" compressed="<<self.compressed<<'\n';
         if(inspect) return 0;
-        if(self.encrypted) return 4;
-        bytes=self.unpack();
+        if(self.encrypted) {
+#ifdef _WIN32
+            if(self.get(8,2)!=1 || !std::filesystem::is_regular_file("app-315.local")) return 4;
+            auto profile=read_file("app-315.local",48);
+            bytes=decode_app(self,profile);
+            log<<"Verified SELF segments: "<<self.encrypted<<std::endl;
+#else
+            return 4;
+#endif
+        } else bytes=self.unpack();
     }
     HybridModuleManager modules;
     auto cpu=load_elf(bytes,&modules);
     if(inspect) { log<<"ELF entry "<<cpu.pc<<'\n'; return 0; }
-    auto result=execute(cpu,1000000,&modules);
+    log<<"PPU entry 0x"<<std::hex<<cpu.pc<<" TOC 0x"<<cpu.gpr[2]<<std::dec<<std::endl;
+    unsigned result;
+    try { result=execute(cpu,1000000,&modules); }
+    catch(...) {
+        log<<"Stopped at PC=0x"<<std::hex<<cpu.pc;
+        if(!(cpu.pc&3) && cpu.pages.allows(cpu.pc,4,MemoryManager::Execute))
+            log<<" op=0x"<<cpu.fetch(cpu.pc);
+        log<<" lr=0x"<<cpu.lr<<" r3=0x"<<cpu.gpr[3]<<" r4=0x"<<cpu.gpr[4]
+           <<" r5=0x"<<cpu.gpr[5]<<" r6=0x"<<cpu.gpr[6]<<" r11=0x"<<cpu.gpr[11]<<std::dec<<std::endl;
+        throw;
+    }
     log<<"PPU exit: "<<result<<'\n';
     return 0;
 }

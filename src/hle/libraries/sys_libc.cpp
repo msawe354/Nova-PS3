@@ -31,6 +31,8 @@ void length(Ppu& p) {
 }
 }
 HostCall resolve_hle(std::string_view module,uint32_t nid) {
+    extern void initialize_tls(Ppu&);
+    if(module=="sysPrxForUser" && nid==0x744680a2) return initialize_tls;
     if(module!="sys_libc") return nullptr;
     switch(nid) {
     case 0x831d70a5: // memcpy
