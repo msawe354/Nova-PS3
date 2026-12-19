@@ -1,4 +1,5 @@
 #pragma once
+#include "cpu/ppu/PPU.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -17,7 +18,9 @@ struct Spu {
 
     // Synchronous subset of MFC transfers. Only full quadwords.
     enum class Dma { Get, Put };
-    void transfer(Dma cmd, std::span<std::uint8_t> ram, U32 ea, U32 local, U32 size) {
+    void transfer(Dma cmd, Ppu& cpu, U32 ea, U32 local, U32 size) {
+        cpu.pages.require(ea,size,cmd==Dma::Get?MemoryManager::Read:MemoryManager::Write);
+        std::span<std::uint8_t> ram(cpu.memory);
         if (!size || size>16384 || ((ea|local|size)&15) ||
             ea>ram.size() || size>ram.size()-ea ||
             local>ls.size() || size>ls.size()-local)

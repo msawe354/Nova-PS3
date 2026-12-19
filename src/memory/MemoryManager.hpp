@@ -2,18 +2,19 @@
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
+#include <map>
 
 namespace nova {
 class MemoryManager {
 public:
     enum Access : unsigned { Execute=1, Write=2, Read=4 };
     static constexpr size_t page=4096;
-    explicit MemoryManager(size_t bytes):size(bytes),rights((bytes+page-1)/page,7) {}
-    void clear() { rights.assign(rights.size(),0); }
+    explicit MemoryManager(size_t bytes):size(bytes),rights(bytes/page+(bytes%page!=0),7) {}
+    void clear() { allocations.clear(); rights.assign(rights.size(),0); }
     void map(uint64_t addr,uint64_t len,unsigned flags) {
         bounds(addr,len);
         if(flags>7) throw std::invalid_argument("page flags");
-        if(len) for(auto i=addr/page;i<=(addr+len-1)/page;++i) rights[i]|=flags;
+        if(len) for(auto i=addr/page;i<=(addr+len-1)/page;++i) rights[i]|=(flags|8);
     }
     void protect(uint64_t addr,uint64_t len,unsigned flags) {
         bounds(addr,len);
@@ -29,7 +30,10 @@ public:
     void require(uint64_t addr,uint64_t len,Access access) const {
         if(!allows(addr,len,access)) throw std::out_of_range("guest memory access denied");
     }
+    uint32_t allocate(uint64_t bytes,uint32_t alignment);
+    bool release(uint64_t start);
 private:
+    std::map<uint32_t,uint32_t> allocations;
     size_t size;
     std::vector<uint8_t> rights;
     void bounds(uint64_t addr,uint64_t len) const {

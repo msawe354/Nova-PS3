@@ -15,3 +15,4 @@ add_subdirectory(jit)
 
 add_subdirectory(hle)
 add_subdirectory(lle)
+add_subdirectory(memory)

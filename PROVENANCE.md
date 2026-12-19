@@ -38,3 +38,16 @@ inspection informed offsets and lengths. The loader does not verify signatures.
 Syscall tests cover only a single process and thread. FIFO tests exercise
 two method numbers with a synthetic packet, pending hardware validation.
 No existing emulator runtime or source files were used as build inputs.
+
+## Native execution and module dispatch
+
+- The Windows x64 backend was implemented for this project. The differential
+  oracle is NOVA's PPU interpreter. Matching it does not prove hardware accuracy.
+- Function IDs were checked against the public [PS3 NID list](https://playstationdev.wiki/ps3/Nids.txt).
+  TestFirmwareModules constructs its own ELF and already relocated tables.
+  The record layout, direct-entry stubs and guest function descriptors are
+  provisional until independently checked against additional homebrew.
+- TestVirtualMemory uses a synthetic address space. Allocation flags, guest
+  error values and the fixed RAM limit have not been validated on hardware.
+- No external emulator sources were consulted for these changes. A separate
+  reviewer has not certified the historical code or this implementation.

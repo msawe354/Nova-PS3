@@ -1,0 +1,24 @@
+#include "memory/MemoryManager.hpp"
+namespace nova {
+uint32_t MemoryManager::allocate(uint64_t bytes,uint32_t alignment) {
+    if(!bytes || (alignment!=65536 && alignment!=1048576) || bytes%alignment ||
+       bytes>size || bytes>UINT32_MAX) return 0;
+    for(uint64_t addr=alignment;addr<=size-bytes && addr<=UINT32_MAX;addr+=alignment) {
+        auto i=addr/page,end=(addr+bytes)/page;
+        while(i<end && rights[i]==0) ++i;
+        if(i!=end) { addr=(i*page/alignment)*alignment; continue; }
+        allocations.emplace(addr,bytes);
+        map(addr,bytes,Read|Write);
+        return static_cast<uint32_t>(addr);
+    }
+    return 0;
+}
+bool MemoryManager::release(uint64_t addr) {
+    if(addr>UINT32_MAX) return false;
+    auto it=allocations.find(static_cast<uint32_t>(addr));
+    if(it==allocations.end()) return false;
+    protect(addr,it->second,0);
+    allocations.erase(it);
+    return true;
+}
+}

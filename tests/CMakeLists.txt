@@ -24,3 +24,4 @@ nova_test(protection unit/memory/TestMemoryProtection.cpp)
 nova_test(differential differential/PPUInterpreterVsJIT.cpp)
 
 nova_test(modules integration/TestFirmwareModules.cpp)
+nova_test(virtual_memory unit/memory/TestVirtualMemory.cpp)
