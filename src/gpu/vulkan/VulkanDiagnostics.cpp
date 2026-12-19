@@ -58,7 +58,7 @@ int main() try {
     auto storage=vk::DescriptorType::eStorageBuffer;
     vk::DescriptorSetLayoutBinding binding(0,storage,1,stage);
     vr::DescriptorSetLayout layout(device,vk::DescriptorSetLayoutCreateInfo({},binding));
-    vk::PushConstantRange range(stage,0,8);
+    vk::PushConstantRange range(stage,0,20);
     vr::PipelineLayout pipelineLayout(device,vk::PipelineLayoutCreateInfo({},*layout,range));
     vr::ShaderModule module(device,vk::ShaderModuleCreateInfo({},code.size()*4,code.data()));
     vk::PipelineShaderStageCreateInfo shader({},stage,*module,"main");
@@ -66,7 +66,7 @@ int main() try {
     vk::DescriptorPoolSize count(storage,1);
     vr::DescriptorPool pool(device,vk::DescriptorPoolCreateInfo(vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,1,count));
     vr::DescriptorSets sets(device,vk::DescriptorSetAllocateInfo(*pool,*layout));
-    vk::DescriptorBufferInfo info(*buffer,0,n*8);
+    vk::DescriptorBufferInfo info(*buffer,0,size);
     vk::WriteDescriptorSet write(*sets[0],0,0,1,storage,nullptr,&info);
     device.updateDescriptorSets(write,{});
     vr::CommandPool commands(device,vk::CommandPoolCreateInfo({},family));
@@ -75,17 +75,31 @@ int main() try {
     cmd.begin({});
     cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*pipeline);
     cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute,*pipelineLayout,0,*sets[0],{});
-    std::array<uint32_t,2> shape{width,height};
+    std::array<uint32_t,5> shape{width,height,0,0,0};
     cmd.pushConstants<uint32_t>(*pipelineLayout,stage,0,shape);
     cmd.dispatch(width/8,height/8,1);
     vk::MemoryBarrier barrier(vk::AccessFlagBits::eShaderWrite,vk::AccessFlagBits::eHostRead);
     cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,vk::PipelineStageFlagBits::eHost,{},barrier,{},{});
     auto cpu=nova::rsx::clear_program();
-    nova::rsx::drain(cpu,128,140,[&](uint32_t argb) {
-        cmd.fillBuffer(*buffer,n*8,surface,argb);
+    // Replace R and B in two successive writes to the same method.
+    cpu.store(140,0x41d90); cpu.store(144,0x12ab34cdu);
+    cpu.store(148,0x40081d94); cpu.store(152,0x10); cpu.store(156,0x40);
+    nova::rsx::State state;
+    auto compute=vk::PipelineStageFlagBits::eComputeShader;
+    auto transfer=vk::PipelineStageFlagBits::eTransfer;
+    auto source=vk::AccessFlagBits::eTransferWrite|vk::AccessFlagBits::eShaderWrite;
+    vk::MemoryBarrier sync(source,source|vk::AccessFlagBits::eShaderRead);
+    nova::rsx::drain(cpu,128,160,state,[&](uint32_t argb,uint32_t mask) {
+        cmd.pipelineBarrier(compute|transfer,compute|transfer,{},sync,{},{});
+        if(mask==UINT32_MAX) cmd.fillBuffer(*buffer,n*8,surface,argb);
+        else {
+            shape={1280,720,2*n,argb,mask};
+            cmd.pushConstants<uint32_t>(*pipelineLayout,stage,0,shape);
+            cmd.dispatch(160,90,1);
+        }
     });
-    vk::MemoryBarrier visible(vk::AccessFlagBits::eTransferWrite,vk::AccessFlagBits::eHostRead);
-    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,vk::PipelineStageFlagBits::eHost,{},visible,{},{});
+    vk::MemoryBarrier visible(source,vk::AccessFlagBits::eHostRead);
+    cmd.pipelineBarrier(transfer|compute,vk::PipelineStageFlagBits::eHost,{},visible,{},{});
     cmd.end();
     vk::SubmitInfo submit;
     submit.setCommandBuffers(*cmd);
@@ -114,7 +128,7 @@ int main() try {
         errors+=data[n+y*width+x]!=(0xff770000u|i);
     }
     unsigned bad=0;
-    for(unsigned i=0;i<surface/4;i++) bad+=data[2*n+i]!=0xff285ac0u;
+    for(unsigned i=0;i<surface/4;i++) bad+=data[2*n+i]!=0xffab5acdu;
     memory.unmapMemory();
     std::cout<<gpu->getProperties().deviceName.data()<<" | Vulkan | texture "<<n-errors<<"/"<<n
              <<" | 720p clear errors: "<<bad<<" | median submit + wait: "<<times[15]<<" ms\n";
