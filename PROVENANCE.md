@@ -28,3 +28,13 @@ dependencies of the standalone package.
 - The Windows library uses .NET Framework and local disc metadata only.
   No contact with another emulator is needed.
 - Independent review of the existing Cell implementation remains pending.
+
+## SELF and kernel work
+
+Public format references: [SELF](https://playstationdev.wiki/ps3/SPRX_File_Format)
+and [LV2 syscall table](https://playstationdev.wiki/ps3/LV2_Functions_and_Syscalls).
+Tests use a generated PPC64 image and a synthetic wrapper. Local disc header
+inspection informed offsets and lengths. The loader does not verify signatures.
+Syscall tests cover only a single process and thread. FIFO tests exercise
+two method numbers with a synthetic packet, pending hardware validation.
+No existing emulator runtime or source files were used as build inputs.

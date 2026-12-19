@@ -41,9 +41,9 @@ class Nova : Form {
         headline.Text=L("ИГРА НА ДИСКЕ","DISC GAME");
         add.Text=L("+  Добавить игру","+  Add game");
         remove.Text=L("Убрать из списка","Remove from list");
-        boot.Text=L("Проверить диск","Inspect disc");
+        boot.Text=L("Запустить диск","Boot disc");
         gpu.Text=L("Тест Vulkan","Vulkan test");
-        elf.Text=L("Запустить ELF","Run ELF");
+        elf.Text=L("Открыть ELF / SELF","Open ELF / SELF");
         title.Text=Current==null?L("Добавь игру","Add a game"):Current.Title;
         serial.Text=Current==null?"PS3_GAME":Current.Serial+"    /    Blu-ray";
         boot.Enabled=remove.Enabled=Current!=null && !busy;
@@ -54,8 +54,8 @@ class Nova : Form {
         if(art.Image!=null) { var old=art.Image; art.Image=null; old.Dispose(); }
         status.Text=L("Выбери папку с PS3_GAME или запусти ELF.","Choose a PS3_GAME folder or run an ELF.");
         if(Current==null) return;
-        status.Text=L("Доступна проверка диска. Запуск SELF пока не поддерживается.",
-                      "Disc inspection available. SELF boot is unsupported.");
+        status.Text=L("Поддерживаются тестовые ELF и открытые SELF без сжатия.",
+                      "Supports test ELF and plain uncompressed SELF files.");
         foreach(var name in new[]{"PIC1.PNG","ICON0.PNG"}) {
             try {
                 var file=new FileInfo(Path.Combine(Current.Root,"PS3_GAME",name));
@@ -99,10 +99,10 @@ class Nova : Form {
                 var errors=p.StandardError.ReadToEndAsync();
                 await Task.Run(()=>p.WaitForExit());
                 string result=((await output)+" "+(await errors)).Trim();
-                if(mode=="--disc" && p.ExitCode==0)
-                    result=result.StartsWith("SELF")?L("Диск прочитан. Запуск SELF пока недоступен.","Disc verified. SELF boot is unsupported."):
-                        L("Найден ELF. Выбери файл через «Запустить ELF».","ELF found. Select it with Run ELF.");
-                status.Text=result;
+                if(p.ExitCode==4 && mode!="vk")
+                    result=L("Зашифрованный SELF. Исполнение остановлено до запуска PPU.",
+                             "Encrypted SELF. Execution stopped before PPU startup.");
+                status.Text=result.Replace("\r","").Replace("\n","   ");
             }
         } catch(Exception e) {status.Text=e.Message;}
         finally {busy=false; Labels();}
@@ -152,9 +152,9 @@ class Nova : Form {
             ShowGame();Save();
         };
         gpu.Click+=delegate {Run("vk","");};
-        boot.Click+=delegate {Run("--disc",Current.Root);};
+        boot.Click+=delegate {Run("--boot",Current.Root);};
         elf.Click+=delegate {
-            using(var d=new OpenFileDialog{InitialDirectory=home,Filter="PPU ELF|*.elf;*.bin|All|*.*"})
+            using(var d=new OpenFileDialog{InitialDirectory=home,Filter="PPU ELF / SELF|*.elf;*.self;*.bin|All|*.*"})
                 if(d.ShowDialog()==DialogResult.OK) Run("--elf",d.FileName);
         };
         if(File.Exists(prefs)) {

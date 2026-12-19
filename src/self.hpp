@@ -44,8 +44,8 @@ struct Self {
             check(src,len);
             if(filesz>get(p+40) || (len && src<header))
                 throw std::runtime_error("invalid SELF segment");
-            if(get(s+28,4)) ++encrypted;
-            if(get(s+16,4)!=1) ++compressed;
+            if(len && get(s+28,4)) ++encrypted;
+            if(len && get(s+16,4)!=1) ++compressed;
             if(!encrypted && !compressed && len<filesz) throw std::runtime_error("short segment");
             loads.push_back({src,dest,filesz});
         }

@@ -2,8 +2,8 @@
 
 **Experimental Cell interpreter · Vulkan compute · Windows library in English and Russian**
 
-NOVA runs a small subset of static PPC64 test programs. Retail games and SELF
-executables cannot boot yet. The launcher only starts the local NOVA core and
+NOVA runs a small subset of static PPC64 test programs in ELF and plain SELF.
+Encrypted retail executables cannot boot. The launcher only starts the local NOVA core and
 the NOVA Vulkan diagnostic.
 
 ## Сборка для Windows x64
@@ -23,8 +23,8 @@ the NOVA Vulkan diagnostic.
 | Управление | Назначение |
 | --- | --- |
 | Добавить игру / Add game | Добавляет каталог с PS3_GAME. Иллюстрация читается с диска |
-| Проверить диск / Inspect disc | Проверяет заголовки PARAM.SFO и EBOOT.BIN через /dev_bdvd |
-| Запустить ELF / Run ELF | Запускает простой статический ELF64 BE на PPU |
+| Запустить диск / Boot disc | Загружает EBOOT.BIN через /dev_bdvd |
+| Открыть ELF / SELF | Запускает статический ELF64 BE или открытый SELF без сжатия |
 | Тест Vulkan / Vulkan test | Выполняет compute-шейдер и сравнивает 2048 пикселей |
 | Убрать из списка / Remove from list | Удаляет запись из библиотеки, сохраняя файлы игры |
 
@@ -35,17 +35,25 @@ cmake -S . -B build -G Ninja
 cmake --build build
 ctest --test-dir build --output-on-failure
 ./build/NOVA/nova.exe --elf build/nova-demo.elf
+./build/NOVA/nova.exe --elf build/nova-demo.self
 ```
 
 Тест генерирует ELF с прямой точкой входа. Программа складывает 40 и 2,
-записывает номер вызова 1 в r11 и выполняет sc. Ожидаемый вывод — `PPU exit: 42`.
+записывает номер вызова 3 в r11 и выполняет sc. Ожидаемый вывод — `PPU exit: 42`.
+
+Команда `nova --boot <каталог диска>` возвращает код 4 для зашифрованных
+сегментов SELF. Счётчики encrypted и compressed учитывают только непустые
+сегменты PT_LOAD. Проверка цифровой подписи не реализована.
 
 - PPU реализует часть арифметики, переходов и операций с памятью.
   Лимит ELF составляет 64 МиБ адресного пространства и миллион инструкций.
   Динамическая линковка, дескрипторы функций и полноценная LV2 отсутствуют.
 - SPU поддерживает IL, AI, LQD, STQD и STOP. Передачи MFC синхронные.
-- Тест Vulkan проверяет развёртку A8R8G8B8 в RGBA. Командный поток RSX
-  и отрисовка игровых кадров пока не реализованы.
+- Vulkan проверяет развёртку A8R8G8B8 и очистку буфера 1280×720.
+  Тестовая программа PPU записывает пакет FIFO с цветом и маской.
+  Реализованы только методы 0x1d90 и 0x1d94 для полного цвета.
+  Медиана 31 отправки измеряет работу с готовым буфером команд.
+  Игровые кадры и частота кадров пока недоступны.
 - Тест WARP запускается отдельно через CTest на Windows.
 
 [Происхождение кода и порядок независимой реализации](PROVENANCE.md)
