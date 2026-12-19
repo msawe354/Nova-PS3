@@ -30,4 +30,15 @@ int main() {
     try { c.store(61, 0); return 1; } catch (const std::out_of_range&) {}
     CHECK(c.load(60) == 0x81234567);
     try { c.load(~0ULL); return 1; } catch (const std::out_of_range&) {}
+    c.pc = 0;
+    c.ctr = 3;
+    c.gpr[3] = 0;
+    c.store(0, 0x38630001); // addi r3,r3,1
+    c.store(4, 0x4200fffc); // bdnz -4
+    c.store(8, 0x2c030003); // cmpwi r3,3
+    c.store(12, 0x41820008); // beq +8
+    c.store(20, 0x4e800020); // blr
+    c.lr = 32;
+    for (int i=0; i<9; ++i) c.step();
+    CHECK(c.pc == 32 && c.ctr == 0 && c.gpr[3] == 3 && c.cr == 0x20000000);
 }
