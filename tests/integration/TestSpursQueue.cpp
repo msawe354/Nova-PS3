@@ -20,6 +20,42 @@ int main() {
        !call(init,4097,q+1,data,32,12,3) || !group.queues.empty()) return 1;
     if(call(init,4097,q,data,32,12,3) || p.load(q+16)!=32 || p.load(q+20)!=12) return 2;
     if(call(attach,q) || !call(attach,q) || !call(init,4097,q,data,32,12,3)) return 3;
+    if(p.load(q+36)!=3 || call(push,q,src) || p.load(q+8)!=0x10000 || p.load(q+12)!=1) return 13;
+    p.store(q+4,1); // an SPU consumer reserved the slot
+    if(!call(pop,q,dst)) return 14;
+    p.store(q,0x10000);
+    if(!call(pop,q,dst)) return 15;
+    group.tasksets[8192].tasks[0].state=nova::SpursScheduler::Group::Taskset::Task::State::Running;
+    group.workers.resize(1);
+    auto& worker=group.workers.front();
+    worker.taskset=8192;
+    worker.spu.pc=nova::SpursScheduler::task_service_pc;
+    worker.spu.reg[0][0]=0x3500;
+    worker.spu.reg[3][0]=2;
+    worker.spu.mfc.ea=q;
+    p.sysutil.scheduler->task_service(p,group,worker);
+    if(!worker.spu.waiting || worker.spu.pc!=nova::SpursScheduler::task_service_pc) return 16;
+    p.store(src,0x98765432);
+    if(call(push,q,src,3)) return 17;
+    p.sysutil.scheduler->task_service(p,group,worker);
+    if(worker.spu.waiting || worker.spu.reg[3][0] || worker.spu.pc!=0x3500) return 18;
+    if(call(pop,q,dst) || p.load(dst)!=0x98765432) return 19;
+    auto poll=[&](){
+        worker.spu.reg[3][0]=3;
+        p.sysutil.scheduler->task_service(p,group,worker);
+        return worker.spu.reg[3][0];
+    };
+    if(poll()!=0) return 20;
+    group.tasksets[8192].tasks[1]={};
+    if(poll()!=1) return 21;
+    auto& job=group.workloads[0];
+    job.ready=job.maximum=job.priority[0]=1;
+    if(poll()!=3) return 22;
+    job.shutdown=true;
+    if(poll()!=1) return 23;
+    group.workloads.clear();
+    group.workers.clear();
+    group.tasksets[8192].tasks.clear();
     for(unsigned n=0;n<10;++n) {
         for(unsigned i=0;i<12;++i) {
             p.store(src,n*12+i);p.store(src+28,~i);

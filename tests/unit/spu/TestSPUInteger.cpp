@@ -43,4 +43,43 @@ int main() {
     s.reg[10][0]=6;
     run((0x1d4u<<21)|(10<<14)|(9<<7)|10);
     if(s.reg[10][1]!=0x14151603) return 14;
+    auto rr=[&](unsigned code,unsigned a,unsigned b,unsigned dst) {
+        run((code<<21)|(b<<14)|(a<<7)|dst);
+    };
+    s.reg[11]={0,0x80000000,0xffffffff,123};
+    rr(0x2a6,11,0,11);
+    if(s.reg[11]!=nova::Spu::Quad{UINT32_MAX,0x80000000,0,123}) return 15;
+    s.reg[11][0]=0x0180fe7f;
+    rr(0x2b6,11,0,11);
+    if(s.reg[11][0]!=0xff80007f) return 16;
+    rr(0x7e,11,127,11);
+    if(s.reg[11][0]!=0xffc0003f) return 17;
+    s.reg[11].fill(UINT32_MAX);s.reg[12].fill(0);s.reg[13].fill(1);
+    rr(0x342,11,12,13);
+    if(s.reg[13][0]!=1) return 18;
+    rr(0x340,11,12,13);
+    if(s.reg[13][0]) return 19;
+    rr(0x343,12,12,13);
+    if(s.reg[13][0]) return 20;
+    rr(0x2c1,11,12,11);
+    if(s.reg[11][0]!=UINT32_MAX) return 21;
+    rr(0x258,11,12,0); // signed -1 is below zero
+    try { rr(0x2d8,11,12,0);return 22; } catch(const std::runtime_error&) {}
+    try { rr(0x3ff,11,127,0);return 23; } catch(const std::runtime_error&) {}
+    rr(0x3ff,12,127,0);
+    s.reg[11].fill(0xfffe8000);s.reg[12].fill(0x00030004);
+    rr(0x3c5,11,12,13);
+    if(s.reg[13][0]!=0xfff80000) return 24;
+    rr(0x3c6,11,12,13);
+    if(s.reg[13][0]!=0xfffffffa) return 25;
+    rr(0x346,11,12,13);
+    if(s.reg[13][0]!=0xfffffff4) return 26;
+    rr(0x3ce,11,12,13);
+    if(s.reg[13][0]!=65534*3) return 27;
+    rr(0x34e,11,12,13);
+    if(s.reg[13][0]!=65534*6) return 28;
+    rr(0x3c7,11,12,13);
+    if(s.reg[13][0]!=0xfffffffe) return 29;
+    rr(0x600|11,11,12,13);
+    if(s.reg[11][0]!=0xfffdfffe) return 30;
 }

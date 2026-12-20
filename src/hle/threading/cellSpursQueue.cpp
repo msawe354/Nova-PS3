@@ -8,8 +8,8 @@ using Queue=Group::Queue;
 constexpr uint32_t invalid=0x80410902,denied=0x80410909,busy=0x8041090a,
                    state=0x8041090f,alignment=0x80410910,nullptr_error=0x80410911;
 
-// The cooperative scheduler serializes PPU and SPU accesses. The first two
-// words of NOVA's queue header hold the read and write sequence numbers.
+// Each side has a committed sequence and a reservation cursor. The guest
+// SPU can reserve a slot and complete its DMA after the PPU resumes.
 uint32_t initialize(Ppu& p) {
     const auto& r=p.gpr;
     const uint64_t owner=r[3]&~1ull,addr=r[4],buffer=r[5],size=r[6],depth=r[7],direction=r[8];
@@ -39,14 +39,17 @@ uint32_t initialize(Ppu& p) {
     p.store(addr+16,size);
     p.store(addr+20,depth);
     p.store(addr+28,buffer);
-    p.store(addr+48,direction);
+    p.store(addr+36,direction);
     return 0;
 }
 
 uint32_t transfer(Ppu& p,uint32_t address,Queue& q,uint32_t buffer,bool push) {
-    auto get=p.load(address),put=p.load(address+4);
+    auto get=p.load(address)>>16,put=p.load(address+8)>>16;
+    auto index=address+(push?8:0);
+    auto reserved=p.load(index+4)&65535;
     const auto modulus=q.depth*2;
-    if(get>=modulus || put>=modulus) return state;
+    if(get>=modulus || put>=modulus || reserved>=modulus) return state;
+    if(reserved!=(push?put:get)) return busy;
     auto used=(put+modulus-get)%modulus;
     if(used>q.depth) return state;
     if(push?used==q.depth:!used) return busy;
@@ -54,10 +57,11 @@ uint32_t transfer(Ppu& p,uint32_t address,Queue& q,uint32_t buffer,bool push) {
     const auto slot=q.buffer+(cursor%q.depth)*q.size;
     auto src=p.translate(push?buffer:slot,q.size,MemoryManager::Read);
     auto dst=p.translate(push?slot:buffer,q.size,MemoryManager::Write);
-    auto index=address+(push?4:0);
-    p.translate(index,4,MemoryManager::Write);
+    p.translate(index,8,MemoryManager::Write);
     std::memmove(p.memory.data()+dst,p.memory.data()+src,q.size);
-    p.store(index,(cursor+1)%modulus);
+    auto next=(cursor+1)%modulus;
+    p.store(index,(next<<16)|(p.load(index)&65535));
+    p.store(index+4,(p.load(index+4)&0xffff0000)|next);
     return 0;
 }
 

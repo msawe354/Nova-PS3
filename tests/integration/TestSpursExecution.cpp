@@ -41,9 +41,53 @@ int main() {
     try { call(create,ts,128,elf,512,256); return 7; } catch(const std::runtime_error&) {}
     if(!set.tasks.empty()) return 8;
     p.store(elf+72,16);
+    // A long-running policy can occupy all idle grants. A task must be
+    // dispatched even if no worker has stopped since the request.
+    auto& job=group.workloads[0];
+    job.priority[0]=1;job.priority[1]=1;job.maximum=2;job.idle_request=2;
+    job.code={0x32,0,0,0}; // br 0, relative to the current instruction
+    s.dispatch(group);
+    auto& worker=group.workers[1];
+    worker.spu.reg[12][0]=999;
+    worker.spu.ls[77]=42;
+    worker.spu.send(7);
+    if(job.running!=2 || call(create,ts,128,elf,512,256) || !worker.suspended ||
+       worker.taskset!=ts || !worker.spu.inbox.empty()) return 11;
+    s.tick(&p);s.tick(&p);
+    if(worker.suspended || !worker.running || worker.spu.pc!=0xa00 || worker.spu.reg[12][0]!=999 ||
+       worker.spu.ls[77]!=42 || worker.spu.inbox.size()!=1 || worker.spu.inbox.front()!=7 ||
+       job.running!=2 || call(poll,ts,0,192) || p.load(192)!=42) return 12;
+    for(auto& w:group.workers) w.spu.ls[0xa00]=0;
+    s.tick(&p);
+    if(s.active || job.running) return 13;
+    p.store(768+12,1);
+    p.gpr[8]=768;p.gpr[9]=512;
+    if(call(0xbeb600ac,ts,128,elf,32768,3072) ||
+       worker.spu.word(0x2fb8)!=0x2e00 || worker.spu.word(0x2e9c)!=32768 ||
+       worker.spu.word(0x2eac)!=1 || worker.spu.word(0x2ec4)!=s.task_service_pc) return 14;
+    s.tick(&p);s.tick(&p);
+    p.gpr[8]=0;
     p.gpr[9]=512;
     if(call(0xbeb600ac,ts,128,elf,0,0) || call(0xa789e631,ts) ||
        !call(create,ts,128,elf,512,256) || call(0x9f72add3,ts)) return 9;
     p.threads.schedule(p,&budget);
     if(group.tasksets.contains(ts)) return 10;
+    s.pace_idle=true;
+    job.idle_request=1;
+    s.dispatch(group);
+    auto& idle=group.workers[0];
+    idle.idle_ticks=4096;
+    idle.spu.ls[0xa00]=0;
+    for(int i=0;i<7;i++) {
+        s.tick(&p);
+        if(!idle.running || !s.active) return 15;
+    }
+    s.tick(&p);
+    if(idle.running || s.active) return 16;
+    job.idle_request=1;
+    s.dispatch(group);
+    idle.idle_ticks=4096;idle.spu.ls[0xa00]=0;
+    idle.spu.send(3);
+    s.tick(&p);
+    if(idle.running || s.active) return 17;
 }

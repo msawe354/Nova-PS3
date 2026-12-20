@@ -17,6 +17,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         switch(channel) {
         case 1: event_mask=value; return true;
         case 2: events&=~value; return true;
+        case 14: srr0=value&0x3fffc;return true;
         case 7:
             decrementer_start=timebase();
             decrementer_value=value;
@@ -81,6 +82,8 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         case 8: data={decrementer_value-U32(elapsed)};return true;
         case 11: data={event_mask};return true;
         case 12: data={mfc.mask};return true;
+        case 13: data={U32(interrupts_enabled)};return true;
+        case 15: data={srr0};return true;
         case 27:
             if(!mfc.atomic_status) return false;
             data={*mfc.atomic_status};mfc.atomic_status.reset();return true;
@@ -92,6 +95,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
     } else if(code==0xf) {
         switch(channel) {
         case 0: data={U32((events&event_mask)!=0)};return true;
+        case 8:case 11:case 12:case 13:case 14:case 15: data={1};return true;
         case 21: data={16};return true;
         case 23: data={U32(!mfc.status)};return true;
         case 24: data={U32(mfc.status.has_value())};return true;

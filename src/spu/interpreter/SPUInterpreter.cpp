@@ -17,6 +17,11 @@ template<class F> Quad bytes(F fn) {
 }
 void Spu::step(Ppu* cpu) {
         if(stopped) return;
+        if(interrupts_enabled && (events&event_mask)) {
+            srr0=pc;
+            pc=0;
+            interrupts_enabled=false;
+        }
         if(pc&3) throw std::runtime_error("unaligned SPU PC");
         const U32 op=word(pc);
         auto& dst=reg[op&127];
@@ -31,6 +36,12 @@ void Spu::step(Ppu* cpu) {
         auto next=(pc+4)&0x3fffc;
         waiting=false;
         if((op>>14)==0) { stopped=true; stop_code=op; }
+        else if(code==0x258 || code==0x2d8 || code==0x3d8 ||
+                ri10==0x278 || ri10==0x2f8 || ri10==0x3f8) {
+            auto a=src[0],b=(code&0x20)?imm:rhs[0];
+            if(code>=0x3d8?a==b:code>=0x2d8?a>b:int32_t(a)>int32_t(b))
+                throw std::runtime_error("SPU conditional halt");
+        }
         else if(code==0x00d && channel==29) {
             if(inbox.empty()) {waiting=true; return;}
             dst={inbox.front(),0,0,0};
@@ -68,11 +79,16 @@ void Spu::step(Ppu* cpu) {
         else if(ri16==0x180 || ri16==0x188 || ri16==0x198) {
             if(ri16!=0x180) dst={next,0,0,0};
             next=((ri16==0x198?pc:0)+i16*4)&0x3fffc;
-        } else if(code==0x1a8 || code==0x1a9 || code==0x128 || code==0x129) {
-            auto target=src[0]&0x3fffc;
-            bool taken=code>=0x1a8 || ((dst[0]!=0)==(code==0x129));
+        } else if(code==0x1a8 || code==0x1a9 || code==0x1aa || (code>=0x128 && code<=0x12b)) {
+            auto target=code==0x1aa?srr0:src[0]&0x3fffc;
+            bool nonzero=code&2?uint16_t(dst[0])!=0:dst[0]!=0;
+            bool taken=code>=0x1a8 || nonzero==bool(code&1);
+            if((i7&0x30)==0x30) throw std::runtime_error("invalid SPU interrupt control");
             if(code==0x1a9) dst={next,0,0,0};
-            if(taken) next=target;
+            if(taken) {
+                if(i7&0x30) interrupts_enabled=(i7&0x10)!=0;
+                next=target;
+            }
         } else if(ri16==0x110 || ri16==0x118) {
             if(((dst[0]&65535)!=0)==(ri16==0x118)) next=(pc+i16*4)&0x3fffc;
         } else if(ri16==0x184 || ri16==0x19c || ri16==0x104 || ri16==0x11c ||
@@ -142,10 +158,47 @@ void Spu::step(Ppu* cpu) {
         } else if(ri10==0xa8 || ri10==0xb0 || ri10==0x28 || ri10==0x30 || ri10==0x228 || ri10==0x230) {
             auto mask=(ri10&8)?(imm&65535)*0x10001u:(imm&255)*0x1010101u;
             for(unsigned i=0;i<4;i++) dst[i]=ri10<0x80?src[i]|mask:ri10<0x200?src[i]&mask:src[i]^mask;
+        } else if((code&~127u)==0x600) {
+            Quad result;
+            for(unsigned i=0;i<4;++i)
+                result[i]=U32(int16_t(src[i])*int16_t(rhs[i]))+dst[i];
+            reg[code&127]=result;
+        } else if(code==0x3c5 || code==0x3c6 || code==0x3ce || code==0x3c7 ||
+                  code==0x346 || code==0x34e) {
+            for(unsigned i=0;i<4;i++) {
+                auto a=src[i],b=rhs[i];
+                if(code==0x3c5) dst[i]=((a>>16)*uint16_t(b))<<16;
+                else if(code==0x3c7) dst[i]=U32((int16_t(a)*int16_t(b))>>16);
+                else {
+                    auto product=(code&8)?(a>>16)*(b>>16):U32(int16_t(a>>16)*int16_t(b>>16));
+                    dst[i]=product+((code&128)?0:dst[i]);
+                }
+            }
         } else if(ri10==0x3a0 || ri10==0x3a8 || code==0x3c4 || code==0x3cc) {
             for(unsigned i=0;i<4;i++) {
                 U32 a=src[i],b=(ri10&32)?imm:rhs[i];
-                dst[i]=(code&8)?U32(uint16_t(a))*uint16_t(b):U32(int16_t(a)*int16_t(b));
+                dst[i]=(code&8)?U32(uint16_t(a))*U32(uint16_t(b)):U32(int16_t(a)*int16_t(b));
+            }
+        } else if(code==0x2a6) { // XSWD extends the low word of each doubleword.
+            dst={0u-(src[1]>>31),src[1],0u-(src[3]>>31),src[3]};
+        } else if(code==0x2b6) {
+            dst=bytes([&](unsigned i){return i%2?byte(src,i):0u-(byte(src,i+1)>>7);});
+        } else if((code&~3u)==0x5c || (code&~3u)==0x7c) {
+            for(unsigned i=0;i<4;i++) {
+                U32 result=0;
+                for(unsigned shift:{0u,16u}) {
+                    auto value=uint16_t(src[i]>>shift);
+                    auto amount=code>=0x7c?i7:rhs[i]>>shift;
+                    U32 out=0;
+                    switch(code&3) {
+                    case 0:out=std::rotl(value,int(amount&15));break;
+                    case 1:out=U32(value)>>((-amount)&31);break;
+                    case 2:out=U32(int32_t(int16_t(value))>>((-amount)&31));break;
+                    case 3:out=U32(value)<<(amount&31);break;
+                    }
+                    result|=U32(uint16_t(out))<<shift;
+                }
+                dst[i]=result;
             }
         } else if(code==0x1f0) {
             dst={src[0]|src[1]|src[2]|src[3],0,0,0};
@@ -198,6 +251,12 @@ void Spu::step(Ppu* cpu) {
                 case 0xc1: dst[i]=a&b; break;
                 case 0x41: dst[i]=a|b; break;
                 case 0x241: dst[i]=a^b; break;
+                case 0x0c2: dst[i]=a+b<a;break;
+                case 0x042: dst[i]=b>=a;break;
+                case 0x340: dst[i]=a+b+(dst[i]&1);break;
+                case 0x341: dst[i]=b+~a+(dst[i]&1);break;
+                case 0x342: dst[i]=U32((uint64_t(a)+b+(dst[i]&1))>>32);break;
+                case 0x343: dst[i]=U32((uint64_t(b)+~a+(dst[i]&1))>>32);break;
                 case 0x3c0: dst[i]=a==b?UINT32_MAX:0; break;
                 default: throw std::runtime_error("unsupported SPU opcode "+std::to_string(code));
                 }

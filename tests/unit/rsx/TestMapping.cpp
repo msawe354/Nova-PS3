@@ -138,6 +138,15 @@ int main() {
     cpu.store(g.labels()+48,42);
     nova::rsx::service_display(cpu,25000);
     if(cpu.load(g.control()+4)!=cursor || cpu.load(g.labels()+48)!=100) return 45;
+    // The full-row fast path must obey scissor bounds, guest byte order
+    // and the same reservation invalidation rules as ordinary stores.
+    auto physical=cpu.translate(local+page,4,nova::MemoryManager::Read);
+    auto ticket=cpu.reservations.reserve(physical,cpu.memory);
+    nova::rsx::surface_method(cpu,g,0x8c0,0x10001);
+    nova::rsx::surface_method(cpu,g,0x1d90,0x55443322);
+    nova::rsx::surface_method(cpu,g,0x1d94,0xf0);
+    if(ticket->valid || cpu.load(local+page+20)!=0x55443322 ||
+       cpu.load(local+page+16)!=0x12ab5678 || cpu.load(local+page+8)!=0x11223344) return 46;
     r[3]=16;
     nova::resolve_hle("cellSysmodule",0x112a5ee9)(cpu);
     if(r[3] || cpu.memory.size()!=5*page || cpu.vm.mappings.contains(local) ||

@@ -3,6 +3,13 @@ function(nova_test name path)
     target_link_libraries(${name}_tests PRIVATE nova_core)
     add_test(NAME ${name} COMMAND ${name}_tests)
 endfunction()
+find_program(NOVA_NODE node)
+find_program(NOVA_GIT git)
+if(NOVA_NODE AND NOVA_GIT)
+    add_test(NAME publication_guard COMMAND "${NOVA_NODE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestPublication.cjs")
+    set_tests_properties(publication_guard PROPERTIES TIMEOUT 60)
+endif()
 nova_test(ppu unit/ppu/TestPPUInteger.cpp)
 nova_test(vmx unit/ppu/TestPPUVector.cpp)
 nova_test(cell integration/TestPPUSPUCommunication.cpp)
@@ -15,6 +22,14 @@ set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "--boot DIR")
 add_test(NAME cli_paths COMMAND "${CMAKE_COMMAND}" "-DNOVA=$<TARGET_FILE:nova>"
     "-DINPUT=${CMAKE_BINARY_DIR}/nova-demo.elf" -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCommandLine.cmake")
 set_tests_properties(cli_paths PROPERTIES FIXTURES_REQUIRED plain_self)
+if(NOVA_NODE)
+    add_test(NAME measure_boot COMMAND "${NOVA_NODE}"
+        "${PROJECT_SOURCE_DIR}/scripts/measure_boot.cjs" "${CMAKE_BINARY_DIR}/nova-demo.elf"
+        10 default "$<TARGET_FILE:nova>")
+    set_tests_properties(measure_boot PROPERTIES FIXTURES_REQUIRED plain_self TIMEOUT 25
+        PASS_REGULAR_EXPRESSION "enteredPPU\":true,\"exitedPPU\":true"
+        FAIL_REGULAR_EXPRESSION "nova-demo|0x10000|PPU entry|PPU exit")
+endif()
 add_test(NAME self_boot COMMAND nova --elf nova-demo.self)
 set_tests_properties(elf PROPERTIES FIXTURES_SETUP plain_self WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
 set_tests_properties(self_boot boot PROPERTIES FIXTURES_REQUIRED plain_self WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")

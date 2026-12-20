@@ -11,7 +11,7 @@ void clear(Ppu& p,Context& ctx,uint32_t bits) {
     auto channels=reg(0x324);
     mask&=((channels&1)?0xffu:0)|((channels&0x100)?0xff00u:0)|
           ((channels&0x10000)?0xff0000u:0)|((channels&0x1000000)?0xff000000u:0);
-    if(!(enable&15)) return;
+    if(!(enable&15) || !mask) return;
     auto format=reg(0x208);
     if((format&0xff00)!=0x100 || ((format&31)!=5 && (format&31)!=8))
         throw std::runtime_error("unsupported GCM color format");
@@ -33,12 +33,27 @@ void clear(Ppu& p,Context& ctx,uint32_t bits) {
            pitch<(x+w)*4 || uint64_t(offset)+uint64_t(y+h-1)*pitch+4*(x+w)>Context::bytes)
             throw std::runtime_error("unsupported GCM clear target");
     }
+    // Translate and invalidate reservations once per row. Keep the native
+    // representation of both operands in guest byte order for masked clears.
+    if constexpr(std::endian::native==std::endian::little) {
+        color=std::byteswap(color);
+        mask=std::byteswap(mask);
+    }
+    std::array<uint32_t,4096> solid;
+    if(mask==UINT32_MAX) std::fill_n(solid.begin(),w,color);
     for(unsigned i=0;i<4;i++) if(enable&(1u<<i)) {
         for(unsigned row=y;row<y+h;row++) {
             auto addr=uint64_t(Context::local)+reg(address[i])+row*reg(stride[i])+x*4;
-            for(unsigned j=0;j<w;++j,addr+=4) {
-                auto old=mask==UINT32_MAX?0:p.load(addr);
-                p.store(addr,(old&~mask)|(color&mask));
+            auto dst=p.memory.data()+p.translate(addr,4*w,MemoryManager::Write);
+            if(mask==UINT32_MAX) {
+                std::memcpy(dst,solid.data(),4*w);
+                continue;
+            }
+            for(unsigned j=0;j<w;++j,dst+=4) {
+                uint32_t value;
+                std::memcpy(&value,dst,4);
+                value=(value&~mask)|(color&mask);
+                std::memcpy(dst,&value,4);
             }
         }
     }

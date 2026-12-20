@@ -35,6 +35,8 @@ struct Spu {
         ReservationTable::Ticket reservation;
     } mfc;
     U32 event_mask{},events{};
+    U32 srr0{};
+    bool interrupts_enabled{};
     uint64_t decrementer_start=timebase();
     U32 decrementer_value=UINT32_MAX;
     bool decrementer_expired{};

@@ -98,7 +98,7 @@ int main() {
     for(int i=0;i<4;i++) p.step();
     if(p.load(128)!=p.load(152)) return 19;
     p.gpr[3]=0;
-    nova::resolve_hle("cellSysutilAvconfExt",0x83a3ce59)(p);
+    nova::resolve_hle("cellSysutilAvconfExt",0xc7020f62)(p);
     if(p.gpr[3]) return 20;
     p.gpr[4]=160;
     nova::resolve_hle("cellSysutilAvconfExt",0x655a0364)(p);

@@ -11,6 +11,11 @@ struct SpursScheduler {
         Spu spu;
         bool running{};
         int workload=-1;
+        // A ready task may borrow a worker granted for idle processing.
+        // Keep its workload live, including LS, channels and register state.
+        bool idle_grant{};
+        uint32_t idle_ticks{};
+        std::optional<Spu> suspended;
         uint32_t taskset{},task_id{};
         unsigned traced{};
     };
@@ -74,10 +79,13 @@ struct SpursScheduler {
     bool event_ready(Ppu& p,uint32_t thread);
     bool queue_ready(Ppu& p,uint32_t thread);
     void launch_tasks(Group& g);
+    static constexpr uint32_t task_service_pc=0x2df0;
+    void task_service(Ppu&,Group&,Worker&);
     bool tasks_ready(Ppu& p,uint32_t thread);
     uint32_t next_id=0x04000000;
     bool active{};
     bool trace=std::getenv("NOVA_SPU_TRACE")!=nullptr;
+    bool pace_idle=std::getenv("NOVA_SPURS_PACE_IDLE")!=nullptr;
     Worker* find(uint64_t id) {
         for(auto& [addr,group]:groups)
             for(auto& w:group.workers) if(w.id==id) return &w;
@@ -127,6 +135,8 @@ struct SpursScheduler {
             s.reg[1][0]=0x3fff0;
             s.reg[4]={uint32_t(job.data>>32),uint32_t(job.data),0,0};
             w.workload=best->first;
+            w.idle_grant=!job.ready;
+            w.idle_ticks=0;
             if(job.ready) --job.ready;
             else --job.idle_request;
             ++job.running;
@@ -144,14 +154,27 @@ struct SpursScheduler {
                 if(!job.shutdown && job.ready<255) ++job.ready;
                 cpu->store(addr+0x100,UINT32_MAX);
             }
+            bool redispatch=false;
             for(auto& w:group.workers) {
                 if(!w.running) continue;
+                // Long-lived idle grants share the interpreter with ready
+                // tasks. Never skip an instruction or delay an active task.
+                if(pace_idle && w.idle_grant && !w.taskset && w.workload>=0 &&
+                   ++w.idle_ticks>4096 && (w.idle_ticks&7) && w.spu.inbox.empty() &&
+                   !group.workloads.at(w.workload).shutdown && !group.workloads.at(w.workload).ready) {
+                    active=true;
+                    continue;
+                }
                 if(trace && w.traced<48 && &w==&group.workers.front()) {
                     std::fprintf(stderr,"SPU pc=%x opcode=%x r3=%x r4=%x\n",
                         w.spu.pc,w.spu.word(w.spu.pc)>>21,w.spu.reg[3][0],w.spu.reg[4][0]);
                     ++w.traced;
                 }
-                try { w.spu.step(cpu); }
+                try {
+                    if(cpu && w.taskset && w.spu.pc==task_service_pc &&
+                       w.spu.word(0x2ec4)==task_service_pc) task_service(*cpu,group,w);
+                    else w.spu.step(cpu);
+                }
                 catch(const std::exception& e) {
                     throw std::runtime_error(std::string(e.what())+" at SPU PC "+std::to_string(w.spu.pc)+
                         " EA "+std::to_string(w.spu.mfc.ea)+" LSA "+std::to_string(w.spu.mfc.local)+
@@ -159,21 +182,30 @@ struct SpursScheduler {
                         " (worker "+std::to_string(w.id)+")");
                 }
                 w.running=!w.spu.stopped;
+                redispatch|=!w.running;
                 if(!w.running && w.taskset) {
+                    if(trace) std::fprintf(stderr,"task stop worker=%u pc=%x code=%x\n",
+                        w.id,w.spu.pc,w.spu.stop_code);
                     auto& tasks=group.tasksets.at(w.taskset).tasks;
                     auto& task=tasks.at(w.task_id);
                     task.exit_code=w.spu.reg[3][0];
                     task.state=Group::Taskset::Task::State::Done;
                     if(task.detached) tasks.erase(w.task_id);
                     w.taskset=0;
+                    if(w.suspended) {
+                        w.spu=std::move(*w.suspended);
+                        w.suspended.reset();
+                        w.running=true;
+                    }
                 }
                 if(!w.running && w.workload>=0) {
                     --group.workloads.at(w.workload).running;
                     w.workload=-1;
+                    w.idle_grant=false;
                 }
                 active|=w.running;
             }
-            dispatch(group);
+            if(redispatch || group.flag_receiver) dispatch(group);
         }
     }
 };

@@ -175,3 +175,25 @@ and single-threaded synchronization still require hardware validation.
   The PPU timer uses a monotonic host deadline. TestPPUThreads verifies
   short waits and overflow. The existing scheduler rejects idle sleeps
   beyond its one-second wait limit.
+- Follow-up SPU work used the [binutils instruction table](https://github.com/RTEMS/sourceware-mirror-binutils-gdb/blob/master/include/opcode/spu-insns.h)
+  for numeric encodings and [GCC channel definitions](https://github.com/gcc-mirror/gcc/blob/releases/gcc-8/gcc/config/spu/spu_intrinsics.h).
+  The integer, interrupt and MFC tests use hand-built instructions. The
+  [public export database](https://www.psdevwiki.com/ps3/Ps3.xml) identified
+  the gamma setter as 0xc7020f62. A separate documentation search for a
+  SPURS context-size API returned a snippet with a task-creation prototype
+  from RPCS3. No source was copied. That size API remains unbound.
+- TestSpursExecution covers lending an idle worker to a runnable task and
+  restoring its original local store, registers and mailbox. NOVA limits
+  resident and queued tasks to 256 per scheduler. The policy tag, context
+  descriptor, reservation cursors, queue direction and task signal wait
+  are experimental inferences from local BCES00510 execution. The special
+  task callback is confined to a reserved region of local store. It supports
+  a resident queue consumer waiting for a committed element and a provisional
+  readiness poll. Poll bits reflect pending tasks and eligible workloads.
+  TestSpursQueue checks the transition from empty to ready. There is no
+  independent confirmation of general SPURS ABI compatibility.
+- The optional NOVA_SPURS_PACE_IDLE experiment schedules one step in eight
+  after 4096 steps of a long-lived idle grant. It can affect guest timing.
+  Mailbox input, ready tasks, ready jobs and shutdown bypass the throttle.
+  Local short runs did not show a consistent advantage. TestSpursExecution
+  checks the time slice and mailbox wakeup.

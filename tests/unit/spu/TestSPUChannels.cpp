@@ -95,4 +95,18 @@ int main() {
     cpu.store(384,42);
     cpu.gpr[3]=99;cpu.step();
     if(cpu.cr>>28!=2 || cpu.load(260)!=99) return 26;
+    if(channel(0xd,13)!=0 || channel(0xf,13)!=1) return 27;
+    write(14,0x40047);
+    if(channel(0xd,15)!=0x44) return 28;
+    nova::Spu interrupt;
+    cpu.store(0,(0x1aau<<21)|(0x20u<<14)); // iretd
+    cpu.store(4,(0x1a8u<<21)|(0x10u<<14)|(3u<<7)); // bie r3
+    interrupt.transfer(nova::Spu::Dma::Get,cpu,0,0,16);
+    interrupt.pc=4;
+    interrupt.reg[3][0]=80;
+    interrupt.step();
+    if(!interrupt.interrupts_enabled || interrupt.pc!=80) return 29;
+    interrupt.events=interrupt.event_mask=1;
+    interrupt.step();
+    if(interrupt.interrupts_enabled || interrupt.srr0!=80 || interrupt.pc!=80) return 30;
 }
