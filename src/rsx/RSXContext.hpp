@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include "scheduler/guest/GuestThread.hpp"
+#include "rsx/shaders/vertex/VertexProgram.hpp"
 #include <optional>
 #include <vector>
 namespace nova::rsx {
@@ -36,12 +37,15 @@ struct Context {
     std::optional<uint32_t> user_event;
     std::vector<uint8_t> scanout;
     std::array<uint32_t,2048> registers{};
+    VertexProgram vertex;
+    std::optional<uint32_t> fifo_return;
     bool flip_event{},queue_event{};
     uint64_t next_vblank{};
     std::optional<ThreadState> interrupted;
 };
 constexpr uint32_t callback_return=0xfffffff0;
 uint32_t enqueue_flip(Ppu&);
+std::array<float,4> vertex_attribute(Ppu&,const Context&,unsigned slot,uint32_t index);
 void surface_method(Ppu&,Context&,uint32_t method,uint32_t value);
 void service_display(Ppu&,uint64_t now);
 }

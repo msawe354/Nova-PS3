@@ -60,10 +60,12 @@ void clear(Ppu& p,Context& ctx,uint32_t bits) {
 }
 }
 void surface_method(Ppu& p,Context& ctx,uint32_t method,uint32_t value) {
+    if(ctx.vertex.write(method,value)) return;
     // Raster state persists across submissions. Draws still require a
     // matching shader pipeline and must not be acknowledged by this path.
     if((method>=0x300 && method<=0x388) || (method>=0xa20 && method<=0xa3c) ||
-       (method>=0xa60 && method<=0xa7c)) {
+       (method>=0xa60 && method<=0xa7c) || (method>=0x1680 && method<0x16c0) ||
+       (method>=0x1740 && method<0x1780)) {
         ctx.registers.at(method/4)=value;
         return;
     }
@@ -83,7 +85,7 @@ void surface_method(Ppu& p,Context& ctx,uint32_t method,uint32_t value) {
     case 0x50: p.store(ctx.control()+8,value);return;
     case 0x100:case 0x110:return; // NOP and wait-for-idle on a synchronous backend
     case 0x18c:case 0x194:case 0x198:case 0x1b4:case 0x1b8:
-    case 0x394:case 0x398:
+    case 0x394:case 0x398:case 0x1ef8:case 0x1ff0:case 0x1ff4:
     case 0x2b8:case 0x1834:case 0x183c:case 0x1fcc:case 0x1a8:case 0x1450:
     case 0x8c0:case 0x8c4:case 0x8cc:case 0x8e4:case 0xa00:case 0xa04:
     case 0x142c:case 0x1478:case 0x1d60:case 0x1d6c:case 0x1d78:case 0x1d7c:

@@ -27,7 +27,7 @@ const proc = spawn(exe,[flag,path.resolve(input)],{
     cwd:path.dirname(exe),env,windowsHide:true,stdio:['ignore','pipe','pipe']
 });
 const result = {mode,seconds:+seconds,budget:+limit,enteredPPU:false,exitedPPU:false,queuePushes:0,
-    eventWaitCalls:0,scanouts:0,uniform:0,nonuniform:0,stop:'unknown'};
+    eventWaitCalls:0,vertexUploads:0,scanouts:0,uniform:0,nonuniform:0,stop:'unknown'};
 const timer = setTimeout(()=>{
     if (proc.kill()) result.stop='time-limit';
 },+seconds*1000);
@@ -39,6 +39,7 @@ for(const input of [proc.stdout,proc.stderr]) {
         if(line.startsWith('PPU exit: ')) result.exitedPPU=true;
         if(/^cellSpurs 8a85674d .* result=00000000$/.test(line)) result.queuePushes++;
         if(/^cellSpurs 373523d4 /.test(line)) result.eventWaitCalls++;
+        if(/^IO [0-9a-f]{8} method=0b[89ab][0-9a-f] count=/.test(line)) result.vertexUploads++;
         const scan=/^scanout buffer=\d+ bytes=\d+ uniform=([01])$/.exec(line);
         if(scan) {
             result.scanouts++;
@@ -52,6 +53,8 @@ for(const input of [proc.stdout,proc.stderr]) {
             result.stop='unsupported-operation';
             const kind=/^NOVA PS3: unsupported (SPURS|SPU|MFC|PPU|VMX|LV2|RSX|GCM|FIFO|PRX)\b/.exec(line);
             if(kind) result.subsystem=kind[1];
+            const command=/^NOVA PS3: unsupported GCM method 0x([0-9a-f]{1,4})$/.exec(line);
+            if(command) result.method='0x'+command[1];
         }
     });
 }

@@ -147,6 +147,71 @@ int main() {
     nova::rsx::surface_method(cpu,g,0x1d94,0xf0);
     if(ticket->valid || cpu.load(local+page+20)!=0x55443322 ||
        cpu.load(local+page+16)!=0x12ab5678 || cpu.load(local+page+8)!=0x11223344) return 46;
+    // Split one instruction across submissions, then load a second
+    // instruction and two vectors of constants using incrementing ports.
+    auto submit=[&](std::initializer_list<unsigned> packet) {
+        for(auto value:packet) { cpu.store(ea+cursor,value);cursor+=4; }
+        cpu.store(g.control(),cursor);
+        nova::rsx::service_display(cpu,26000);
+    };
+    auto& v=g.vertex;
+    submit({0x81e9c,7,7,0x80b80,10,11});
+    if(v.valid.any() || v.load!=7 || v.start!=7 || v.lanes!=2) return 47;
+    submit({0x180b88,12,13,14,15,16,17,0x241efc,4,1,2,3,4,5,6,7,8});
+    if(v.valid.count()!=2 || !v.valid[7] || !v.valid[8] || v.load!=9 ||
+       v.code[7]!=nova::rsx::VertexProgram::Quad{10,11,12,13} || v.code[8][3]!=17 ||
+       v.constant!=6 || v.constants[4][3]!=4 || v.constants[5][0]!=5) return 48;
+    submit({0x41e9c,7,0x40b80,99,0x41e9c,511});
+    if(v.code[7][0]!=10 || v.lanes) return 49;
+    try {v.write(0xb84,11);return 50;} catch(const std::runtime_error&) {}
+    submit({0x100b80,1,2,3,4,0x141efc,511,5,6,7,8});
+    try {v.write(0xb80,0);return 51;} catch(const std::runtime_error&) {}
+    try {v.write(0x1f00,0);return 52;} catch(const std::runtime_error&) {}
+    try {v.write(0x1ea0,512);return 53;} catch(const std::runtime_error&) {}
+    if(v.code[511][3]!=4 || v.constants[511][3]!=8 || v.start!=7) return 54;
+    submit({0x81680,page,0x80008000,0x81740,0x1044,0x822});
+    cpu.store(local+page+32,0xff0080ff);
+    cpu.store(ea+0x8008,0x3fc00000);
+    cpu.store(ea+0x800c,0xc0000000);
+    if(nova::rsx::vertex_attribute(cpu,g,0,2)!=std::array<float,4>{1,0,128.f/255,1} ||
+       nova::rsx::vertex_attribute(cpu,g,1,1)!=std::array<float,4>{1.5f,-2,0,1}) return 55;
+    try {nova::rsx::vertex_attribute(cpu,g,0,UINT32_MAX);return 56;} catch(const std::runtime_error&) {}
+    try {nova::rsx::vertex_attribute(cpu,g,16,0);return 57;} catch(const std::runtime_error&) {}
+    submit({0x41684,0x8ffffffc});
+    try {nova::rsx::vertex_attribute(cpu,g,1,0);return 58;} catch(const std::runtime_error&) {}
+    // A subroutine can stall on a label. Preserve its return address
+    // across service calls until the semaphore has been acquired.
+    unsigned sub=0x4000;
+    for(unsigned word:{0x40068u,1234u,0x41d90u,0x01020304u,0x20000u}) {
+        cpu.store(ea+sub,word); sub+=4;
+    }
+    auto ret=cursor+4;
+    submit({0x4002,0x40050,9876});
+    if(g.fifo_return!=ret || cpu.load(g.control()+4)!=0x4000) return 59;
+    cpu.store(g.labels()+48,1234);
+    nova::rsx::service_display(cpu,27000);
+    if(g.fifo_return || cpu.load(g.control()+4)!=cursor ||
+       cpu.load(g.control()+8)!=9876 || g.registers[0x1d90/4]!=0x01020304) return 60;
+    try {submit({0x20000});return 61;} catch(const std::runtime_error&) {}
+    cpu.store(g.control()+4,cursor);
+    try {submit({0x10000002});return 62;} catch(const std::runtime_error&) {}
+    if(g.fifo_return) return 63;
+    cpu.store(g.control()+4,cursor);
+    cpu.store(ea+0x4000,0x5002);
+    try {submit({0x4002});return 64;} catch(const std::runtime_error&) {}
+    if(g.fifo_return!=cursor || cpu.load(g.control()+4)!=0x4000) return 65;
+    // A float spanning an IO mapping boundary must not fall through
+    // to the next PPU address when the second IO page is absent.
+    auto& regions=cpu.sysutil.gcm.regions;
+    regions.clear();
+    regions.push_back({ea,0,page});
+    g.registers[0x1684/4]=0x80000000u+page-2;
+    cpu.store(ea+page-4,0x00003fa0);
+    cpu.store(page*2,0);
+    cpu.store(page*2+4,0);
+    try {nova::rsx::vertex_attribute(cpu,g,1,0);return 66;} catch(const std::runtime_error&) {}
+    regions.push_back({page*2,page,page});
+    if(nova::rsx::vertex_attribute(cpu,g,1,0)[0]!=1.25f) return 67;
     r[3]=16;
     nova::resolve_hle("cellSysmodule",0x112a5ee9)(cpu);
     if(r[3] || cpu.memory.size()!=5*page || cpu.vm.mappings.contains(local) ||

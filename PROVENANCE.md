@@ -197,3 +197,18 @@ and single-threaded synchronization still require hardware validation.
   Mailbox input, ready tasks, ready jobs and shutdown bypass the throttle.
   Local short runs did not show a consistent advantage. TestSpursExecution
   checks the time slice and mailbox wakeup.
+- The [RSX command table](https://www.psdevwiki.com/ps3/RSXFIFOCommands)
+  identifies the vertex upload ports. The [NV40 field declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
+  identify the vertex array formats, stride and DMA selector. NOVA uses a
+  bounded store of 512 instruction slots and 512 constant vectors as a
+  software limit. TestMapping submits synthetic packets, checks incomplete
+  updates and exercises F32 and normalized U8 attribute reads. Uploads do
+  not execute vertex programs. No game shader or command stream is included.
+- An extended local BCES00510 boot reached transform program load (0x1e9c)
+  after 73 successful queue pushes. The default 100 million step budget
+  stopped earlier in a SPURS wait. These are diagnostics from individual
+  runs, not a guarantee of forward progress or rendered frames.
+- FIFO call and return encodings follow the command table above. The
+  implementation supports one outstanding return address. TestMapping
+  covers a stalled semaphore inside a subroutine and rejects nested
+  calls, invalid targets and unmatched returns.

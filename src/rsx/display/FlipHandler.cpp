@@ -36,6 +36,19 @@ void consume(Ppu& p,Context& ctx) {
             break;
         }
         if(!header) get+=4;
+        else if(header==0x00020000) {
+            if(!ctx.fifo_return) throw std::runtime_error("GCM FIFO return without call");
+            get=*ctx.fifo_return;
+            ctx.fifo_return.reset();
+        }
+        else if((header&3)==2) {
+            if(ctx.fifo_return) throw std::runtime_error("unsupported GCM nested call");
+            auto target=header&~3u;
+            if(target>=IoMap::limit || target==get || !p.sysutil.gcm.translate(target,true))
+                throw std::runtime_error("invalid GCM FIFO call target");
+            ctx.fifo_return=get+4;
+            get=target;
+        }
         else if((header&3)==1) get=header&~3u;
         else if((header&0xe0000003)==0x20000000) get=header&0x1ffffffc;
         else {
@@ -44,7 +57,9 @@ void consume(Ppu& p,Context& ctx) {
             auto end=get+4+4*count;
             if((header&~0x5ffc1ffcu) || !count || end>IoMap::limit ||
                (put>get && end>put) || method+stride*(count-1)>=8192)
-                throw std::runtime_error("invalid or unsupported GCM FIFO header at IO "+std::to_string(get));
+                throw std::runtime_error("invalid GCM FIFO packet method="+std::to_string(method)+
+                    " count="+std::to_string(count)+" channel="+std::to_string((header>>13)&7)+
+                    " flags="+std::to_string(header&~0x5ffcfffcU));
             if(std::getenv("NOVA_TRACE_FIFO"))
                 std::fprintf(stderr,"IO %08x method=%04x count=%u\n",get,method,count);
             if(method==0x68) {
