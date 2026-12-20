@@ -17,6 +17,19 @@ dependencies of the standalone package.
 4. Test with generated inputs. Keep firmware, game data, local paths and
    proprietary binaries out of commits.
 
+## Publication checks
+
+With Node.js 20+ and Git, run `node tests/integration/TestPublication.cjs` to test
+the guard in an isolated repository. Run `pwsh -File scripts/install_publication_hook.ps1`
+once per checkout to inspect the index before local commits. Existing hooks are
+preserved. Run `node scripts/check_publication.cjs` before API publication too,
+with the exact files staged. Use `node scripts/check_publication.cjs --history`
+for all reachable local refs. This checks paths, binary content, sizes, common
+credential patterns and hex strings. It cannot certify authorship, find every
+secret or intercept remote API edits. Review the diff and staged paths manually.
+Do not publish traces, local paths or game content. Report game FPS only for
+measured guest frames with a scenario, revision, hardware and measurement window.
+
 ## Standalone changes
 
 - ELF parser and PPU harness use hand-built test data in tests/unit/loader/TestELFLoader.cpp.
