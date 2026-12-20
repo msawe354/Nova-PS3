@@ -29,6 +29,12 @@ nova_test(protection unit/memory/TestMemoryProtection.cpp)
 nova_test(differential differential/PPUInterpreterVsJIT.cpp)
 
 nova_test(modules integration/TestFirmwareModules.cpp)
+set_tests_properties(modules PROPERTIES FIXTURES_SETUP module_images)
+add_test(NAME check_missing COMMAND nova --check missing-import.elf)
+set_tests_properties(check_missing PROPERTIES FIXTURES_REQUIRED module_images
+    PASS_REGULAR_EXPRESSION "missing sys_libc NID=0xdeadbeef PC=0x00000180"
+    FAIL_REGULAR_EXPRESSION "PPU entry|PPU exit")
+nova_test(import_checks integration/TestImportChecks.cpp)
 nova_test(virtual_memory unit/memory/TestVirtualMemory.cpp)
 nova_test(startup unit/kernel/TestStartup.cpp)
 nova_test(audio unit/audio/TestPorts.cpp)
@@ -38,8 +44,15 @@ nova_test(spurs integration/TestGuestThreading.cpp)
 nova_test(threads integration/TestPPUThreads.cpp)
 nova_test(gcm unit/rsx/TestMapping.cpp)
 if(WIN32)
+    if(PWSH AND NOT EXISTS "${PWSH}")
+        unset(PWSH CACHE)
+    endif()
     find_program(PWSH pwsh)
     if(PWSH)
+        add_test(NAME check_batch COMMAND "${PWSH}" -NoProfile -File
+            "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCheckBatch.ps1"
+            "$<TARGET_FILE:nova>" "${PROJECT_SOURCE_DIR}/scripts/check_games.ps1")
+        set_tests_properties(check_batch PROPERTIES FIXTURES_REQUIRED module_images TIMEOUT 60)
         add_test(NAME encrypted_self COMMAND "${PWSH}" -NoProfile -File
             "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestEncryptedSelf.ps1"
             "$<TARGET_FILE:nova>" "${CMAKE_BINARY_DIR}/nova-demo.self")

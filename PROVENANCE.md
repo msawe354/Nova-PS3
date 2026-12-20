@@ -96,3 +96,5 @@ and single-threaded synchronization still require hardware validation.
 - The legacy SPURS taskset attributes use an experimental prefix shared between
   the initializer, name setter and creation HLE calls. Tests verify argument,
   name, priority and contention transfer. The layout has no hardware validation.
+- The sys_io alias uses the existing NOVA pad handlers. Identifiers were checked
+  against the public [PSL1GHT libio exports](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libio/exports.h).

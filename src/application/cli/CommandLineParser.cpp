@@ -20,6 +20,7 @@ std::optional<CommandLineOptions> parse_command_line(Arguments args) {
         return std::nullopt;
     if (first == "--boot") return CommandLineOptions{Mode::Boot, args[1]};
     if (first == "--disc") return CommandLineOptions{Mode::Inspect, args[1]};
+    if (first == "--check") return CommandLineOptions{Mode::Check, args[1]};
     if (first == "--elf") return CommandLineOptions{Mode::Executable, args[1]};
     return std::nullopt;
 }

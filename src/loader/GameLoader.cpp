@@ -19,7 +19,8 @@ static std::vector<std::uint8_t> read_file(const std::filesystem::path& path,siz
     return bytes;
 }
 
-int boot(const std::filesystem::path& path,bool disc,bool inspect,std::ostream& log) {
+int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostream& log) {
+    const bool inspect=action==BootAction::Inspect;
     auto executable=path;
     SFOMetadata info;
     if(disc) {
@@ -47,6 +48,8 @@ int boot(const std::filesystem::path& path,bool disc,bool inspect,std::ostream& 
     }
     HybridModuleManager modules;
     auto cpu=load_elf(bytes,&modules);
+    if(action==BootAction::CheckImports)
+        return modules.check_imports(cpu,log)?0:3;
     if(disc) cpu.sysutil.disc=std::make_shared<Bdvd>(path);
     cpu.sysutil.metadata=std::move(info);
     if(inspect) { log<<"ELF entry "<<cpu.pc<<'\n'; return 0; }

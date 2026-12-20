@@ -5,7 +5,7 @@
 #include <string_view>
 
 namespace nova {
-enum class Mode { Launcher, Help, Auto, Boot, Inspect, Executable };
+enum class Mode { Launcher, Help, Auto, Boot, Inspect, Executable, Check };
 struct CommandLineOptions {
     Mode mode;
     std::filesystem::path input;
@@ -18,6 +18,7 @@ inline constexpr std::string_view usage =
     "  nova PATH          Boot a disc directory or run an ELF/SELF file\n"
     "  nova --boot DIR    Boot a directory containing PS3_GAME\n"
     "  nova --disc DIR    Inspect a disc without running it\n"
+    "  nova --check PATH  Check static imports of a disc, ELF or SELF without execution\n"
     "  nova --elf FILE    Run an ELF/SELF file\n"
     "  nova --help        Show this help\n";
 

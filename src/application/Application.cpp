@@ -11,11 +11,14 @@ int run(const CommandLineOptions& options, std::ostream& log) {
         throw std::runtime_error("Input path does not exist.");
 
     const bool directory = std::filesystem::is_directory(status);
-    const bool disc = options.mode == Mode::Auto ? directory : options.mode != Mode::Executable;
+    const bool detect = options.mode == Mode::Auto || options.mode == Mode::Check;
+    const bool disc = detect ? directory : options.mode != Mode::Executable;
     if (disc && !directory)
         throw std::runtime_error("Expected a disc directory containing PS3_GAME.");
     if (!disc && !std::filesystem::is_regular_file(status))
         throw std::runtime_error("Expected an ELF or SELF file.");
-    return boot(path, disc, options.mode == Mode::Inspect, log);
+    const auto action = options.mode == Mode::Check ? BootAction::CheckImports :
+                        options.mode == Mode::Inspect ? BootAction::Inspect : BootAction::Execute;
+    return boot(path, disc, action, log);
 }
 }

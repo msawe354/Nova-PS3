@@ -1,6 +1,8 @@
 #include "loader/elf/ELFLoader.hpp"
 #include <cstring>
 #include <iostream>
+#include <sstream>
+#include <fstream>
 
 int main() {
     using namespace nova;
@@ -56,9 +58,22 @@ int main() {
     image.store(720,0x2f45d39c);
     image.store(724,384);
     image.store(768,0x50505500);
+    // Exercise the same executable with a missing binding and with a valid HLE binding.
+    auto save=[&](const char* name) {
+        std::ofstream out(name,std::ios::binary);
+        out.write(reinterpret_cast<const char*>(image.memory.data()),image.memory.size());
+        if(!out) throw std::runtime_error("could not create test ELF");
+    };
+    image.store(720,0xdeadbeef);
+    save("missing-import.elf");
+    image.store(720,0x2f45d39c);
+    save("resolved-import.elf");
     HybridModuleManager modules;
     {
         auto cpu=load_elf(image.memory,&modules);
+        std::ostringstream report;
+        if(!modules.check_imports(cpu,report) || !report.str().contains("imports=1 HLE=1 LLE=0") ||
+           cpu.pc!=256 || cpu.gpr[3]!=0) return 8;
         if(execute(cpu,20,&modules)!=3) return 1;
         cpu.gpr[3]=800; cpu.gpr[4]=768; cpu.gpr[5]=4;
         resolve_hle("sys_libc",0x831d70a5)(cpu);
@@ -78,6 +93,8 @@ int main() {
     image.store(736,400);
     image.store(740,0xabcd);
     auto cpu=load_elf(image.memory,&modules);
+    std::ostringstream report;
+    if(!modules.check_imports(cpu,report) || !report.str().contains("imports=1 HLE=0 LLE=1")) return 9;
     if(execute(cpu,20,&modules)!=42 || cpu.gpr[2]!=0xabcd) return 4;
     cpu.store(576,0);
     try { HybridModuleManager invalid; invalid.read_parameters(cpu,512); return 5; }

@@ -60,7 +60,7 @@ HostCall system_function(std::string_view name,uint32_t nid) {
     if(name=="cellGcmSys") return gcm_function(nid);
     if(name=="cellAudio") return audio_function(nid);
     if(name=="cellSysutil") return sysutil_function(nid);
-    if(name=="cellIo") return pad_function(nid);
+    if(name=="cellIo" || name=="sys_io") return pad_function(nid);
     if(name!="cellSysmodule") return nullptr;
     if(nid==0x63ff6ff9) return [](Ppu& p) {
         // Automatic loads can precede explicit initialization.

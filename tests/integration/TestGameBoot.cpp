@@ -16,11 +16,15 @@ int main() {
     auto bin=game/"USRDIR"/"EBOOT.BIN";
     fs::copy_file("nova-demo.self",bin,fs::copy_options::overwrite_existing);
     std::ostringstream out;
-    if(nova::boot(root,true,false,out) || !out.str().contains("TEST00001") ||
+    if(nova::boot(root,true,nova::BootAction::CheckImports,out) ||
+       !out.str().contains("TEST00001") || !out.str().contains("Static check") ||
+       out.str().contains("PPU entry") || out.str().contains("PPU exit")) return 28;
+    out.str("");
+    if(nova::boot(root,true,nova::BootAction::Execute,out) || !out.str().contains("TEST00001") ||
        !out.str().contains("PPU exit: 42")) return 1;
     std::fstream(bin,std::ios::binary|std::ios::in|std::ios::out).seekp(263).put(1);
     out.str("");
-    if(nova::boot(game,true,false,out)!=4 || out.str().contains("PPU exit")) return 2;
+    if(nova::boot(game,true,nova::BootAction::Execute,out)!=4 || out.str().contains("PPU exit")) return 2;
     nova::Ppu cpu(4096);
     cpu.sysutil.disc=std::make_shared<nova::Bdvd>(root);
     cpu.sysutil.metadata=nova::parse_sfo(data);

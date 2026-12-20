@@ -2,6 +2,7 @@
 #include "hle/HLEModule.hpp"
 #include <map>
 #include <string>
+#include <iosfwd>
 namespace nova {
 class HybridModuleManager {
     struct Guest { uint32_t entry,toc; };
@@ -13,6 +14,8 @@ public:
     void add_export(std::string module,uint32_t nid,uint32_t entry,uint32_t toc);
     void bind(uint32_t stub,std::string module,uint32_t nid);
     bool invoke(Ppu& cpu) const;
+    // Resolve every static function import without invoking guest or host code.
+    bool check_imports(const Ppu& cpu,std::ostream& log) const;
     bool empty() const { return imports.empty(); }
 };
 }

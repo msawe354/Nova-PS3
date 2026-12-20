@@ -2,6 +2,18 @@
 #include "timing/Timebase.hpp"
 int main() {
     nova::Ppu p(4*65536);
+    for(auto id:{0x1cf98800u,0x4d9b75d5u,0x8b72cda1u,0xa703a51du}) {
+        auto pad=nova::resolve_hle("sys_io",id);
+        if(!pad || pad!=nova::resolve_hle("cellIo",id)) return 41;
+    }
+    if(nova::resolve_hle("sys_io",0xffffffff)) return 42;
+    auto pad_init=nova::resolve_hle("sys_io",0x1cf98800);
+    p.gpr[3]=8; pad_init(p);
+    if(p.gpr[3]!=0x80121102 || p.sysutil.ports) return 43;
+    p.gpr[3]=1; pad_init(p);
+    if(p.gpr[3] || p.sysutil.ports!=1) return 44;
+    nova::resolve_hle("sys_io",0x4d9b75d5)(p);
+    if(p.gpr[3] || p.sysutil.ports) return 45;
     p.pages.clear();
     p.pages.map(0,65536,7);
     auto invoke=[&](unsigned id) {

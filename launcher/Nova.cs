@@ -16,7 +16,7 @@ class Nova : Form {
     readonly Color panel=Color.FromArgb(28,35,56);
     readonly Color mint=Color.FromArgb(87,233,199);
     Label headline,title,serial,status,section;
-    Button lang,add,remove,boot,gpu,elf;
+    Button lang,add,remove,boot,gpu,elf,check;
     bool ru=true, busy;
     Disc Current { get { return library.SelectedIndex<0?null:games[library.SelectedIndex]; } }
     string L(string a,string b) {return ru?a:b;}
@@ -42,11 +42,12 @@ class Nova : Form {
         add.Text=L("+  Добавить игру","+  Add game");
         remove.Text=L("Убрать из списка","Remove from list");
         boot.Text=L("Запустить диск","Boot disc");
+        check.Text=L("Проверить игру","Check game");
         gpu.Text=L("Тест Vulkan","Vulkan test");
         elf.Text=L("Открыть ELF / SELF","Open ELF / SELF");
         title.Text=Current==null?L("Добавь игру","Add a game"):Current.Title;
         serial.Text=Current==null?"PS3_GAME":Current.Serial+"    /    Blu-ray";
-        boot.Enabled=remove.Enabled=Current!=null && !busy;
+        check.Enabled=boot.Enabled=remove.Enabled=Current!=null && !busy;
         gpu.Enabled=elf.Enabled=add.Enabled=lang.Enabled=library.Enabled=!busy;
     }
     void ShowGame() {
@@ -84,6 +85,26 @@ class Nova : Form {
             library.SelectedIndex=i;
         } catch(Exception e) {status.Text=e.Message;}
     }
+    void ShowReport(string report) {
+        using(var dialog=new Form()) {
+            dialog.Text=L("Проверка импортов","Import check")+"  /  "+Current.Serial;
+            dialog.StartPosition=FormStartPosition.CenterParent;
+            dialog.ClientSize=new Size(880,540);
+            dialog.MinimumSize=new Size(550,360);
+            dialog.BackColor=BackColor;
+            var info=new Label {Dock=DockStyle.Top, Height=58, Padding=new Padding(12,10,8,0),
+                ForeColor=mint, Text=status.Text+Environment.NewLine+
+                    L("HLE — функции ядра. LLE — гостевой код. missing — нет обработчика. invalid — неверный адрес.",
+                      "HLE = host functions. LLE = guest code. missing = no handler. invalid = bad address.")};
+            var details=new TextBox {Dock=DockStyle.Fill, ReadOnly=true, Multiline=true,
+                WordWrap=false, ScrollBars=ScrollBars.Both, BackColor=panel, ForeColor=Color.White,
+                Font=new Font("Consolas",10), Text=report.Replace("\r","").Replace("\n",Environment.NewLine)};
+            dialog.Controls.Add(details);
+            dialog.Controls.Add(info);
+            dialog.Shown+=delegate {details.Select(0,0);};
+            dialog.ShowDialog(this);
+        }
+    }
     async void Run(string mode,string file) {
         if(busy) return;
         busy=true;
@@ -93,6 +114,7 @@ class Nova : Form {
             var start=new ProcessStartInfo(Path.Combine(home,mode=="vk"?"NovaVulkan.exe":"nova.exe")) {
                 WorkingDirectory=home, UseShellExecute=false,CreateNoWindow=true,
                 RedirectStandardOutput=true, RedirectStandardError=true,
+                StandardOutputEncoding=System.Text.Encoding.UTF8,
                 Arguments=mode=="vk"?"":mode+" \""+file+"\"" };
             using(var p=Process.Start(start)) {
                 var output=p.StandardOutput.ReadToEndAsync();
@@ -102,7 +124,12 @@ class Nova : Form {
                 if(p.ExitCode==4 && mode!="vk")
                     result=L("Зашифрованный SELF. Исполнение остановлено до запуска PPU.",
                              "Encrypted SELF. Execution stopped before PPU startup.");
-                status.Text=result.Replace("\r","").Replace("\n","   ");
+                if(mode=="--check") {
+                    status.Text=p.ExitCode==0 ? L("Все статические импорты найдены. Запуск не проверялся.","Static imports resolved. Execution untested.") :
+                        p.ExitCode==3 ? L("Найдены проблемы с импортами. Игра не запускалась.","Import issues found. Game was not started.") :
+                        L("Проверка не завершена.","Check incomplete.");
+                    ShowReport(result);
+                } else status.Text=result.Replace("\r","").Replace("\n","   ");
             }
         } catch(Exception e) {status.Text=e.Message;}
         finally {busy=false; Labels();}
@@ -116,6 +143,7 @@ class Nova : Form {
         MaximizeBox=false;
         BackColor=Color.FromArgb(13,17,30);
         Place(new Label{Text="N O V A    /    PS3"},28,26,300,42,17).ForeColor=mint;
+        check=Place(new Button(),380,20,165,42,10);
         gpu=Place(new Button(),555,20,155,42,10);
         elf=Place(new Button(),720,20,170,42,10);
         lang=Place(new Button(),900,20,72,42,10);
@@ -152,6 +180,7 @@ class Nova : Form {
             ShowGame();Save();
         };
         gpu.Click+=delegate {Run("vk","");};
+        check.Click+=delegate {Run("--check",Current.Root);};
         boot.Click+=delegate {Run("--boot",Current.Root);};
         elf.Click+=delegate {
             using(var d=new OpenFileDialog{InitialDirectory=home,Filter="PPU ELF / SELF|*.elf;*.self;*.bin|All|*.*"})
