@@ -102,6 +102,8 @@ uint32_t attribute(Ppu& p,bool init) {
 HostCall spurs_function(uint32_t nid) {
     extern HostCall taskset_function(uint32_t);
     extern HostCall workload_function(uint32_t);
+    extern HostCall spurs_event_function(uint32_t);
+    if(auto fn=spurs_event_function(nid)) return fn;
     if(auto fn=workload_function(nid)) return fn;
     if(nid==0xaa6269a8) return [](Ppu& p){p.gpr[3]=initialize(p);};
     if(nid==0xca4c4600) return service<0>;

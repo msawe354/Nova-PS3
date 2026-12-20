@@ -98,3 +98,11 @@ and single-threaded synchronization still require hardware validation.
   name, priority and contention transfer. The layout has no hardware validation.
 - The sys_io alias uses the existing NOVA pad handlers. Identifiers were checked
   against the public [PSL1GHT libio exports](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libio/exports.h).
+- SPURS event identifiers follow the [PSL1GHT SPURS exports](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libspurs/exports.h).
+  A web search also returned a snippet containing a prototype from RPCS3.
+  No source was copied. Do not label the implementation as independently audited.
+  The NOVA group owns a single PPU wait slot per attached flag. The high
+  halfword of the first guest word carries the event bits. Direction, clear
+  and wait encodings, error returns and the guest layout are experimental.
+  TestSpursEvents covers synthetic signals and cooperative scheduling. Full
+  LV2 queue delivery, SPU task wakeups and hardware equivalence remain unverified.

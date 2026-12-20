@@ -3,8 +3,8 @@
 **Experimental Cell interpreter · Vulkan compute · Windows library in English and Russian**
 
 NOVA runs a small subset of static PPC64 test programs in ELF and plain SELF.
-BCES00510 reached SPURS taskset setup in a local test. Boot currently stops at
-`cellSpursEventFlagInitialize` (NID `0x5ef96465`). No game frames yet.
+BCES00510 reached SPURS event flag setup in a local test. Boot currently stops at
+`cellSpursLFQueueInitialize` (NID `0x011ee38b`). No game frames yet.
 The launcher only starts the local NOVA core and
 the NOVA Vulkan diagnostic.
 
@@ -102,6 +102,9 @@ $games = @("D:\Discs\GameA", "D:\Tests\sample.elf")
   управления через MMIO. Передачи MFC синхронные. SPURS создаёт группы
   рабочих SPU. Планировщик загружает программы в локальную память SPU,
   учитывает приоритеты и число доступных исполнителей.
+  Для событий SPURS реализованы маски, проверка без ожидания и ожидание
+  одним потоком PPU на флаг. Очередь обслуживает планировщик NOVA.
+  Доставка через полноценные очереди LV2 и пробуждение задач SPU не проверены.
   В BCES00510 прослежено выполнение команд SPU и передача данных через MFC.
   Завершение задач игры и вывод первого кадра пока не подтверждены.
 - При запуске диска доступны чтение файлов через cellFs и LV2, параметры

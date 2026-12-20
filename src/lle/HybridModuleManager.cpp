@@ -1,5 +1,14 @@
 #include "lle/HybridModuleManager.hpp"
+#include <iomanip>
+#include <sstream>
 namespace nova {
+namespace {
+std::string import_name(const std::string& module,uint32_t nid) {
+    std::ostringstream message;
+    message<<module<<" NID=0x"<<std::hex<<std::setw(8)<<std::setfill('0')<<nid;
+    return message.str();
+}
+}
 void HybridModuleManager::add_export(std::string module,uint32_t nid,uint32_t entry,uint32_t toc) {
     if((entry&3) || !exports.emplace(Key{module,nid},Guest{entry,toc}).second)
         throw std::runtime_error("invalid or duplicate guest export");
@@ -30,11 +39,11 @@ bool HybridModuleManager::invoke(Ppu& cpu) const {
     }
     const auto& [module,nid]=i->second;
     auto fn=resolve_hle(module,nid);
-    if(!fn) throw std::runtime_error("unresolved import "+module+" NID "+std::to_string(nid));
+    if(!fn) throw std::runtime_error("unresolved import "+import_name(module,nid));
     auto stub=cpu.pc;
     try { fn(cpu); }
     catch(const std::exception& e) {
-        throw std::runtime_error(module+" NID "+std::to_string(nid)+": "+e.what());
+        throw std::runtime_error(import_name(module,nid)+": "+e.what());
     }
     if(cpu.pc==stub) cpu.pc=cpu.lr&~uint64_t(3);
     return true;

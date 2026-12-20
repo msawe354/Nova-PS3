@@ -30,7 +30,7 @@ int main() {
     }
     try { modules.invoke(cpu); return 4; }
     catch(const std::runtime_error& e) {
-        if(!std::string_view(e.what()).contains("unresolved import")) return 5;
+        if(!std::string_view(e.what()).contains("unresolved import absent NID=0x00001234")) return 5;
     }
     // The same two sites must now both use the guest export.
     modules.add_export("absent",0x1234,512,0x123);

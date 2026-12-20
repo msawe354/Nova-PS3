@@ -31,7 +31,7 @@ struct GuestScheduler {
     std::map<uint32_t,ThreadState> other;
     uint32_t serial=1,slice{};
     bool reschedule{};
-    void schedule(Ppu&);
+    void schedule(Ppu&,unsigned* budget=nullptr);
     void finish(Ppu&);
     void create(Ppu&);
     void join(Ppu&);

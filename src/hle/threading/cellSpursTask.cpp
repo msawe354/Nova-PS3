@@ -87,6 +87,9 @@ HostCall taskset_function(uint32_t nid) {
                 p.gpr[3]=0x8041090a;
                 return;
             }
+            for(const auto& [key,flag]:g.events)
+                if(flag.taskset==p.gpr[3] && flag.attached) {p.gpr[3]=0x8041090a;return;}
+            std::erase_if(g.events,[&](const auto& item){return item.second.taskset==p.gpr[3];});
             g.tasksets.erase(p.gpr[3]);
             p.gpr[3]=0;
             return;

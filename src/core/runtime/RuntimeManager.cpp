@@ -17,7 +17,7 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) {
             if(cpu.pc==ThreadState::return_pc && !cpu.ended) cpu.threads.finish(cpu);
             if(cpu.ended && cpu.threads.other.empty()) return unsigned(cpu.exit_code);
             if(cpu.threads.reschedule || (!cpu.threads.other.empty() && ++cpu.threads.slice>=256))
-                cpu.threads.schedule(cpu);
+                cpu.threads.schedule(cpu,&budget);
         }
         if(cpu.sysutil.scheduler) cpu.sysutil.scheduler->tick(&cpu);
         if(exiting && cpu.pc==return_to_exit) {

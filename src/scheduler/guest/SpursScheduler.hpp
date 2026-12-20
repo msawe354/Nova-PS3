@@ -14,6 +14,13 @@ struct SpursScheduler {
         unsigned traced{};
     };
     struct Group {
+        struct EventFlag {
+            uint32_t taskset{},clear_mode{},direction{};
+            bool attached{};
+            struct Wait { uint32_t thread,output; uint16_t mask; bool any; };
+            std::optional<Wait> waiter;
+        };
+        std::map<uint32_t,EventFlag> events;
         struct Taskset {
             std::string name;
             uint64_t argument{};
@@ -36,11 +43,13 @@ struct SpursScheduler {
         std::string name;
         std::vector<Worker> workers;
         bool busy() const {
+            for(const auto& [address,flag]:events) if(flag.attached) return true;
             if(!tasksets.empty() || !workloads.empty()) return true;
             return std::ranges::any_of(workers,[](auto& w){return w.running;});
         }
     };
     std::map<uint32_t,Group> groups;
+    bool event_ready(Ppu& p,uint32_t thread);
     uint32_t next_id=0x04000000;
     bool active{};
     bool trace=std::getenv("NOVA_SPU_TRACE")!=nullptr;
