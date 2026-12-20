@@ -1,4 +1,5 @@
 #include "loader/GameLoader.hpp"
+#include "core/runtime/RuntimeBudget.hpp"
 #include "kernel/LV2Kernel.hpp"
 #include "hle/HLEModule.hpp"
 #include "filesystem/devices/DevBDVD.hpp"
@@ -6,6 +7,12 @@
 #include <fstream>
 #include <sstream>
 int main() {
+    if(nova::disc_budget(nullptr)!=100000000 || nova::disc_budget("1")!=1 ||
+       nova::disc_budget("1000000000")!=1000000000) return 60;
+    for(auto value:{"","0","1e6","-1"," 2","2 ","1000000001","4294967296"}) {
+        try { nova::disc_budget(value); return 61; }
+        catch(const std::invalid_argument&) {}
+    }
     namespace fs=std::filesystem;
     fs::path root="test-disc";
     auto game=root/"PS3_GAME";

@@ -5,6 +5,7 @@
 #include "loader/self/SELFHeader.hpp"
 #include "filesystem/devices/DevBDVD.hpp"
 #include "core/Emulator.hpp"
+#include "core/runtime/RuntimeBudget.hpp"
 #include <fstream>
 #include <ostream>
 
@@ -55,7 +56,7 @@ int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostr
     if(inspect) { log<<"ELF entry "<<cpu.pc<<'\n'; return 0; }
     log<<"PPU entry 0x"<<std::hex<<cpu.pc<<" TOC 0x"<<cpu.gpr[2]<<std::dec<<std::endl;
     unsigned result;
-    try { result=execute(cpu,disc?100000000u:1000000u,&modules); }
+    try { result=execute(cpu,disc?disc_budget():1000000u,&modules); }
     catch(...) {
         log<<"Stopped at PC=0x"<<std::hex<<cpu.pc;
         if(!(cpu.pc&3) && cpu.pages.allows(cpu.pc,4,MemoryManager::Execute))

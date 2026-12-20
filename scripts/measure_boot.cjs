@@ -18,10 +18,15 @@ if (mode==='paced') env.NOVA_SPURS_PACE_IDLE='1';
 else delete env.NOVA_SPURS_PACE_IDLE;
 const start = performance.now();
 const flag=fs.statSync(input,{throwIfNoEntry:false})?.isFile()?'--elf':'--boot';
+const limit=flag==='--elf'?'1000000':(env.NOVA_DISC_BUDGET??'100000000');
+if(!/^\d+$/.test(limit) || +limit<1 || +limit>1_000_000_000) {
+    console.error('Invalid NOVA_DISC_BUDGET');
+    process.exit(2);
+}
 const proc = spawn(exe,[flag,path.resolve(input)],{
     cwd:path.dirname(exe),env,windowsHide:true,stdio:['ignore','pipe','pipe']
 });
-const result = {mode,seconds:+seconds,enteredPPU:false,exitedPPU:false,queuePushes:0,
+const result = {mode,seconds:+seconds,budget:+limit,enteredPPU:false,exitedPPU:false,queuePushes:0,
     eventWaitCalls:0,scanouts:0,uniform:0,nonuniform:0,stop:'unknown'};
 const timer = setTimeout(()=>{
     if (proc.kill()) result.stop='time-limit';
@@ -43,7 +48,11 @@ for(const input of [proc.stdout,proc.stderr]) {
         if(/^NOVA PS3: (PPU instruction limit|SPURS event wait exhausted instruction budget)/.test(line))
             result.stop='instruction-limit';
         if(/^NOVA PS3: unresolved import /.test(line)) result.stop='missing-import';
-        if(/^NOVA PS3: unsupported /.test(line)) result.stop='unsupported-operation';
+        if(/^NOVA PS3: unsupported /.test(line)) {
+            result.stop='unsupported-operation';
+            const kind=/^NOVA PS3: unsupported (SPURS|SPU|MFC|PPU|VMX|LV2|RSX|GCM|FIFO|PRX)\b/.exec(line);
+            if(kind) result.subsystem=kind[1];
+        }
     });
 }
 proc.on('close',code=>{
