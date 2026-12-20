@@ -3,8 +3,11 @@
 **Experimental Cell interpreter · Vulkan compute · Windows library in English and Russian**
 
 NOVA runs a small subset of static PPC64 test programs in ELF and plain SELF.
-BCES00510 reached SPURS event flag setup in a local test. Boot currently stops at
-`cellSpursLFQueueInitialize` (NID `0x011ee38b`). No game frames yet.
+BCES00510 reached automatic save loading in a local test after SPURS queue
+initialization and task creation. The next unresolved import is
+`cellSaveDataAutoLoad2` (NID `0xfbd5c856`). No menu or game frames yet.
+Static import counts measure handler availability only. See [provenance and
+publication checks](PROVENANCE.md) for limitations.
 The launcher only starts the local NOVA core and
 the NOVA Vulkan diagnostic.
 

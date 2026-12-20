@@ -79,16 +79,22 @@ uint32_t create(Ppu& p,uint32_t revision) {
 }
 }
 HostCall taskset_function(uint32_t nid) {
+    extern HostCall task_execution_function(uint32_t);
+    if(auto fn=task_execution_function(nid)) return fn;
     if(nid==0x1ebcf459) return [](Ppu& p){
         auto& s=p.sysutil.scheduler;
         if(s && p.gpr[3]<=UINT32_MAX) for(auto& [addr,g]:s->groups) {
             if(!g.tasksets.contains(p.gpr[3])) continue;
+            if(!g.tasksets.at(p.gpr[3]).tasks.empty()) {p.gpr[3]=0x8041090a;return;}
             if(std::ranges::any_of(g.workers,[](auto& w){return w.running;})) {
                 p.gpr[3]=0x8041090a;
                 return;
             }
             for(const auto& [key,flag]:g.events)
                 if(flag.taskset==p.gpr[3] && flag.attached) {p.gpr[3]=0x8041090a;return;}
+            for(const auto& [key,q]:g.queues)
+                if(q.taskset==p.gpr[3] && (q.attached || !q.waiters.empty())) {p.gpr[3]=0x8041090a;return;}
+            std::erase_if(g.queues,[&](const auto& item){return item.second.taskset==p.gpr[3];});
             std::erase_if(g.events,[&](const auto& item){return item.second.taskset==p.gpr[3];});
             g.tasksets.erase(p.gpr[3]);
             p.gpr[3]=0;

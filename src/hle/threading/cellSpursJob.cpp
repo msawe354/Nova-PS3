@@ -74,9 +74,42 @@ uint32_t operate(Ppu& p,uint32_t nid) {
         return 0;
     }
     if(nid==0x7e4ea023) {scheduler->dispatch(group);return 0;}
+    if(nid==0xc765b995) {
+        if(!r[4]) return invalid;
+        p.store(r[4],group.address+0x100);
+        return 0;
+    }
     if(r[4]>=16 || !group.workloads.contains(r[4])) return missing;
     auto& job=group.workloads.at(r[4]);
     switch(nid) {
+    case 0x80a29e27: {
+        if(!r[5] || job.shutdown) return invalid;
+        auto src=p.translate(r[5],8,MemoryManager::Read);
+        std::array<uint8_t,8> priorities;
+        std::copy_n(p.memory.data()+src,8,priorities.begin());
+        if(std::ranges::any_of(priorities,[](auto n){return n>15;})) return invalid;
+        job.priority=priorities;
+        scheduler->dispatch(group);
+        return 0;
+    }
+    case 0xa73bf47e:
+        if(r[5]>1) return invalid;
+        if(r[5]) {
+            if(group.flag_receiver) return busy;
+            group.flag_receiver=uint32_t(r[4]);
+        } else {
+            if(group.flag_receiver!=r[4]) return missing;
+            group.flag_receiver.reset();
+        }
+        p.store(group.address+0x100,UINT32_MAX);
+        return 0;
+    case 0x5fd43fe4:
+        if(!job.shutdown) return invalid;
+        if(job.running) {
+            group.shutdown_waits[p.id]=r[4];
+            p.threads.reschedule=true;
+        }
+        return 0;
     case 0xd2e23fa9:
         if(job.handler) return busy;
         if(!r[5] || r[5]>UINT32_MAX || r[6]>UINT32_MAX || r[5]%4) return invalid;
@@ -102,6 +135,8 @@ uint32_t operate(Ppu& p,uint32_t nid) {
     case 0x98d5b343: job.shutdown=true; job.ready=0; return 0;
     case 0x57e4dec3:
         if(!job.shutdown || job.running) return busy;
+        for(auto& [tid,wid]:group.shutdown_waits) if(wid==r[4]) return busy;
+        if(group.flag_receiver==r[4]) group.flag_receiver.reset();
         group.workloads.erase(r[4]);
         return 0;
     default: return invalid;
@@ -111,6 +146,10 @@ template<uint32_t Id> void call(Ppu& p){p.gpr[3]=operate(p,Id);}
 }
 HostCall workload_function(uint32_t nid) {
     switch(nid) {
+    case 0x80a29e27: return call<0x80a29e27>;
+    case 0x5fd43fe4: return call<0x5fd43fe4>;
+    case 0xc765b995: return call<0xc765b995>;
+    case 0xa73bf47e: return call<0xa73bf47e>;
     case 0xefeb2679: return [](Ppu& p){p.gpr[3]=attribute(p);};
     case 0x4a5eab63: return [](Ppu& p){p.gpr[3]=set_name(p);};
     case 0xc0158d8b: return call<0xc0158d8b>;

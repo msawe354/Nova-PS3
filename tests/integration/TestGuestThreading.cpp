@@ -78,6 +78,14 @@ int main() {
     if(r[3] || call(0xc0158d8b,2400,2560)) return 18;
     auto job=p.load(2400);
     if(scheduler.groups.at(4096).workloads.at(job).class_name!="ABC") return 19;
+    if(call(0xc765b995,2840) || p.load(p.load(2840))!=UINT32_MAX ||
+       call(0xa73bf47e,job,1) || !call(0xa73bf47e,job,1)) return 22;
+    p.store(2864,0x10000000);
+    if(!call(0x80a29e27,job,2864) || call(0x80a29e27,job,2304)) return 23;
+    p.store(p.load(2840),0);
+    scheduler.tick(&p);
+    if(!scheduler.active || p.load(p.load(2840))!=UINT32_MAX || call(0xa73bf47e,job,0)) return 24;
+    scheduler.tick(&p); scheduler.tick(&p);
     if(call(0xf843818d,job,2) || !scheduler.active) return 14;
     if(w->spu.word(0x1c4)!=4096 || scheduler.groups.at(4096).workers[1].spu.word(0x1c8)!=1) return 21;
     scheduler.tick(); scheduler.tick();
@@ -86,6 +94,7 @@ int main() {
         if(worker.spu.reg[5][1]!=42) return 16;
     if(call(0x182d9890,job,2) || scheduler.groups.at(4096).workloads.at(job).running!=2) return 20;
     scheduler.tick(); scheduler.tick();
-    if(!call(0x57e4dec3,job) || call(0x98d5b343,job) || call(0x57e4dec3,job)) return 17;
+    if(!call(0x57e4dec3,job) || !call(0x5fd43fe4,job) || call(0x98d5b343,job) ||
+        call(0x5fd43fe4,job) || call(0x57e4dec3,job)) return 17;
     if(call(0xca4c4600) || p.sysutil.scheduler) return 9;
 }

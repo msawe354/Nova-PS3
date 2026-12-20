@@ -21,10 +21,12 @@ int main() {
     if(user(0x1573dc3f,512) || user(0x2a6d9d51,600)) return 3;
     p.threads.schedule(p);
     if(p.id!=2 || !r[13] || r[2]!=4096 || p.load(512)!=UINT32_MAX) return 4;
-    if(user(0x1573dc3f,512) || user(0xef87a695,600) || user(0x1bc200f4,512)) return 5;
+    if(user(0xaeb78725,512) || user(0xaeb78725,512)!=0x8001000a ||
+       user(0xef87a695,600) || user(0x1bc200f4,512)) return 5;
     r[3]=41;
     p.threads.schedule(p);
     if(p.id!=1 || p.load(512)!=1 || r[13]) return 6;
+    if(user(0xaeb78725,512)!=0x8001000a || p.threads.reschedule) return 15;
     if(user(0x1bc200f4,512) || user(0x1c9a942c,600)) return 7;
     if(user(0x13b1aada,2,768)) return 8;
     p.store(0,0x39600003); p.store(4,0x44000002);

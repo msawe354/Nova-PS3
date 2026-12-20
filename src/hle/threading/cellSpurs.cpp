@@ -35,6 +35,7 @@ uint32_t initialize(Ppu& p) {
     for(auto& w:g.workers) w.id=++scheduler.next_id;
     scheduler.groups.emplace(addr,std::move(g));
     std::fill_n(p.memory.data()+base,4096,0);
+    p.store(addr+0x100,UINT32_MAX);
     return 0;
 }
 template<unsigned Operation> void service(Ppu& p) {
@@ -103,6 +104,8 @@ HostCall spurs_function(uint32_t nid) {
     extern HostCall taskset_function(uint32_t);
     extern HostCall workload_function(uint32_t);
     extern HostCall spurs_event_function(uint32_t);
+    extern HostCall spurs_queue_function(uint32_t);
+    if(auto fn=spurs_queue_function(nid)) return fn;
     if(auto fn=spurs_event_function(nid)) return fn;
     if(auto fn=workload_function(nid)) return fn;
     if(nid==0xaa6269a8) return [](Ppu& p){p.gpr[3]=initialize(p);};

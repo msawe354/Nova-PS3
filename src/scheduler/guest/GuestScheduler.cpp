@@ -69,7 +69,9 @@ void GuestScheduler::schedule(Ppu& p,unsigned* budget) {
         for(auto it=other.begin();it!=other.end();++it) {
             auto& t=it->second;
             if(t.ended) continue;
-            if(p.sysutil.scheduler && !p.sysutil.scheduler->event_ready(p,t.id)) {
+            if(p.sysutil.scheduler && (!p.sysutil.scheduler->event_ready(p,t.id) ||
+                                       !p.sysutil.scheduler->queue_ready(p,t.id) ||
+                                       !p.sysutil.scheduler->tasks_ready(p,t.id))) {
                 waiting_for_spu=true;
                 continue;
             }

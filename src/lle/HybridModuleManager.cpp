@@ -1,6 +1,8 @@
 #include "lle/HybridModuleManager.hpp"
 #include <iomanip>
 #include <sstream>
+#include <cstdlib>
+#include <cstdio>
 namespace nova {
 namespace {
 std::string import_name(const std::string& module,uint32_t nid) {
@@ -41,10 +43,17 @@ bool HybridModuleManager::invoke(Ppu& cpu) const {
     auto fn=resolve_hle(module,nid);
     if(!fn) throw std::runtime_error("unresolved import "+import_name(module,nid));
     auto stub=cpu.pc;
+    static const char* trace=std::getenv("NOVA_TRACE_MODULE");
+    auto arg=cpu.gpr[3];
     try { fn(cpu); }
     catch(const std::exception& e) {
         throw std::runtime_error(import_name(module,nid)+": "+e.what());
     }
+    if(trace && module==trace)
+        std::fprintf(stderr,"%s %08x caller=%08x arg=%08x r4=%llx r5=%llx r6=%llx result=%08x\n",
+            module.c_str(),nid,unsigned(cpu.lr),unsigned(arg),
+            static_cast<unsigned long long>(cpu.gpr[4]),static_cast<unsigned long long>(cpu.gpr[5]),
+            static_cast<unsigned long long>(cpu.gpr[6]),unsigned(cpu.gpr[3]));
     if(cpu.pc==stub) cpu.pc=cpu.lr&~uint64_t(3);
     return true;
 }

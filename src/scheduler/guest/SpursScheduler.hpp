@@ -11,6 +11,7 @@ struct SpursScheduler {
         Spu spu;
         bool running{};
         int workload=-1;
+        uint32_t taskset{},task_id{};
         unsigned traced{};
     };
     struct Group {
@@ -21,11 +22,29 @@ struct SpursScheduler {
             std::optional<Wait> waiter;
         };
         std::map<uint32_t,EventFlag> events;
+        struct Queue {
+            uint32_t taskset,buffer,size,depth,direction;
+            bool attached{};
+            struct Wait { uint32_t thread, buffer; bool push; };
+            std::deque<Wait> waiters;
+        };
+        std::map<uint32_t,Queue> queues;
         struct Taskset {
+            struct Task {
+                enum class State { Ready, Running, Done } state=State::Ready;
+                uint32_t entry{},context{},context_size{},exit_code{};
+                std::vector<uint8_t> image;
+                Spu::Quad args{};
+                uint32_t joiner{},result{};
+                bool detached{};
+            };
+            std::map<uint32_t,Task> tasks;
+            uint32_t joiner{};
             std::string name;
             uint64_t argument{};
             std::array<uint8_t,8> priorities{};
             uint32_t contention{};
+            bool shutdown{};
         };
         std::map<uint32_t,Taskset> tasksets;
         struct Workload {
@@ -38,11 +57,14 @@ struct SpursScheduler {
             bool shutdown{};
         };
         std::map<uint32_t,Workload> workloads;
+        std::optional<uint32_t> flag_receiver;
+        std::map<uint32_t,uint32_t> shutdown_waits;
         uint32_t id{},address{},priority{},ppu_priority{};
         bool exit_when_idle{};
         std::string name;
         std::vector<Worker> workers;
         bool busy() const {
+            for(const auto& [address,q]:queues) if(q.attached || !q.waiters.empty()) return true;
             for(const auto& [address,flag]:events) if(flag.attached) return true;
             if(!tasksets.empty() || !workloads.empty()) return true;
             return std::ranges::any_of(workers,[](auto& w){return w.running;});
@@ -50,6 +72,9 @@ struct SpursScheduler {
     };
     std::map<uint32_t,Group> groups;
     bool event_ready(Ppu& p,uint32_t thread);
+    bool queue_ready(Ppu& p,uint32_t thread);
+    void launch_tasks(Group& g);
+    bool tasks_ready(Ppu& p,uint32_t thread);
     uint32_t next_id=0x04000000;
     bool active{};
     bool trace=std::getenv("NOVA_SPU_TRACE")!=nullptr;
@@ -66,6 +91,7 @@ struct SpursScheduler {
         w.running=active=true;
     }
     void dispatch(Group& g) {
+        launch_tasks(g);
         constexpr uint32_t entry=0xa00;
         for(unsigned i=0;i<g.workers.size();i++) {
             auto& w=g.workers[i];
@@ -108,9 +134,16 @@ struct SpursScheduler {
         }
     }
     void tick(Ppu* cpu=nullptr) {
-        if(!active) return;
+        if(!active && (!cpu || std::ranges::none_of(groups,[](const auto& item) {
+            return item.second.flag_receiver.has_value();
+        }))) return;
         active=false;
         for(auto& [addr,group]:groups) {
+            if(cpu && group.flag_receiver && cpu->load(addr+0x100)==0) {
+                auto& job=group.workloads.at(*group.flag_receiver);
+                if(!job.shutdown && job.ready<255) ++job.ready;
+                cpu->store(addr+0x100,UINT32_MAX);
+            }
             for(auto& w:group.workers) {
                 if(!w.running) continue;
                 if(trace && w.traced<48 && &w==&group.workers.front()) {
@@ -126,6 +159,14 @@ struct SpursScheduler {
                         " (worker "+std::to_string(w.id)+")");
                 }
                 w.running=!w.spu.stopped;
+                if(!w.running && w.taskset) {
+                    auto& tasks=group.tasksets.at(w.taskset).tasks;
+                    auto& task=tasks.at(w.task_id);
+                    task.exit_code=w.spu.reg[3][0];
+                    task.state=Group::Taskset::Task::State::Done;
+                    if(task.detached) tasks.erase(w.task_id);
+                    w.taskset=0;
+                }
                 if(!w.running && w.workload>=0) {
                     --group.workloads.at(w.workload).running;
                     w.workload=-1;

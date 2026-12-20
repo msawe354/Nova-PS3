@@ -1,0 +1,49 @@
+#include "hle/HLEModule.hpp"
+#include "scheduler/guest/SpursScheduler.hpp"
+
+int main() {
+    nova::Ppu p(65536);
+    p.sysutil.scheduler=std::make_shared<nova::SpursScheduler>();
+    auto& s=*p.sysutil.scheduler;
+    auto& group=s.groups[4096];
+    group.address=4096;
+    group.workers.resize(2);
+    auto& set=group.tasksets[8192];
+    set.priorities[0]=1;
+    set.priorities[1]=4;
+    set.contention=1;
+    auto call=[&](uint32_t id,uint32_t a,uint32_t b=0,uint32_t c=0,uint32_t d=0,uint32_t e=0) {
+        p.gpr[3]=a;p.gpr[4]=b;p.gpr[5]=c;p.gpr[6]=d;p.gpr[7]=e;
+        nova::resolve_hle("cellSpurs",id)(p);
+        return p.gpr[3];
+    };
+    constexpr unsigned elf=16384,ts=8192,create=0xe14ca62d,join=0xa7a94892,poll=0x838fa4f0;
+    p.store(elf,0x7f454c46);p.store(elf+4,0x01020100);p.store(elf+16,0x00020017);
+    p.store(elf+20,1);p.store(elf+24,0x3000);p.store(elf+28,52);
+    p.store(elf+40,0x00340020);p.store(elf+44,0x10000);
+    p.store(elf+52,1);p.store(elf+56,128);p.store(elf+60,0x3000);
+    p.store(elf+68,8);p.store(elf+72,16);p.store(elf+76,5);
+    p.store(elf+128,(0xc0u<<21)|(3<<14)|(3<<7)|3); // double r3
+    p.store(elf+132,0);
+    p.store(512,21);
+    if(call(0x58d58fcf,ts,128) || p.load(128)!=4096 || call(0x8adadf65,256)) return 1;
+    if(call(create,ts,128,elf,512,256) || !group.workers[1].running ||
+        group.workers[1].spu.pc!=0x3000 || p.load(128)!=0) return 2;
+    if(!call(poll,ts,0,192) || call(create,ts,132,elf,512,256) || p.load(132)!=1 ||
+       group.workers[0].running) return 3;
+    if(call(join,ts,0,192) || !p.threads.reschedule) return 4;
+    unsigned budget=10;
+    p.threads.schedule(p,&budget);
+    if(p.load(192)!=42 || budget!=8 || !group.workers[1].running) return 5;
+    s.tick(&p);s.tick(&p);
+    if(call(poll,ts,1,192) || !call(join,ts,1,192)) return 6;
+    p.store(elf+72,4);
+    try { call(create,ts,128,elf,512,256); return 7; } catch(const std::runtime_error&) {}
+    if(!set.tasks.empty()) return 8;
+    p.store(elf+72,16);
+    p.gpr[9]=512;
+    if(call(0xbeb600ac,ts,128,elf,0,0) || call(0xa789e631,ts) ||
+       !call(create,ts,128,elf,512,256) || call(0x9f72add3,ts)) return 9;
+    p.threads.schedule(p,&budget);
+    if(group.tasksets.contains(ts)) return 10;
+}

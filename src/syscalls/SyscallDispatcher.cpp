@@ -5,9 +5,11 @@ namespace nova {
 uint32_t disc_call(Ppu&,uint32_t);
 uint32_t current_time(Ppu&);
 uint32_t local_timezone(Ppu&);
+uint32_t tty_write(Ppu&);
 std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
         auto& r=cpu.gpr;
         switch(r[11]) {
+        case 403:r[3]=tty_write(cpu);return {};
         case 43: cpu.threads.reschedule=true; r[3]=0;return {};
         case 44: cpu.threads.join(cpu);return {};
         case 49: {

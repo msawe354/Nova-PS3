@@ -33,16 +33,19 @@ template<int Action> void mutex_op(Ppu& c) {
     if(Action==0) {
         if(owner!=free_owner) { result=0x8001000a; return; }
         c.store(p,dead);
-    } else if(Action==1) {
+    } else if(Action==1 || Action==3) {
         if(owner==free_owner) c.store(p,c.id);
         else if(owner==dead) {result=0x80010002;return;}
         else if(owner!=c.id) {
+            if constexpr(Action==3) {result=0x8001000a;return;}
             c.mutex=p;
             c.deadline=c.gpr[4]?thread_clock()+c.gpr[4]:0;
             c.threads.reschedule=true;
         }
-        else if(c.load(p+8)&16) c.store(p+12,depth+1);
-        else {result=0x80010008; return;}
+        else if(c.load(p+8)&16) {
+            if(depth==UINT32_MAX) {result=0x80010009;return;}
+            c.store(p+12,depth+1);
+        } else {result=Action==3?0x8001000a:0x80010008; return;}
     } else {
         if(owner!=c.id) {result=0x80010009; return;}
         if(depth) c.store(p+12,depth-1);
@@ -84,6 +87,7 @@ HostCall resolve_user(uint32_t nid) {
     };
     case 0x2f85c0ef: return create;
     case 0x1573dc3f: return mutex_op<1>;
+    case 0xaeb78725: return mutex_op<3>;
     case 0x1bc200f4: return mutex_op<2>;
     case 0xc3476d0c: return mutex_op<0>;
     case 0x350d454e: return thread_id;

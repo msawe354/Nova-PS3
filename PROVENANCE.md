@@ -119,3 +119,12 @@ and single-threaded synchronization still require hardware validation.
   and wait encodings, error returns and the guest layout are experimental.
   TestSpursEvents covers synthetic signals and cooperative scheduling. Full
   LV2 queue delivery, SPU task wakeups and hardware equivalence remain unverified.
+- Queue and task dispatch use the [public SPURS export list](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libspurs/exports.h).
+  TestSpursQueue and TestSpursExecution use generated memory and ELF32 SPU
+  programs. Tagged group addresses and queue mode 3 were observed during
+  local BCES00510 execution. The guest queue header, mode bits, argument
+  registers and task lifecycle are NOVA experiments. No hardware comparison,
+  complete SPURS task runtime or task context switching is claimed.
+- TTY output and lightweight mutex dispatch use public [TTY declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/tty.h)
+  and [LV2 exports](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/liblv2/exports.h).
+  Module tracing is opt-in. Keep guest diagnostics local.
