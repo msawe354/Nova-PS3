@@ -3,9 +3,9 @@
 **Experimental Cell interpreter · Vulkan compute · Windows library in English and Russian**
 
 NOVA runs a small subset of static PPC64 test programs in ELF and plain SELF.
-BCES00510 reached automatic save loading in a local test after SPURS queue
-initialization and task creation. The next unresolved import is
-`cellSaveDataAutoLoad2` (NID `0xfbd5c856`). No menu or game frames yet.
+BCES00510 reached RSX command submission after SPURS queue setup, automatic
+save loading and GCM initialization. A local run switched between solid-color
+1280×720 buffers. No menu, gameplay or game FPS measurement yet.
 Static import counts measure handler availability only. See [provenance and
 publication checks](PROVENANCE.md) for limitations.
 The launcher only starts the local NOVA core and
@@ -24,8 +24,10 @@ the NOVA Vulkan diagnostic.
 
 Скрипт проверяет SHA-256 архивов Vulkan-Headers и glslang, собирает два
 исполняемых файла C++ и лаунчер, выполняет проверки PPU и Vulkan.
-Папку `build/NOVA` можно переносить целиком. Файл `nova.local` содержит
-локальные пути библиотеки. Не публикуй его.
+Для переноса сборки выполни `./scripts/package_release.ps1`. Скрипт проверит
+состав и контрольные суммы файлов в `build/Nova-Standalone.zip`. Каталог
+`build/NOVA` может содержать приватные файлы `*.local`. Не публикуй каталог,
+локальные отчёты и трассировки. Перед коммитом см. [проверки](PROVENANCE.md).
 
 Без аргументов `nova.exe` открывает двуязычную библиотеку `NovaPS3.exe` из своей папки.
 Для прямого запуска перетащи папку диска или файл ELF/SELF на `nova.exe`.
@@ -97,7 +99,11 @@ $games = @("D:\Discs\GameA", "D:\Tests\sample.elf")
   Для гостевых потоков доступны отдельные регистры, стеки, TLS,
   ожидание завершения, базовые операции lwmutex и lwcond.
   Реализована часть cellSysutil, cellIo и cellAudio. Аудиопорты выделяют
-  буферы в памяти PPU. Воспроизведение и уведомления пока недоступны.
+  буферы в памяти PPU. Запуск и остановка меняют состояние порта, индекс
+  чтения продвигается по таймеру. Воспроизведение и уведомления пока недоступны.
+  Для запросов языка гостевой системы можно задать `$env:NOVA_LANG="ru"`.
+  Автосохранения обычных файлов доступны до завершения сеанса. Защищённые
+  файлы и перенос сохранений на диск не поддерживаются.
   Гостевые экспорты PPU имеют приоритет. Реализована часть статических
   таблиц PRX. Динамическая загрузка модулей прошивки пока недоступна.
 - Raw SPU исполняет часть целочисленных команд, переходы и операции с
@@ -118,6 +124,12 @@ $games = @("D:\Discs\GameA", "D:\Tests\sample.elf")
   Для видеомодулей Windows открывает декодеры Media Foundation. Выдача
   кадров гостевому коду пока не реализована.
 - Vulkan проверяет развёртку A8R8G8B8 и очистку буфера 1280×720.
+  В ядре отдельно работают отображение памяти RSX, виртуальный видеовыход,
+  обработка части команд FIFO и чтение линейных буферов на CPU. Смена
+  буфера в гостевой системе не выводит изображение в окно Vulkan.
+  В локальном прогоне BCES00510 версии 01.00 для 139 из 184 импортов
+  нашлись обработчики. Осталось 45 пропусков. Трассировка `NOVA_TRACE_FIFO=1`
+  показывает вызовы и признак одноцветной поверхности `uniform=1`.
   Тестовая программа PPU записывает пакет FIFO с цветом и маской.
   Методы 0x1d90 и 0x1d94 поддерживают маски каналов и повторные записи.
   Диагностика проверяет сохранение зелёного канала и альфа-канала.

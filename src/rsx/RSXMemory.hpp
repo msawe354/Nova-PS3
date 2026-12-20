@@ -2,14 +2,17 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <memory>
 #include <vector>
 
 namespace nova::rsx {
+struct Context;
 struct IoMap {
     static constexpr uint32_t page=1u<<20, limit=256*page;
     struct Region { uint32_t ea,io,size; };
     std::vector<Region> regions;
     bool loaded{};
+    std::shared_ptr<Context> context;
 
     std::optional<uint32_t> translate(uint64_t addr,bool reverse) const {
         for(auto r:regions) {

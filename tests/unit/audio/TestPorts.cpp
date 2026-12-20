@@ -1,5 +1,6 @@
 #include "hle/HLEModule.hpp"
 #include "kernel/LV2Kernel.hpp"
+namespace nova {void advance_audio(Ppu&,uint64_t);}
 
 int main() {
     nova::Ppu p(10*65536);
@@ -34,6 +35,15 @@ int main() {
     p.gpr[3]=base;
     nova::Lv2{}.dispatch(p);
     if(p.gpr[3]!=0x80010002 || p.load(pcm)!=123 || p.pages.available()!=65536) return 14;
+    constexpr unsigned start=0x89be28f2,stop=0x5b1e2c73;
+    if(!call(stop) || call(start) || !call(start) || call(config,0,512) || p.load(516)!=2) return 15;
+    auto now=p.sysutil.audio.ports[0].started;
+    nova::advance_audio(p,now+5333);
+    if(p.load(base+4) || p.load(pcm)!=123) return 16;
+    nova::advance_audio(p,now+5334);
+    if(p.load(base+4)!=1 || p.load(pcm)) return 17;
+    nova::advance_audio(p,now+48000);
+    if(p.load(base+4)!=1 || call(stop) || !call(stop)) return 18;
     if(call(close) || !call(close) || !call(config,0,512)) return 8;
     if(call(open,256,128) || call(config,0,512) || p.load(p.load(540))) return 9;
     if(call(0xca5ac370) || p.pages.available()!=free) return 10;

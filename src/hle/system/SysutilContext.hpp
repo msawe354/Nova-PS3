@@ -5,19 +5,28 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 namespace nova {
 class Bdvd;
 struct DiscFileTable;
 struct SpursScheduler;
+struct SaveSession;
 struct AudioContext {
     struct Port {
         uint32_t base{},channels{},blocks{},bytes{};
         float level{1.f};
+        uint64_t started{},consumed{};
+        uint32_t index{};
     };
     bool loaded{},initialized{};
     std::array<Port,8> ports{};
 };
 struct SysutilContext {
+    std::shared_ptr<SaveSession> saves;
+    std::optional<unsigned> process_exit;
+    struct Display { uint8_t resolution=2,format=0,aspect=2; uint32_t pitch=5120; } display;
+    std::array<uint32_t,7> pad_settings{};
+    std::array<std::array<uint32_t,10>,7> pad_samples{};
     bool modules_initialized{};
     bool avconf{};
     float gamma=1.f;

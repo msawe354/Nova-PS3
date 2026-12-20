@@ -1,0 +1,87 @@
+#include "rsx/RSXContext.hpp"
+#include "rsx/fifo/FIFOParser.hpp"
+#include <sstream>
+namespace nova::rsx {
+namespace {
+// Linear 32-bit local color attachments. Reject unsupported targets before
+// touching memory, including out-of-bounds rectangles and depth clears.
+void clear(Ppu& p,Context& ctx,uint32_t bits) {
+    auto reg=[&](unsigned offset){return ctx.registers[offset/4];};
+    auto mask=color_mask(bits),enable=reg(0x220),color=reg(0x1d90);
+    auto channels=reg(0x324);
+    mask&=((channels&1)?0xffu:0)|((channels&0x100)?0xff00u:0)|
+          ((channels&0x10000)?0xff0000u:0)|((channels&0x1000000)?0xff000000u:0);
+    if(!(enable&15)) return;
+    auto format=reg(0x208);
+    if((format&0xff00)!=0x100 || ((format&31)!=5 && (format&31)!=8))
+        throw std::runtime_error("unsupported GCM color format");
+    unsigned x=reg(0x200)&65535,y=reg(0x204)&65535,w=reg(0x200)>>16,h=reg(0x204)>>16;
+    auto clip=[](unsigned& pos,unsigned& size,uint32_t scissor) {
+        unsigned begin=scissor&65535,end=begin+(scissor>>16);
+        auto left=std::max(begin,pos),right=std::min(end,pos+size);
+        pos=left;size=right>left?right-left:0;
+    };
+    clip(x,w,reg(0x8c0));clip(y,h,reg(0x8c4));
+    if(w>4096 || h>4096) throw std::runtime_error("GCM clear dimensions");
+    if(!w || !h) return;
+    constexpr unsigned address[]={0x210,0x218,0x288,0x28c};
+    constexpr unsigned stride[]={0x20c,0x21c,0x280,0x284};
+    constexpr unsigned dma[]={0x194,0x18c,0x1b4,0x1b8};
+    for(unsigned i=0;i<4;i++) if(enable&(1u<<i)) {
+        auto offset=reg(address[i]),pitch=reg(stride[i]);
+        if((reg(dma[i]) && reg(dma[i])!=0xfeed0000) || ((offset|pitch)&3) ||
+           pitch<(x+w)*4 || uint64_t(offset)+uint64_t(y+h-1)*pitch+4*(x+w)>Context::bytes)
+            throw std::runtime_error("unsupported GCM clear target");
+    }
+    for(unsigned i=0;i<4;i++) if(enable&(1u<<i)) {
+        for(unsigned row=y;row<y+h;row++) {
+            auto addr=uint64_t(Context::local)+reg(address[i])+row*reg(stride[i])+x*4;
+            for(unsigned j=0;j<w;++j,addr+=4) {
+                auto old=mask==UINT32_MAX?0:p.load(addr);
+                p.store(addr,(old&~mask)|(color&mask));
+            }
+        }
+    }
+}
+}
+void surface_method(Ppu& p,Context& ctx,uint32_t method,uint32_t value) {
+    // Raster state persists across submissions. Draws still require a
+    // matching shader pipeline and must not be acknowledged by this path.
+    if((method>=0x300 && method<=0x388) || (method>=0xa20 && method<=0xa3c) ||
+       (method>=0xa60 && method<=0xa7c)) {
+        ctx.registers.at(method/4)=value;
+        return;
+    }
+    switch(method) {
+    case 0x60:case 0x64:
+        if(method==0x64 && ((value&3) || value>=4096))
+            throw std::runtime_error("invalid GCM semaphore offset");
+        ctx.registers[method/4]=value;return;
+    case 0x6c:p.store(ctx.labels()+ctx.registers[0x64/4],value);return;
+    case 0x1d70:case 0x1d74: {
+        auto offset=ctx.registers[0x1d6c/4];
+        if((offset&15) || offset>=4096) throw std::runtime_error("bad GCM label offset");
+        if(method==0x1d70) value=(value&0xff00ff00)|((value&0xff)<<16)|((value>>16)&0xff);
+        p.store(ctx.labels()+offset,value);
+        return;
+    }
+    case 0x50: p.store(ctx.control()+8,value);return;
+    case 0x100:case 0x110:return; // NOP and wait-for-idle on a synchronous backend
+    case 0x18c:case 0x194:case 0x198:case 0x1b4:case 0x1b8:
+    case 0x394:case 0x398:
+    case 0x2b8:case 0x1834:case 0x183c:case 0x1fcc:case 0x1a8:case 0x1450:
+    case 0x8c0:case 0x8c4:case 0x8cc:case 0x8e4:case 0xa00:case 0xa04:
+    case 0x142c:case 0x1478:case 0x1d60:case 0x1d6c:case 0x1d78:case 0x1d7c:
+    case 0x1d84:case 0x1d88:case 0x1d8c:case 0x1dac:case 0x1db0:
+    case 0x200:case 0x204:case 0x208:case 0x20c:case 0x210:case 0x214:
+    case 0x218:case 0x21c:case 0x220:case 0x22c:
+    case 0x280:case 0x284:case 0x288:case 0x28c:case 0x1d90:
+        ctx.registers[method/4]=value;return;
+    case 0x1d94:clear(p,ctx,value);return;
+    default:
+        std::ostringstream message;
+        message<<"unsupported GCM method 0x"<<std::hex<<method;
+        throw std::runtime_error(message.str());
+    }
+}
+}

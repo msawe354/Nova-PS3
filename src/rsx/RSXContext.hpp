@@ -1,0 +1,47 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include "scheduler/guest/GuestThread.hpp"
+#include <optional>
+#include <vector>
+namespace nova::rsx {
+struct Context {
+    static constexpr uint32_t local=0xc0000000,bytes=249u<<20;
+    uint32_t base{},io{},size{},backing{};
+    uint32_t control() const {return base+0x100;}
+    uint32_t labels() const {return base+0x1000;}
+    uint32_t to_io() const {return base+0x2000;}
+    uint32_t to_ea() const {return base+0x4000;}
+    struct Display {uint32_t offset{},pitch{},width{},height{};};
+    std::array<Display,8> buffers{};
+    struct Tile {
+        uint32_t location,offset,size,pitch,compression,tag,bank;
+        bool bound;
+    };
+    struct Zcull {
+        uint32_t offset,width,height,start,format,samples,direction,cull_format;
+        uint32_t stencil_func,stencil_ref,stencil_mask;
+    };
+    std::array<std::optional<Tile>,15> tiles{};
+    std::array<std::optional<Zcull>,8> zcull{};
+    const Tile* tile_at(uint32_t location,uint32_t offset) const {
+        for(auto& t:tiles)
+            if(t && t->bound && t->location==location && offset>=t->offset && offset-t->offset<t->size)
+                return &*t;
+        return nullptr;
+    }
+    uint32_t flip_mode=2,front=UINT32_MAX,flip_handler{},vblank_handler{},queue_handler{};
+    uint32_t pending=UINT32_MAX;
+    uint32_t user_handler{};
+    std::optional<uint32_t> user_event;
+    std::vector<uint8_t> scanout;
+    std::array<uint32_t,2048> registers{};
+    bool flip_event{},queue_event{};
+    uint64_t next_vblank{};
+    std::optional<ThreadState> interrupted;
+};
+constexpr uint32_t callback_return=0xfffffff0;
+uint32_t enqueue_flip(Ppu&);
+void surface_method(Ppu&,Context&,uint32_t method,uint32_t value);
+void service_display(Ppu&,uint64_t now);
+}

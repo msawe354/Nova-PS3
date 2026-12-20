@@ -16,6 +16,9 @@ struct DiscFileTable {
         std::time_t modified=std::time(nullptr);
     };
     struct File {
+        using Entries=std::vector<std::pair<std::string,bool>>;
+        std::optional<Entries> entries;
+        bool cache_dir{};
         std::ifstream stream;
         uint64_t size{},pos{},flags{};
         std::shared_ptr<Buffer> buffer;
@@ -28,7 +31,14 @@ struct DiscFileTable {
     std::map<std::string, Directory> directories;
     std::string pending_game;
     std::map<std::string,SFOMetadata> game_data;
+    static constexpr uint64_t capacity=64ull<<20;
+    uint64_t free_bytes() const {
+        uint64_t used=0;
+        for(auto& [name,file]:files) used+=file->size();
+        return capacity-used;
+    }
     void clear_cache() {
+        for(auto& f:slots) if(f.cache_dir) f.entries.reset();
         for(auto& f:slots) if(f.buffer && f.buffer->cache) f.buffer.reset();
         auto on_cache=[](const auto& item){return item.first.starts_with("/dev_hdd1/");};
         std::erase_if(files,on_cache);

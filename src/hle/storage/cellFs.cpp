@@ -58,10 +58,14 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
                        badfd=0x8001002a,io=0x8001002b;
     auto& s=p.sysutil;
     auto a=p.gpr[3],b=p.gpr[4],c=p.gpr[5],d=p.gpr[6];
-    auto writable=[&](uint64_t addr,uint64_t n){return addr && p.pages.allows(addr,n,MemoryManager::Write);};
+    auto writable=[&](uint64_t addr,uint64_t n){
+        if(!addr) return false;
+        try {p.translate(addr,n,MemoryManager::Write);return true;}
+        catch(const std::out_of_range&) {return false;}
+    };
     auto result=[&](uint64_t n){ if(d) {p.store(d,n>>32); p.store(d+4,n);} };
     if((op==808 || op==809) && !writable(b,52)) return fault;
-    if(op==801 || op==808 || op==811) {
+    if(op==801 || op==805 || op==808 || op==811 || op==813 || op==814 || op==840) {
         if(!a || (op==801 && !writable(c,4))) return fault;
         std::string path;
         for(;;++a) {
@@ -73,6 +77,75 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
             path+=char(p.memory[offset]);
         }
         if(op!=801 && path.ends_with('/')) path.pop_back();
+        if(op==840) {
+            if(!writable(b,4) || !writable(c,8)) return fault;
+            if(path!="/dev_hdd0" && path!="/dev_hdd1" &&
+               (!s.files || (!s.files->directories.contains(path) && !s.files->files.contains(path)))) return missing;
+            auto space=s.files?s.files->free_bytes():DiscFileTable::capacity;
+            p.store(b,4096);p.store(c,0);p.store(c+4,space/4096);
+            return 0;
+        }
+        if(op==813 || op==814) {
+            if(path=="/dev_bdvd" || path.starts_with("/dev_bdvd/")) return 0x80010026;
+            if(!s.files || !s.files->writable_path(path)) return missing;
+            auto& table=*s.files;
+            if(op==813) {
+                if(!table.directories.contains(path)) return missing;
+                auto prefix=path+"/";
+                auto nonempty=[&](auto& entries) {
+                    auto i=entries.lower_bound(prefix);
+                    return i!=entries.end() && i->first.starts_with(prefix);
+                };
+                if(nonempty(table.files) || nonempty(table.directories)) return 0x80010036;
+                table.directories.erase(path);
+            } else {
+                auto entry=table.files.find(path);
+                if(entry==table.files.end()) return missing;
+                if(entry->second.use_count()>1) return 0x8001000a;
+                table.files.erase(entry);
+            }
+            auto parent=table.directories.find(path.substr(0,path.rfind('/')));
+            if(parent!=table.directories.end()) parent->second.modified=std::time(nullptr);
+            return 0;
+        }
+        if(op==805) {
+            if(!writable(b,4)) return fault;
+            if(!s.files) s.files=std::make_shared<DiscFileTable>();
+            auto& table=*s.files;
+            auto slot=std::find_if(table.slots.begin(),table.slots.end(),[](auto& f){
+                return !f.stream.is_open() && !f.buffer && !f.entries;
+            });
+            if(slot==table.slots.end()) return 0x8001002c;
+            DiscFileTable::File::Entries names={{".",true},{"..",true}};
+            if(table.directories.contains(path)) {
+                auto prefix=path+"/";
+                auto append=[&](auto& entries,bool dir) {
+                    for(auto& [name,value]:entries) if(name.starts_with(prefix)) {
+                        auto leaf=name.substr(prefix.size());
+                        if(!leaf.contains('/') && leaf.size()<=255) names.emplace_back(leaf,dir);
+                    }
+                };
+                append(table.directories,true);append(table.files,false);
+            } else if(s.disc) {
+                try {
+                    auto dir=s.disc->resolve(path,true);
+                    if(!std::filesystem::is_directory(dir)) return invalid;
+                    for(auto& entry:std::filesystem::directory_iterator(dir)) {
+                        if(entry.is_symlink() || (!entry.is_regular_file() && !entry.is_directory())) continue;
+                        auto name=entry.path().filename().string();
+                        if(name.size()>255 || names.size()>=16384) return invalid;
+                        names.emplace_back(name,entry.is_directory());
+                    }
+                } catch(const std::filesystem::filesystem_error&) {return missing;}
+                  catch(const std::invalid_argument&) {return missing;}
+            } else return missing;
+            std::sort(names.begin()+2,names.end());
+            slot->entries=std::move(names);
+            slot->cache_dir=path.starts_with("/dev_hdd1/");
+            slot->pos=0;
+            p.store(b,3+unsigned(slot-table.slots.begin()));
+            return 0;
+        }
         if(op==811) {
             if(path.starts_with("/dev_bdvd/")) return 0x80010026;
             if(!s.files) return missing;
@@ -113,7 +186,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         if(!s.files) s.files=std::make_shared<DiscFileTable>();
         for(unsigned i=0;i<s.files->slots.size();++i) {
             auto& f=s.files->slots[i];
-            if(f.stream.is_open() || f.buffer) continue;
+            if(f.stream.is_open() || f.buffer || f.entries) continue;
             if(s.files->writable_path(path)) {
                 if(path.ends_with('/') || path.ends_with("/.") || path.ends_with("/..") ||
                    path.find('\\')!=path.npos || (b&3)==3 || (b&~0xf03ull)) return invalid;
@@ -157,6 +230,20 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
     }
     if(!s.files || a<3 || a-3>=s.files->slots.size()) return badfd;
     auto& f=s.files->slots[a-3];
+    if(op==806 || op==807) {
+        if(!f.entries) return badfd;
+        if(op==807) {f.entries.reset();return 0;}
+        if(!writable(c,8) || !writable(b,258)) return fault;
+        p.store(c,0);p.store(c+4,0);
+        if(f.pos>=f.entries->size()) return 0;
+        auto& [name,dir]=f.entries->at(f.pos++);
+        auto target=p.memory.data()+p.translate(b,258,MemoryManager::Write);
+        std::fill_n(target,258,0);
+        target[0]=dir?1:2;target[1]=uint8_t(name.size());
+        std::memcpy(target+2,name.data(),name.size());
+        p.store(c+4,258);
+        return 0;
+    }
     if(!f.stream.is_open() && !f.buffer) return badfd;
     if(op==804) {
         if(f.buffer) f.buffer.reset(); else f.stream.close();
@@ -180,15 +267,13 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
     if(op==803) {
         if(!f.buffer || !(f.flags&3)) return badfd;
         auto pos=f.flags&0x100?f.size:f.pos;
-        constexpr uint64_t limit=64ull<<20;
+        constexpr uint64_t limit=DiscFileTable::capacity;
         if(pos>limit || c>limit-pos) return 0x80010023;
         if(c) {
             if(!b) return fault;
             auto src=p.translate(b,c,MemoryManager::Read);
             if(pos+c>f.size) {
-                uint64_t total=pos+c-f.size;
-                for(auto& entry:s.files->files) total+=entry.second->size();
-                if(total>limit) return 0x80010023;
+                if(pos+c-f.size>s.files->free_bytes()) return 0x80010023;
                 f.buffer->resize(pos+c);
             }
             std::memcpy(f.buffer->data()+pos,p.memory.data()+src,c);
@@ -222,6 +307,12 @@ HostCall fs_function(uint32_t nid) {
     case 0x4d5ff8e2: return run_fs<802>;
     case 0xecdcf2ab: return run_fs<803>;
     case 0x2cb51f0d: return run_fs<804>;
+    case 0x3f61245c: return run_fs<805>;
+    case 0x5c74903d: return run_fs<806>;
+    case 0xff42dcc3: return run_fs<807>;
+    case 0x2796fdf3: return run_fs<813>;
+    case 0x7f4677a8: return run_fs<814>;
+    case 0xaa3b4bcd: return run_fs<840>;
     case 0x7de6dced: return run_fs<808>;
     case 0xef3efa34: return run_fs<809>;
     case 0xba901fe6: return run_fs<811>;

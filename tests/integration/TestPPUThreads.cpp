@@ -1,5 +1,17 @@
 #include "core/Emulator.hpp"
+#include "kernel/LV2Kernel.hpp"
 int main() {
+    {
+        nova::Ppu cpu(65536);
+        nova::Lv2 kernel;
+        auto before=nova::thread_clock();
+        cpu.gpr[11]=141;cpu.gpr[3]=100;
+        if(kernel.dispatch(cpu) || !cpu.threads.reschedule || cpu.deadline<before+100) return 51;
+        cpu.threads.schedule(cpu);
+        if(cpu.deadline || cpu.gpr[3] || nova::thread_clock()<before+100) return 52;
+        cpu.gpr[11]=142;cpu.gpr[3]=UINT64_MAX;
+        if(kernel.dispatch(cpu) || cpu.gpr[3]!=0x80010002 || cpu.deadline) return 53;
+    }
     nova::Ppu p(512*1024);
     p.pages.clear();
     p.pages.map(0,65536,7);

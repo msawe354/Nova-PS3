@@ -1,11 +1,16 @@
 #include "jit/JITManager.hpp"
 #include "core/Emulator.hpp"
 #include "kernel/LV2Kernel.hpp"
+#include "hle/storage/SaveSession.hpp"
+#include "rsx/RSXContext.hpp"
 #include "scheduler/guest/SpursScheduler.hpp"
 #include <cstdio>
 #include <cstdlib>
 namespace nova {
+void advance_audio(Ppu&,uint64_t now);
+void stop_motors(Ppu&);
 unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) {
+    struct StopFeedback {Ppu& p; ~StopFeedback(){stop_motors(p);}} feedback{cpu};
     Lv2 kernel;
     JITManager jit;
     const bool trace=std::getenv("NOVA_TRACE")!=nullptr;
@@ -20,6 +25,12 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) {
                 cpu.threads.schedule(cpu,&budget);
         }
         if(cpu.sysutil.scheduler) cpu.sysutil.scheduler->tick(&cpu);
+        if(cpu.sysutil.audio.initialized && !(budget&511)) advance_audio(cpu,thread_clock());
+        if(cpu.pc==save_return_pc) { resume_save(cpu); --budget; continue; }
+        if(!exiting && cpu.sysutil.gcm.context) {
+            if(cpu.pc==rsx::callback_return) {rsx::service_display(cpu,0);--budget;continue;}
+            if(!(budget&511)) rsx::service_display(cpu,thread_clock());
+        }
         if(exiting && cpu.pc==return_to_exit) {
             if(cpu.exit_handlers.empty()) return *exiting;
             auto descriptor=cpu.exit_handlers.back();
@@ -34,7 +45,15 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) {
             unsigned(cpu.pc),cpu.fetch(cpu.pc),unsigned(cpu.gpr[1]),unsigned(cpu.gpr[2]),
             unsigned(cpu.gpr[3]),unsigned(cpu.gpr[4]),unsigned(cpu.gpr[9]),unsigned(cpu.gpr[31]));
         if(modules && !modules->empty()) {
-            if(modules->invoke(cpu)) { --budget; continue; }
+            if(modules->invoke(cpu)) {
+                if(cpu.sysutil.process_exit) {
+                    exiting=cpu.sysutil.process_exit;
+                    cpu.sysutil.process_exit.reset();
+                    cpu.pc=return_to_exit;
+                }
+                --budget;
+                continue;
+            }
         } else if(!kernel.raw_limit && cpu.threads.other.empty()) {
             if(auto n=jit.run(cpu,budget)) { budget-=n; continue; }
         }

@@ -78,6 +78,7 @@ HostCall resolve_user(uint32_t nid) {
         });
     };
     case 0x24a1ea07: return [](Ppu& p){p.threads.create(p);};
+    case 0xe6f2c1e7: return [](Ppu& p){p.sysutil.process_exit=unsigned(p.gpr[3]);};
     case 0x13b1aada: return [](Ppu& p){p.threads.join(p);};
     case 0xaff080a4: return [](Ppu& p){p.threads.finish(p);};
     case 0x2c847572: case 0x96328741: return at_exit;

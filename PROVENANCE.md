@@ -128,3 +128,50 @@ and single-threaded synchronization still require hardware validation.
 - TTY output and lightweight mutex dispatch use public [TTY declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/tty.h)
   and [LV2 exports](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/liblv2/exports.h).
   Module tracing is opt-in. Keep guest diagnostics local.
+- Automatic save and load use [PSL1GHT save declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/save.h).
+  TestSaveData exercises PPU callbacks, an in-memory round trip, cancellation
+  and exit via a bound import. NOVA reserves a 2 KiB callback frame, commits
+  files only when the guest reports completion and limits the store to 64 MiB
+  per session. No protected files, disk persistence, savedata browser, system
+  dialogs, timestamp emulation or real user accounts are implemented here.
+- Directory reads follow [sysFS declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/lv2/sysfs.h)
+  and [file syscall numbers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/file.h).
+  TestGameBoot uses a generated disc. Sorted directory snapshots, 258-byte
+  entries, rejection of unlink on open files and the virtual free-space
+  calculation are emulator choices. The mounted disc remains read-only.
+- [Audio](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/audio/audio.h),
+  [pad](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/io/pad.h),
+  [system parameters](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/sysutil.h)
+  and [video output](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/video.h)
+  use public constants and layouts. The audio clock drains a silent sink.
+  XInput pressure conversion and motor output need device testing. The
+  virtual console defaults to 720p, English and UTC. NOVA_LANG=ru selects
+  Russian for the guest language query.
+- [GCM declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h)
+  and [export identifiers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libgcm_sys/exports.h)
+  informed the RSX interface. A local BCES00510 run requested 76 consecutive
+  1 MiB IO mappings followed by a remap with flag 2. TestMapping uses two
+  noncontiguous backing allocations, synthetic surfaces and callback timing.
+  Local capacity and clock values, pitch classes, tile and Z-cull validation,
+  flag interpretation and callback scheduling are provisional. Descriptors
+  track guest state only. Color compression, depth rejection, command-buffer
+  refill, complete FIFO execution and game presentation remain unimplemented.
+  Virtual display events are never a performance measurement.
+- The [public NV40 register definitions](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
+  inform the surface register indices, formats and channel selection. The
+  test uses a synthetic linear surface and checks unchanged padding. The
+  queued flip, user interrupt and initial register writes follow the
+  [public RSX FIFO method list](https://www.psdevwiki.com/ps3/RSXFIFOCommands).
+  Only the primary head is supported. The flip payload, callback timing
+  and register defaults need hardware validation.
+  Scanout currently copies linear 32-bit rows on the host CPU. The Vulkan
+  diagnostic remains separate. TestMapping checks FIFO submission, pointer
+  progression, callback return and rejection of unknown methods.
+  On BCES00510 version 01.00 the initial 30-second trace showed repeated
+  single-color buffers 0 and 1 after color clears. A flip is evidence of
+  command processing only. No images, command dumps or game data are
+  included in this repository.
+- Guest timer syscall IDs follow the [LV2 table](https://www.psdevwiki.com/ps3/LV2_Functions_and_Syscalls).
+  The PPU timer uses a monotonic host deadline. TestPPUThreads verifies
+  short waits and overflow. The existing scheduler rejects idle sleeps
+  beyond its one-second wait limit.

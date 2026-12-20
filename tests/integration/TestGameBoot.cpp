@@ -113,4 +113,26 @@ int main() {
     if(r[3] || call(818,0,0) || call(802,256,10) || std::strcmp(text(256),"Test game") ||
        call(804,0,0) || gamecall(0xdb9819f3,3,1800,1900) || cpu.load(1904)!=1 ||
        gamecall(0x70acec67,600,700) || std::strcmp(text(600),"/dev_hdd0/game/TEST00001")) return 27;
+    auto fs_call=[&](unsigned id,unsigned a,unsigned b=0,unsigned c=0) {
+        r[3]=a;r[4]=b;r[5]=c;
+        nova::resolve_hle("sys_fs",id)(cpu);
+        return r[3];
+    };
+    constexpr unsigned open_dir=0x3f61245c,read_dir=0x5c74903d,close_dir=0xff42dcc3;
+    std::strcpy(text(64),"/dev_hdd0/game/TEST00001/USRDIR");
+    if(fs_call(open_dir,64,128) || !fs_call(0x2796fdf3,64)) return 29;
+    auto dirfd=cpu.load(128);
+    if(!fs_call(read_dir,dirfd,4000,188)) return 30;
+    for(auto expected:{".","..","settings"})
+        if(fs_call(read_dir,dirfd,1024,188) || cpu.load(192)!=258 ||
+           std::strcmp(text(1026),expected)) return 31;
+    if(fs_call(read_dir,dirfd,1024,188) || cpu.load(192) || fs_call(close_dir,dirfd) ||
+       !fs_call(close_dir,dirfd)) return 32;
+    std::strcpy(text(64),"/dev_hdd0/game/TEST00001/USRDIR/settings");
+    if(fs_call(0xaa3b4bcd,64,152,160) || cpu.load(152)!=4096 || cpu.load(164)!=16383 ||
+       fs_call(0x7f4677a8,64) || !fs_call(0x7f4677a8,64)) return 33;
+    std::strcpy(text(64),"/dev_hdd0/game/TEST00001/USRDIR");
+    if(fs_call(0x2796fdf3,64)) return 34;
+    std::strcpy(text(64),"/dev_bdvd/PS3_GAME");
+    if(fs_call(open_dir,64,128) || fs_call(close_dir,cpu.load(128)) || !fs_call(0x2796fdf3,64)) return 35;
 }

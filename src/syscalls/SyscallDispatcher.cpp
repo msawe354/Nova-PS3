@@ -43,6 +43,15 @@ std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
             r[3]=0;
             return {};
         }
+        case 141:case 142: {
+            auto now=thread_clock();
+            auto scale=r[11]==141?1ull:1000000ull;
+            if(r[3]>(UINT64_MAX-now)/scale) {r[3]=0x80010002;return {};}
+            cpu.deadline=r[3]?now+r[3]*scale:0;
+            cpu.threads.reschedule=true;
+            r[3]=0;
+            return {};
+        }
         case 145: r[3]=current_time(cpu); return {};
         case 144: r[3]=local_timezone(cpu); return {};
         case 330: case 331:
@@ -51,7 +60,8 @@ std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
         case 169: case 160: case 161: case 163:
             r[3]=spu_call(cpu);
             return {};
-        case 801: case 802: case 803: case 804: case 808: case 809: case 811: case 818:
+        case 801: case 802: case 803: case 804: case 805: case 806: case 807:
+        case 808: case 809: case 811: case 813: case 814: case 818:
             r[3]=disc_call(cpu,r[11]);
             return {};
         case 147: r[3]=79800000; return {};

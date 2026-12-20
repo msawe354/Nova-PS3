@@ -76,6 +76,10 @@ void GuestScheduler::schedule(Ppu& p,unsigned* budget) {
                 continue;
             }
             if(t.joining && !other.at(t.joining).ended) continue;
+            if(t.deadline && !t.condition && !t.mutex) {
+                if(now<t.deadline) {wake=std::min(wake,t.deadline);continue;}
+                t.deadline=0;
+            }
             if(t.deadline && now>=t.deadline) {
                 if(!t.condition) t.mutex=0;
                 t.condition=0; t.deadline=0;

@@ -1,6 +1,25 @@
 #include "hle/HLEModule.hpp"
+#include <cstdlib>
 namespace nova {
 namespace {
+void system_int(Ppu& p) {
+    if(!p.gpr[4]) {p.gpr[3]=0x8002b102;return;}
+    uint32_t value=0;
+    // Local virtual console: UTC, offline profile, 24-hour time, Cross confirms.
+    switch(p.gpr[3]) {
+    case 0x111: {
+        auto lang=std::getenv("NOVA_LANG");
+        value=lang && std::string_view(lang)=="ru"?8:1;
+        break;
+    }
+    case 0x112:case 0x114:case 0x115:case 0x152:value=1;break;
+    case 0x116:case 0x117:case 0x121:case 0x123:case 0x125:
+    case 0x141:case 0x151:case 0x156:case 0x157:break;
+    default:p.gpr[3]=0x8002b102;return;
+    }
+    p.store(p.gpr[4],value);
+    p.gpr[3]=0;
+}
 template<bool add> void registration(Ppu& p) {
     auto& r=p.gpr;
     if(r[3]>=4 || (add && !r[4])) {r[3]=0x8002b102;return;}
@@ -31,6 +50,11 @@ void poll(Ppu& p) {
 }
 }
 HostCall sysutil_function(uint32_t nid) {
+    extern HostCall display_function(uint32_t);
+    if(auto f=display_function(nid)) return f;
+    if(nid==0x40e895d3) return system_int;
+    extern HostCall savedata_function(uint32_t);
+    if(auto f=savedata_function(nid)) return f;
     extern HostCall cache_function(uint32_t);
     if(auto f=cache_function(nid)) return f;
     switch(nid) {

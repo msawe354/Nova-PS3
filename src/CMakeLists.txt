@@ -14,6 +14,8 @@ endif()
 add_subdirectory(jit)
 
 add_subdirectory(hle)
+target_sources(nova_core PRIVATE rsx/display/FlipHandler.cpp)
+target_sources(nova_core PRIVATE rsx/commands/SurfaceCommands.cpp)
 add_subdirectory(lle)
 add_subdirectory(memory)
 target_sources(nova_core PRIVATE spu/interpreter/SPUInterpreter.cpp)

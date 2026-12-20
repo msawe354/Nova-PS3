@@ -12,6 +12,14 @@ int main() {
     if(p.gpr[3]!=0x80121102 || p.sysutil.ports) return 43;
     p.gpr[3]=1; pad_init(p);
     if(p.gpr[3] || p.sysutil.ports!=1) return 44;
+    for(auto nid:{0x0d5f2c14u,0x578e3c98u,0xf65544eeu}) {
+        p.gpr[3]=7;
+        nova::resolve_hle("sys_io",nid)(p);
+        if(p.gpr[3]!=0x80121102) return 46;
+    }
+    p.gpr[3]=0;p.gpr[4]=4;
+    nova::resolve_hle("sys_io",0x578e3c98)(p);
+    if(p.gpr[3]!=0x80121102 || p.sysutil.pad_settings[0]) return 47;
     nova::resolve_hle("sys_io",0x4d9b75d5)(p);
     if(p.gpr[3] || p.sysutil.ports) return 45;
     p.pages.clear();

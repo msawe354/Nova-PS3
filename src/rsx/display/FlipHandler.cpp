@@ -1,0 +1,146 @@
+#include "rsx/RSXContext.hpp"
+#include "cpu/ppu/PPU.hpp"
+#include <cstdio>
+#include <cstdlib>
+namespace nova::rsx {
+namespace {
+// One argument, driver flip on the primary head.
+constexpr uint32_t flip_packet=0x0004e920,failure=0x802100ff;
+uint32_t word(Ppu& p,uint32_t io) {
+    auto ea=p.sysutil.gcm.translate(io,true);
+    if(!ea) throw std::runtime_error("unmapped GCM FIFO address");
+    return p.load(*ea);
+}
+void consume(Ppu& p,Context& ctx) {
+    auto ctl=ctx.control();
+    auto get=p.load(ctl+4),put=p.load(ctl);
+    if(get==put || ctx.pending!=UINT32_MAX || ctx.user_event) return;
+    if(((get|put)&3) || get>=IoMap::limit || put>IoMap::limit)
+        throw std::runtime_error("invalid GCM FIFO pointers");
+    for(unsigned i=0;i<256 && get!=put;++i) {
+        auto header=word(p,get);
+        if(header==flip_packet) {
+            if(get>IoMap::limit-8 || get+4==put) throw std::runtime_error("incomplete GCM flip");
+            auto id=word(p,get+4);
+            if(id>=ctx.buffers.size() || !ctx.buffers[id].width)
+                throw std::runtime_error("unregistered display buffer");
+            ctx.pending=id;
+            ctx.queue_event=true;
+            get+=8;
+            break;
+        }
+        if(header==0x0004eb00) {
+            if(get>IoMap::limit-8 || get+4==put) throw std::runtime_error("incomplete GCM interrupt");
+            ctx.user_event=word(p,get+4);
+            get+=8;
+            break;
+        }
+        if(!header) get+=4;
+        else if((header&3)==1) get=header&~3u;
+        else if((header&0xe0000003)==0x20000000) get=header&0x1ffffffc;
+        else {
+            auto count=(header>>18)&2047,method=header&0x1ffc;
+            auto stride=header&0x40000000?0u:4u;
+            auto end=get+4+4*count;
+            if((header&~0x5ffc1ffcu) || !count || end>IoMap::limit ||
+               (put>get && end>put) || method+stride*(count-1)>=8192)
+                throw std::runtime_error("invalid or unsupported GCM FIFO header at IO "+std::to_string(get));
+            if(std::getenv("NOVA_TRACE_FIFO"))
+                std::fprintf(stderr,"IO %08x method=%04x count=%u\n",get,method,count);
+            if(method==0x68) {
+                auto offset=ctx.registers[0x64/4];
+                if(count!=1 || offset>=4096 || (offset&3))
+                    throw std::runtime_error("invalid GCM semaphore acquire");
+                if(p.load(ctx.labels()+offset)!=word(p,get+4)) return;
+                get=end;
+                p.store(ctl+4,get);
+                continue;
+            }
+            for(unsigned n=0;n<count;++n)
+                surface_method(p,ctx,method+n*stride,word(p,get+4+n*4));
+            get=end;
+        }
+        p.store(ctl+4,get);
+        if(get>=IoMap::limit && get!=put) throw std::runtime_error("GCM FIFO outside IO");
+    }
+    p.store(ctl+4,get);
+}
+void scan(Ppu& p,Context& ctx) {
+    auto b=ctx.buffers.at(ctx.pending);
+    auto row=b.width*4;
+    ctx.scanout.resize(size_t(row)*b.height);
+    for(unsigned y=0;y<b.height;y++) {
+        auto src=p.translate(uint64_t(Context::local)+b.offset+y*b.pitch,row,MemoryManager::Read);
+        std::memcpy(ctx.scanout.data()+size_t(y)*row,p.memory.data()+src,row);
+    }
+}
+}
+uint32_t enqueue_flip(Ppu& p) {
+    auto& ctx=p.sysutil.gcm.context;
+    auto descriptor=p.gpr[3],id=p.gpr[4];
+    if(!ctx || !descriptor || descriptor>UINT32_MAX-16 || (descriptor&3) ||
+       id>=ctx->buffers.size() || !ctx->buffers[id].width) return failure;
+    auto begin=p.load(descriptor),end=p.load(descriptor+4),current=p.load(descriptor+8);
+    if((current&3) || current<begin || uint64_t(current)+8>end) return failure;
+    p.translate(current,8,MemoryManager::Write);
+    p.translate(descriptor+8,4,MemoryManager::Write);
+    p.store(current,flip_packet); p.store(current+4,id);
+    p.store(descriptor+8,current+8);
+    return 0;
+}
+// One virtual output. No host presentation or FPS accounting is done here.
+void service_display(Ppu& p,uint64_t now) {
+    auto& ctx=*p.sysutil.gcm.context;
+    if(p.pc==callback_return) {
+        if(!ctx.interrupted || ctx.interrupted->id!=p.id)
+            throw std::runtime_error("unexpected display callback return");
+        static_cast<ThreadState&>(p)=*ctx.interrupted;
+        ctx.interrupted.reset();
+        return;
+    }
+    if(ctx.interrupted || p.ended) return;
+    consume(p,ctx);
+    const auto interval=p.sysutil.display.resolution==5?20000u:16667u;
+    if(!ctx.next_vblank) ctx.next_vblank=now+interval;
+    bool vblank=now>=ctx.next_vblank;
+    if(vblank) ctx.next_vblank+=((now-ctx.next_vblank)/interval+1)*interval;
+    if(ctx.pending!=UINT32_MAX && (vblank || ctx.flip_mode!=2)) {
+        scan(p,ctx);
+        if(std::getenv("NOVA_TRACE_FIFO")) {
+            bool uniform=true;
+            for(size_t i=4;i<ctx.scanout.size();i+=4) {
+                if(std::memcmp(ctx.scanout.data(),ctx.scanout.data()+i,4)) {uniform=false;break;}
+            }
+            std::fprintf(stderr,"scanout buffer=%u bytes=%zu uniform=%d\n",ctx.pending,ctx.scanout.size(),int(uniform));
+        }
+        ctx.front=ctx.pending;
+        ctx.pending=UINT32_MAX;
+        ctx.flip_event=true;
+    }
+    uint32_t desc=vblank?ctx.vblank_handler:0,arg=0;
+    if(!desc && ctx.user_event) {
+        desc=ctx.user_handler;
+        arg=*ctx.user_event;
+        ctx.user_event.reset();
+    }
+    if(!desc && ctx.queue_event) {
+        ctx.queue_event=false;
+        desc=ctx.queue_handler;
+    }
+    if(!desc && ctx.flip_event) {
+        ctx.flip_event=false;
+        desc=ctx.flip_handler;
+    }
+    if(!desc) return;
+    auto entry=p.load(desc);
+    p.fetch(entry);
+    if(p.gpr[1]<512) throw std::runtime_error("display callback without stack");
+    auto frame=(p.gpr[1]-512)&~15ull;
+    auto address=p.translate(frame,128,MemoryManager::Write);
+    std::fill_n(p.memory.data()+address,128,0);
+    p.store(frame+4,p.gpr[1]);
+    ctx.interrupted=static_cast<ThreadState&>(p);
+    p.gpr[1]=frame; p.gpr[2]=p.load(desc+4); p.gpr[3]=arg;
+    p.lr=callback_return; p.pc=entry;
+}
+}

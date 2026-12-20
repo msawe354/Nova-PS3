@@ -48,7 +48,7 @@ uint32_t unmap(Ppu& p) {
     auto& vm=p.vm;
     if(!out || !p.pages.allows(out,4,MemoryManager::Write)) return fault;
     auto it=vm.mappings.find(addr);
-    if(addr>UINT32_MAX || it==vm.mappings.end()) return invalid;
+    if(addr>=0xc0000000 || it==vm.mappings.end()) return invalid;
     p.store(out,it->second);
     vm.objects.at(it->second).mapped=0;
     vm.mappings.erase(it);

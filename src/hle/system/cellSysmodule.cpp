@@ -1,5 +1,6 @@
 #include "hle/HLEModule.hpp"
 #include "hle/storage/cellGameData.hpp"
+#include "rsx/RSXContext.hpp"
 namespace nova {
 HostCall sysutil_function(uint32_t nid);
 HostCall pad_function(uint32_t nid);
@@ -13,6 +14,7 @@ HostCall game_function(uint32_t nid);
 HostCall video_function(uint32_t nid);
 std::shared_ptr<void> create_decoder(unsigned index);
 void release_audio(Ppu& p);
+void release_gcm(Ppu& p);
 namespace {
 constexpr uint32_t duplicate=0x80012001,unknown=0x80012002,unloaded=0x80012003;
 bool* flag(SysutilContext& s,uint64_t id) {
@@ -36,16 +38,17 @@ void unload(Ppu& p) {
     auto loaded=flag(s,id);
     if(!loaded || !*loaded) {p.gpr[3]=loaded?unloaded:unknown; return;}
     if(id==0xa && s.scheduler) {p.gpr[3]=0x80012004;return;}
+    if(id==0x10 && s.gcm.context && s.gcm.context->interrupted) {p.gpr[3]=0x80012004;return;}
     *loaded=false;
     switch(id) {
     case 0xe: s.files.reset(); break;
-    case 0x10: s.gcm={}; break;
+    case 0x10: release_gcm(p); break;
     case 0x11: release_audio(p); break;
     case 0x15: s.callbacks={}; s.pending.clear(); break;
     case 0x16: s.np={}; break;
     case 0xf035: s.trophy={}; break;
     case 0x3e: reset_game_data_request(p); break;
-    case 0x17: s.ports=0; break;
+    case 0x17: pad_function(0x4d9b75d5)(p); break;
     }
     p.gpr[3]=0;
 }
@@ -70,7 +73,7 @@ HostCall system_function(std::string_view name,uint32_t nid) {
     if(nid==0x96c07adf) return [](Ppu& p) {
         auto& s=p.sysutil;
         if(!s.modules_initialized) {p.gpr[3]=unloaded;return;}
-        if(s.scheduler) {p.gpr[3]=0x80012004;return;}
+        if(s.scheduler || (s.gcm.context && s.gcm.context->interrupted)) {p.gpr[3]=0x80012004;return;}
         for(unsigned id:{0xe,0x10,0x11,0x15,0x16,0x17,0x31,0x3e,0xf035,0xa}) {
             if(*flag(s,id)) {
                 p.gpr[3]=id;
