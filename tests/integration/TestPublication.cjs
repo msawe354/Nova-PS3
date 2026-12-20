@@ -10,6 +10,12 @@ for (const name of ['config/app-315.local','test.LOCAL.bak','dev_flash/bin/data'
 assert.ok(contentIssue('data.txt',Buffer.from([1,0,2])));
 assert.ok(contentIssue('a.cpp',Buffer.from('ghp_'+'z'.repeat(36))));
 assert.equal(contentIssue('a.cpp',Buffer.from('int x = 0;')),undefined);
+for (const name of ['ssh/id_ed25519','dir/.git-credentials','config/.aws/config','.npmrc'])
+    assert.ok(pathIssue(name));
+for (const key of ['api_key','password','accessToken','refresh_token','klicensee'])
+    assert.ok(contentIssue('a.json',Buffer.from(JSON.stringify({[key]:'x'.repeat(12)}))));
+const login = 'example:'+'x'.repeat(12);
+assert.ok(contentIssue('a.md',Buffer.from('https://'+login+'@example.invalid')));
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(),'nova-git-'));
 const env = {...process.env};
 for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
@@ -33,6 +39,11 @@ try {
     git('add','.');
     git('commit','-qm','Remove example');
     check(0);
+    check(1,'--history');
+    fs.writeFileSync(path.join(cwd,marker+'.txt'),'safe');
+    git('add','.');
+    check(1);
+    git('commit','-qm','Test sensitive name');
     check(1,'--history');
 } finally {
     fs.rmSync(cwd,{recursive:true,force:true});

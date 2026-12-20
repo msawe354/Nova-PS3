@@ -46,3 +46,12 @@ dev_hdd*/
 dev_flash*/
 import-check.json
 import-100.json
+id_rsa
+id_ecdsa
+id_ed25519
+.npmrc
+.netrc
+.pypirc
+.git-credentials
+.aws/
+credentials.json

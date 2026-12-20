@@ -4,6 +4,9 @@ const {isUtf8} = require('node:buffer');
 const git = (...args) => execFileSync('git', args, {maxBuffer: 128 * 1024 * 1024});
 const limit = 1024 * 1024;
 function pathIssue(path) {
+    if (contentIssue('', Buffer.from(path))) return 'possible secret in path';
+    if (/(^|\/)(?:id_(?:rsa|ecdsa|ed25519)|\.npmrc|\.netrc|\.pypirc|credentials(?:\.json)?|\.git-credentials|\.aws)(?:\.|\/|$)/i.test(path))
+        return 'credential path';
     if (/(^|\/)(?:keys?|dumps?|captures?|firmware|userdata|ps3_game|dev_(?:flash|hdd)\d*|\.env(?:\..*)?|app-\d+[^/]*|eid_root_key|idps|psid|import-(?:check|\d+)\.json)(?:\/|$)/i.test(path)
         || /\.(?:local|key|klic|rap|rif|pem|pfx|p12|edat|sdat|dmp|dump|trace|log|self|elf|bin|sprx|prx|pup|pkg|iso|vpk|7z|zip|rar|exe|dll|pdb|obj|o|spv)(?:\.|$)/i.test(path))
         return 'private or generated path';
@@ -11,6 +14,8 @@ function pathIssue(path) {
 function contentIssue(path, data) {
     if (data.includes(0) || !isUtf8(data)) return 'binary data';
     for (const line of data.toString().split('\n')) {
+        if (/(?:^|[^\w])(?:api[_-]?key|private[_-]?key|secret|password|access[_-]?token|refresh[_-]?token|authorization|klicensee|klic|erk|psid|idps)["']?\s*[:=]\s*["'](?:Bearer\s+)?[^\s"']{8,}/i.test(line)
+            || /https?:\/\/[^\s/:@]+:[^\s/@]+@/i.test(line)) return 'possible secret';
         if (/-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|(?:gh[pousr]_|github_pat_)[a-zA-Z0-9_]{30,}|[a-z]:[\\/]users[\\/][^\\/\s]+[\\/]/i.test(line))
             return 'credential or local path';
         if (/^\s*Get-BuildArchive 'https:\/\/(?:codeload\.github\.com|registry\.npmjs\.org)\/[^']+' '[^']+' '[\da-f]{64}'\s*$/i.test(line)
@@ -25,7 +30,8 @@ function scan(history) {
     function report(path, reason) {
         if (reason) {
             errors++;
-            console.error(JSON.stringify(path), reason);
+            const label=contentIssue('',Buffer.from(path))?'[redacted path]':path;
+            console.error(JSON.stringify(label), reason);
         }
     }
     function add(path, id) {
