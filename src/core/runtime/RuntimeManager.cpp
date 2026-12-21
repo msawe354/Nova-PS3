@@ -2,6 +2,7 @@
 #include "core/Emulator.hpp"
 #include "kernel/LV2Kernel.hpp"
 #include "hle/storage/SaveSession.hpp"
+#include "hle/system/SysutilCallback.hpp"
 #include "storage/trophies/TrophyDatabase.hpp"
 #include "rsx/RSXContext.hpp"
 #include "scheduler/guest/SpursScheduler.hpp"
@@ -67,6 +68,7 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) t
             }
         }
         if(cpu.sysutil.audio.initialized && !(budget&511)) advance_audio(cpu,thread_clock());
+        if(cpu.pc==sysutil_return_pc) { resume_sysutil(cpu); --budget; continue; }
         if(cpu.pc==save_return_pc) { resume_save(cpu); --budget; continue; }
         if(cpu.pc==trophy_return_pc) { resume_trophy(cpu); --budget; continue; }
         if(!exiting && cpu.sysutil.gcm.context) {

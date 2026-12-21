@@ -1,5 +1,6 @@
 #include "hle/HLEModule.hpp"
 #include "timing/Timebase.hpp"
+#include "hle/system/SysutilCallback.hpp"
 int main() {
     nova::Ppu p(4*65536);
     for(auto id:{0x1cf98800u,0x4d9b75d5u,0x8b72cda1u,0xa703a51du}) {
@@ -56,12 +57,13 @@ int main() {
     if(p.gpr[3] || !p.sysutil.loaded) return 7;
     p.store(128,192);
     p.store(132,512);
-    p.gpr[4]=128; p.gpr[5]=5;
+    p.gpr[1]=0xf000; p.gpr[4]=128; p.gpr[5]=5;
     reg(p);
     p.sysutil.pending.push_back({1,2});
     poll(p);
     if(p.pc!=192 || p.gpr[2]!=512 || p.gpr[3]!=1 || p.gpr[4]!=2 || p.gpr[5]!=5) return 8;
-    poll(p);
+    if(p.lr!=nova::sysutil_return_pc) return 49;
+    nova::resume_sysutil(p);
     if(!p.sysutil.pending.empty() || p.gpr[3]) return 9;
     auto module=[&](unsigned id){p.gpr[3]=id; load(p); return p.gpr[3];};
     if(module(0x16) || module(0x16)!=0x80012001) return 10;

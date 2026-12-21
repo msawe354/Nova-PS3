@@ -20,5 +20,6 @@ struct Dialog {
     void present();
     void update();
 };
-bool poll_dialog(Ppu&);
+struct DialogReply {uint32_t callback,button,data;};
+std::optional<DialogReply> take_dialog_reply(Ppu&);
 }

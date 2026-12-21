@@ -319,3 +319,19 @@ read-only depth, render-state transitions, stencil preservation, scissor,
 row padding, and rejected formats. Only uncompressed, single-sampled local
 Z24S8 is supported; stencil testing, polygon offset, Z16, and non-local or
 compressed depth targets are outside the implemented path.
+
+## System utility callback dispatch
+
+The four-slot ordering and signatures come from the public
+[PSL1GHT sysutil interface](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/sysutil.h).
+Dialog flags, argument types, and export identifiers are from the
+[dialog header](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/msg.h)
+and [export table](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libsysutil/exports.h).
+The guest function frame uses a PPC64 back chain and TOC register as
+described by the [PPC64 ELF ABI](https://refspecs.linuxfoundation.org/ELF/ppc64/PPC-elf64abi-1.9.html).
+The continuation state and policy of deferring reentrant polls to the
+outer dispatch are NOVA implementations, tested using an original
+guest program. The test checks a dialog reply followed by two events
+through two slots, missing slots, callback ordering, nested polls, and
+the final guest stack, TOC and return value. It does not validate the
+dialog appearance or prove that a commercial title reaches its menu.

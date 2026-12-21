@@ -1,5 +1,6 @@
 #include "hle/HLEModule.hpp"
 #include "hle/system/MsgDialog.hpp"
+#include "hle/system/SysutilCallback.hpp"
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -49,6 +50,18 @@ LRESULT CALLBACK dispatch(HWND wnd,UINT msg,WPARAM wp,LPARAM lp) {
     return DefWindowProcW(wnd,msg,wp,lp);
 }
 #endif
+uint32_t post(Ppu& p,const std::shared_ptr<Dialog>& d,uint64_t cb,uint64_t data) {
+    if(data>UINT32_MAX || (cb && !sysutil_descriptor(p,cb))) return invalid;
+#ifdef _WIN32
+    if(!d->text.empty() && wide(d->text).empty()) return invalid;
+#endif
+    d->callback=uint32_t(cb);d->data=uint32_t(data);
+    if(interactive()) d->present();
+    p.sysutil.dialog=d;
+    if(std::getenv("NOVA_TRACE_DIALOG"))
+        std::fprintf(stderr,"dialog opened buttons=%u bars=%u callback=%d\n",d->flags&0x70,d->bars,!!cb);
+    return 0;
+}
 uint32_t open(Ppu& p) {
     auto& r=p.gpr;
     auto f=uint32_t(r[3]);
@@ -56,20 +69,23 @@ uint32_t open(Ppu& p) {
     auto buttons=f&0x70,bars=(f>>12)&3;
     if((f&~0x33f7u) || (buttons!=0 && buttons!=16 && buttons!=32) ||
        bars>2 || (bars && buttons) || (f&0x300)>256 || ((f&256) && buttons!=16) ||
-       r[7] || r[5]>UINT32_MAX-8 || r[6]>UINT32_MAX) return invalid;
+       r[7] || r[3]!=f) return invalid;
     auto d=std::make_shared<Dialog>();
     if(!read_text(p,r[4],d->text,512)) return invalid;
-    if(r[5] && ((r[5]&3) || !p.pages.allows(r[5],8,MemoryManager::Read) ||
-       !p.pages.allows(p.load(r[5]),4,MemoryManager::Execute) || (p.load(r[5])&3))) return invalid;
-#ifdef _WIN32
-    if(!d->text.empty() && wide(d->text).empty()) return invalid;
-#endif
-    d->flags=f;d->callback=r[5];d->data=r[6];d->bars=bars;
-    if(interactive()) d->present();
-    p.sysutil.dialog=d;
-    if(std::getenv("NOVA_TRACE_DIALOG"))
-        std::fprintf(stderr,"dialog opened buttons=%u bars=%u callback=%d\n",buttons,bars,!!r[5]);
-    return 0;
+    d->flags=f;d->bars=bars;
+    return post(p,d,r[5],r[6]);
+}
+uint32_t open_error(Ppu& p) {
+    auto& r=p.gpr;
+    if(p.sysutil.dialog) return busy;
+    if(r[3]>UINT32_MAX || r[6]) return invalid;
+    auto d=std::make_shared<Dialog>();
+    d->flags=32;
+    char code[11];
+    std::snprintf(code,sizeof(code),"0x%08x",uint32_t(r[3]));
+    const auto lang=std::getenv("NOVA_LANG");
+    d->text=(lang && std::string_view(lang)=="ru"?"Ошибка: ":"Error: ")+std::string(code);
+    return post(p,d,r[4],r[5]);
 }
 uint32_t control(Ppu& p,uint32_t id) {
     auto& d=p.sysutil.dialog;
@@ -169,23 +185,16 @@ void Dialog::update() {
     }
 #endif
 }
-bool poll_dialog(Ppu& p) {
+std::optional<DialogReply> take_dialog_reply(Ppu& p) {
     auto d=p.sysutil.dialog;
-    if(!d) return false;
+    if(!d) return {};
     d->update();
     if(!d->answer && d->deadline && thread_clock()>=*d->deadline) d->answer=-1;
-    if(!d->answer) return false;
-    if(d->callback) {
-        auto entry=p.load(d->callback);
-        p.fetch(entry);
-        p.gpr[2]=p.load(d->callback+4);
-        p.gpr[3]=uint32_t(*d->answer);
-        p.gpr[4]=d->data;
-        p.pc=entry;
-    }
+    if(!d->answer) return {};
     p.sysutil.dialog.reset();
     if(d->exit_on_close) p.sysutil.process_exit=0;
-    return d->callback!=0;
+    if(!d->callback) return {};
+    return DialogReply{d->callback,uint32_t(*d->answer),d->data};
 }
 void content_error_dialog(Ppu& p) {
     auto type=p.gpr[3];
@@ -203,7 +212,8 @@ void content_error_dialog(Ppu& p) {
 }
 HostCall dialog_function(uint32_t id) {
     switch(id) {
-    case 0x7603d3db:return [](Ppu& p){p.gpr[3]=open(p);};
+    case 0xf81eca25:case 0x7603d3db:return [](Ppu& p){p.gpr[3]=open(p);};
+    case 0x3e22cb4b:return [](Ppu& p){p.gpr[3]=open_error(p);};
     case 0x20543730:return call<0x20543730>;
     case 0x62b0f803:return call<0x62b0f803>;
     case 0x94862702:return call<0x94862702>;

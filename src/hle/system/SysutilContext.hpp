@@ -3,6 +3,7 @@
 #include "loader/sfo/SFOMetadata.hpp"
 #include <array>
 #include <cstdint>
+#include <cstddef>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -64,5 +65,12 @@ struct SysutilContext {
     struct Event { uint64_t status,param; unsigned next=0; };
     std::array<Slot,4> callbacks{};
     std::deque<Event> pending;
+    struct CallbackDispatch {
+        uint64_t sp,toc,lr;
+        uint32_t owner;
+        std::size_t event_count;
+        bool entered{};
+    };
+    std::optional<CallbackDispatch> dispatch;
 };
 }
