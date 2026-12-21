@@ -42,18 +42,20 @@ Texture load_texture(Ppu& p,Context& ctx) {
         if(mode==3) throw std::runtime_error("invalid GCM texture remap");
         map[(i+3)&3]=mode==2?(remap>>(2*i))&3:4+mode;
     }
-    auto visit=[&](auto consume) {
-        for(unsigned y=0;y<t.height;y++) {
-            unsigned pos=address+y*pitch;
-            for(unsigned left=t.width*4;left;) {
+    const TextureRect full{0,0,t.width,t.height};
+    auto visit=[&](TextureRect region,auto consume) {
+        for(unsigned y=region.y;y<region.y+region.height;++y) {
+            unsigned x=region.x;
+            unsigned pos=address+y*pitch+4*x;
+            for(unsigned left=region.width*4;left;) {
                 // Translate current mappings at every use, including aliases
                 // and rows crossing separately backed IO/page boundaries.
                 unsigned bytes=std::min(left,4096-(pos&4095));
                 auto ea=location==1?std::optional<uint32_t>(Context::local+pos):p.sysutil.gcm.translate(pos,true);
                 if(!ea) throw std::runtime_error("unmapped GCM texture");
                 auto src=p.memory.data()+p.translate(*ea,bytes,MemoryManager::Read);
-                if(!consume(src,(y+1)*t.width*4-left,bytes)) return false;
-                left-=bytes;pos+=bytes;
+                if(!consume(src,x,y,bytes)) return false;
+                left-=bytes;pos+=bytes;x+=bytes/4;
             }
         }
         return true;
@@ -66,39 +68,82 @@ Texture load_texture(Ppu& p,Context& ctx) {
             for(unsigned lane:map) *dst++=channels[lane];
         }
     };
-    const auto bytes=t.width*t.height*4;
+    const auto offset=[&](unsigned x,unsigned y) {return (y*t.width+x)*4;};
+    const auto bytes=full.bytes();
     auto& memo=ctx.texture_memo;
     constexpr unsigned max_memo_bytes=16u<<20;
     if(!ctx.texture_reuse || bytes>max_memo_bytes) {
         memo.reset();
         t.rgba.resize(bytes);
-        visit([&](const uint8_t* src,unsigned offset,unsigned count) {
-            decode(t.rgba.data()+offset,src,count);
+        visit(full,[&](const uint8_t* src,unsigned x,unsigned y,unsigned count) {
+            decode(t.rgba.data()+offset(x,y),src,count);
             return true;
         });
-    } else {
-        // Current RSX calls are synchronous and the guest cannot run during
-        // this draw. Equality of all bytes proves freshness independent of
-        // CPU stores, RSX writeback, DMA, or a changed virtual mapping.
-        if(memo && memo->width==t.width && memo->height==t.height &&
-           memo->format==format && memo->remap==remap &&
-           visit([&](const uint8_t* src,unsigned offset,unsigned count) {
-               return std::memcmp(memo->source.data()+offset,src,count)==0;
-           })) {
+        ++ctx.texture_work.decoded;
+        return t;
+    }
+
+    // Current RSX calls are synchronous and the guest cannot run during this
+    // draw. Compare actual source bytes, regardless of their producer.
+    if(memo && memo->width==t.width && memo->height==t.height &&
+       memo->format==format && memo->remap==remap) {
+        unsigned left=t.width,top=t.height,right=0,bottom=0;
+        const auto completed=visit(full,[&](const uint8_t* src,unsigned x,unsigned y,unsigned count) {
+            const auto* old=memo->source.data()+offset(x,y);
+            if(std::memcmp(old,src,count)==0) return true;
+            if(!ctx.texture_partial) return false;
+            unsigned first=0,last=count;
+            // This chunk differs; at least one 32-bit texel is different.
+            while(first<last && std::memcmp(old+first,src+first,4)==0) first+=4;
+            while(last>first && std::memcmp(old+last-4,src+last-4,4)==0) last-=4;
+            if(first==last) return true;
+            left=std::min(left,x+first/4);
+            right=std::max(right,x+last/4);
+            top=std::min(top,y);
+            bottom=y+1;
+            // One compact rectangle; widely spread or dense edits use a
+            // full refresh rather than paying for both tracking and patching.
+            return size_t(right-left)*(bottom-top)<=full.texels()/4;
+        });
+        if(completed && !right) {
             t.snapshot=memo->decoded;
             return t;
         }
-        TextureMemo next{t.width,t.height,format,remap,std::vector<uint8_t>(bytes),{}};
-        std::vector<uint8_t> decoded(bytes);
-        visit([&](const uint8_t* src,unsigned offset,unsigned count) {
-            std::memcpy(next.source.data()+offset,src,count);
-            decode(decoded.data()+offset,src,count);
-            return true;
-        });
-        next.decoded=std::make_shared<const TexturePixels>(std::move(decoded));
-        t.snapshot=next.decoded;
-        memo=std::move(next);
+        if(completed) {
+            const TextureRect rect{left,top,right-left,bottom-top};
+            const auto previous=memo->decoded->bytes();
+            std::vector<uint8_t> rgba(previous.begin(),previous.end());
+            std::vector<uint8_t> changed(rect.bytes());
+            visit(rect,[&](const uint8_t* src,unsigned x,unsigned y,unsigned count) {
+                const auto compact=((y-rect.y)*rect.width+x-rect.x)*4;
+                std::memcpy(changed.data()+compact,src,count);
+                decode(rgba.data()+offset(x,y),src,count);
+                return true;
+            });
+            auto next=std::make_shared<const TexturePixels>(std::move(rgba));
+            t.delta=TextureDelta{memo->decoded,rect};
+            t.snapshot=next;
+            // Publish the memo only after all guest accesses and allocations
+            // succeeded. The decoded payload never aliases guest memory.
+            const auto row_bytes=rect.width*4;
+            for(unsigned y=0;y<rect.height;++y)
+                std::memcpy(memo->source.data()+offset(rect.x,rect.y+y),changed.data()+y*row_bytes,row_bytes);
+            memo->decoded=std::move(next);
+            ++ctx.texture_work.decoded;
+            return t;
+        }
     }
+    TextureMemo next{t.width,t.height,format,remap,std::vector<uint8_t>(bytes),{}};
+    std::vector<uint8_t> decoded(bytes);
+    visit(full,[&](const uint8_t* src,unsigned x,unsigned y,unsigned count) {
+        auto at=offset(x,y);
+        std::memcpy(next.source.data()+at,src,count);
+        decode(decoded.data()+at,src,count);
+        return true;
+    });
+    next.decoded=std::make_shared<const TexturePixels>(std::move(decoded));
+    t.snapshot=next.decoded;
+    memo=std::move(next);
     ++ctx.texture_work.decoded;
     return t;
 }
@@ -182,6 +227,7 @@ void draw_vertices(Ppu& p,Context& ctx) {
     }
     if(const auto bytes=draw_vulkan(shaders,ctx.inline_vertices,tex,f)) {
         ++ctx.texture_work.uploads;
+        ctx.texture_work.partial_uploads+=bytes<tex.pixels().size();
         ctx.texture_work.uploaded_bytes+=bytes;
     }
     for(unsigned y=f.y;y<f.y+f.h;y++) {

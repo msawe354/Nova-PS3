@@ -6,6 +6,7 @@ struct Texture {
     // With no snapshot, direct callers upload their mutable pixels on every draw.
     std::vector<uint8_t> rgba;
     std::shared_ptr<const TexturePixels> snapshot;
+    std::optional<TextureDelta> delta;
     std::span<const uint8_t> pixels() const {
         return snapshot?snapshot->bytes():std::span<const uint8_t>(rgba);
     }

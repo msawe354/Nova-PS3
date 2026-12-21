@@ -42,7 +42,8 @@ struct Context {
     // One bounded, exactly revalidated texture per guest context.
     std::optional<TextureMemo> texture_memo;
     TextureWork texture_work;
-    bool texture_reuse=true; // The synthetic baseline can bypass reuse.
+    // The synthetic benchmark can disable either optimization independently.
+    bool texture_reuse=true,texture_partial=true;
     using InlineVertex=std::array<std::array<float,4>,16>;
     std::vector<uint32_t> inline_words;
     // One primitive spans every FIFO packet between BEGIN and END.

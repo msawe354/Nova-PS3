@@ -285,10 +285,17 @@ size_t draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex
     auto& pass=d.render_pass(depth,stencil);
     auto& dev=d.device;
     static thread_local DrawResources resources;
+    const bool same_sampled_image=resources.sampled &&
+        resources.sampled->size.width==tex.width && resources.sampled->size.height==tex.height;
     const bool upload=shaders.fragment.textures &&
-        (!tex.snapshot || resources.uploaded!=tex.snapshot || !resources.sampled ||
-         resources.sampled->size.width!=tex.width || resources.sampled->size.height!=tex.height);
-    const size_t upload_bytes=upload?texels.size():0;
+        (!tex.snapshot || resources.uploaded!=tex.snapshot || !same_sampled_image);
+    // A patch is valid only against its precise predecessor already in this
+    // image. Matching addresses or dimensions is insufficient (e.g. another
+    // guest context may have used the staging/image slot since the old draw).
+    const bool patch=upload && same_sampled_image && tex.snapshot && tex.delta && tex.delta->previous &&
+        resources.uploaded==tex.delta->previous && tex.delta->rect.inside(tex.width,tex.height);
+    const auto rect=patch?tex.delta->rect:TextureRect{0,0,tex.width,tex.height};
+    const size_t upload_bytes=upload?rect.bytes():0;
     const size_t texPos=vertices.size_bytes(),colorPos=texPos+upload_bytes;
     const size_t depthPos=colorPos+clipBytes,stencilPos=depthPos+frame.depth.size()*sizeof(uint32_t);
     const size_t size=stencilPos+(stencil?frame.stencil_values.size():0);
@@ -297,7 +304,11 @@ size_t draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex
     auto& memory=resources.memory;
     auto data=static_cast<uint8_t*>(memory.mapMemory(0,size));
     std::memcpy(data,vertices.data(),vertices.size_bytes());
-    if(upload) std::memcpy(data+texPos,texels.data(),upload_bytes);
+    if(patch) {
+        const auto row_bytes=4*rect.width;
+        for(unsigned y=0;y<rect.height;++y)
+            std::memcpy(data+texPos+y*row_bytes,texels.data()+4*((rect.y+y)*tex.width+rect.x),row_bytes);
+    } else if(upload) std::memcpy(data+texPos,texels.data(),upload_bytes);
     copyClip(data+colorPos,true);
     if(depth) std::memcpy(data+depthPos,frame.depth.data(),clipBytes);
     if(stencil) std::memcpy(data+stencilPos,frame.stencil_values.data(),n);
@@ -393,7 +404,15 @@ size_t draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex
         auto texture=&resources.image(d,tex.width,tex.height,true);
         if(upload) {
             resources.uploaded.reset();
-            texture->upload(cmd,*buffer,texPos);
+            if(patch) {
+                // Preserve the untouched image contents. The previous draw
+                // has finished (the renderer waits on every submission).
+                texture->barrier(cmd,Layout::eShaderReadOnlyOptimal,Layout::eTransferDstOptimal,
+                    Stage::eFragmentShader,Stage::eTransfer,Access::eShaderRead,Access::eTransferWrite);
+                const vk::BufferImageCopy tex_region(texPos,0,0,vk::ImageSubresourceLayers(color,0,0,1),
+                    {int(rect.x),int(rect.y),0},{rect.width,rect.height,1});
+                cmd.copyBufferToImage(*buffer,*texture->image,Layout::eTransferDstOptimal,tex_region);
+            } else texture->upload(cmd,*buffer,texPos);
             texture->barrier(cmd,Layout::eTransferDstOptimal,Layout::eShaderReadOnlyOptimal,Stage::eTransfer,
                 Stage::eFragmentShader,Access::eTransferWrite,Access::eShaderRead);
         }

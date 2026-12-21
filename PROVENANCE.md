@@ -60,6 +60,11 @@ there is no page-generation heuristic or hash. Sampled images are reused
 only for the same immutable decoded snapshot after the previous Vulkan
 [submission has finished](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForFences.html).
 The memo holds one linear texture per context, up to 16 MiB of texels.
+A sparse update may use one [tightly packed Vulkan copy rectangle](https://docs.vulkan.org/refpages/latest/refpages/source/VkBufferImageCopy.html)
+covering at most one quarter of the texture, and only when the sampled image
+still holds its exact predecessor. Dense changes or a replaced image use
+a full refresh. Untouched image contents and GPU synchronization are checked
+with Vulkan validation, nonzero and multi-row patches, and intervening draws.
 The original synthetic test checks CPU writes, RSX clear, inline writes,
 render-to-texture, remap, and changed IO backing before the next draw.
 

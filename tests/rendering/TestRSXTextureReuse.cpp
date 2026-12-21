@@ -72,10 +72,13 @@ struct Scene {
         p.gpr[8]=color;p.gpr[9]=c.local+texture+y*row+x*4;
         p.step();
     }
-    void rsx_clear(unsigned x,unsigned y,uint32_t color) {
+    void rsx_clear(unsigned x,unsigned y,uint32_t color,unsigned width=1,unsigned height=1) {
         // RSX clear writes backing memory directly, not through Ppu::store.
-        packet({0x40210,texture,0x808c0,(1u<<16)|x,(1u<<16)|y,
+        packet({0x40210,texture,0x808c0,(width<<16)|x,(height<<16)|y,
                 0x41d90,color,0x41d94,0xf0,0x40210,0,0x808c0,w<<16,h<<16});
+    }
+    void cpu_fill(uint32_t color) {
+        for(unsigned off=0;off<row*h;off+=4) p.store(c.local+texture+off,color);
     }
     void inline_write(unsigned x,unsigned y,uint32_t color) {
         packet({0x46188,0xfeed0000,0x86300,10,row<<16,0x4630c,texture,
@@ -120,6 +123,28 @@ void writes_and_reuse() {
     s.packet({0x41a10,0xa9e4});s.draw();
     check(s.pixel(15,16)==(transparent_color|0xff000000u) &&
           s.c.texture_work.decoded==7 && s.c.texture_work.uploads==7,"changed remap was ignored");
+    check(s.c.texture_work.partial_uploads==5 && s.c.texture_work.uploaded_bytes==2*s.row*s.h+5*4,
+          "one-texel changes or remap did not choose the expected upload sizes");
+}
+void staging_and_predecessor() {
+    Scene a(128,72,true);
+    a.draw();
+    // Width=3 creates tightly packed 12-byte host rows with nonzero offsets.
+    a.cpu_write(13,17,cpu_color);
+    a.cpu_write(14,17,inline_color);
+    a.rsx_clear(15,18,clear_color);
+    a.draw();a.verify_all();
+    check(a.c.texture_work.partial_uploads==1 && a.c.texture_work.uploaded_bytes==a.row*a.h+3*2*4,
+          "multi-row rectangle was not staged exactly");
+    Scene b(a.w,a.h,true);
+    b.cpu_write(25,25,transparent_color);b.draw();b.verify_all();
+    a.cpu_write(17,19,rendered_color);a.draw();a.verify_all();
+    check(a.c.texture_work.partial_uploads==1 && a.c.texture_work.uploaded_bytes==2*a.row*a.h+3*2*4,
+          "renderer patched the wrong predecessor after another guest");
+    a.cpu_write(0,0,rendered_color);a.cpu_write(a.w-1,a.h-1,cpu_color);
+    a.draw();a.verify_all();
+    check(a.c.texture_work.partial_uploads==1 && a.c.texture_work.uploaded_bytes==3*a.row*a.h+3*2*4,
+          "widely separated changes did not use full refresh");
 }
 void replace_mapping() {
     Scene s(16,8,true);
@@ -130,47 +155,70 @@ void replace_mapping() {
         check(bool(effective),"fixture IO region missing");
         s.p.store(*effective,base_color);
     }
-    for(unsigned i=0;i<s.w*s.h;i++) s.p.store(14*page+4*i,clear_color);
+    for(unsigned i=0;i<s.w*s.h;i++) s.p.store(14*page+4*i,base_color);
+    s.p.store(14*page+4,clear_color);
     s.set_texture(offset,2);s.draw();
     check(s.pixel(0,0)==base_color && s.pixel(15,0)==base_color,"split texture unreadable");
     // Preserve the descriptor and the first IO page, but replace the backing
     // of only the second IO page. The cached prefix must not mask the update.
     s.p.sysutil.gcm.regions[1].ea=14*page;
     s.draw();
-    check(s.pixel(0,0)==base_color && s.pixel(15,0)==clear_color &&
-          s.c.texture_work.decoded==2 && s.c.texture_work.uploads==2,"stale texture after IO remap");
+    check(s.pixel(0,0)==base_color && s.pixel(9,0)==clear_color && s.pixel(15,0)==base_color &&
+          s.c.texture_work.decoded==2 && s.c.texture_work.partial_uploads==1 &&
+          s.c.texture_work.uploaded_bytes==s.row*s.h+4,"wrong sparse update after IO remap");
+    for(unsigned i=0;i<s.w*s.h;i++) s.p.store(13*page+4*i,cpu_color);
+    s.p.sysutil.gcm.regions[1].ea=13*page;s.draw();
+    for(unsigned y=0;y<s.h;++y) for(unsigned x=0;x<s.w;++x)
+        check(s.pixel(x,y)==((y==0 && x<8)?base_color:cpu_color),"wrong dense update after IO remap");
+    check(s.c.texture_work.uploads==3 && s.c.texture_work.partial_uploads==1 &&
+          s.c.texture_work.uploaded_bytes==2*s.row*s.h+4,"dense IO remap did not upload the full texture");
 }
-void bench(bool reuse) {
-    Scene s(1280,720,reuse);
+void bench(bool partial,bool dense) {
+    Scene s(1280,720,true);
+    s.c.texture_partial=partial;
     constexpr unsigned draws=24;
     using Clock=std::chrono::steady_clock;
-    Clock::duration time{};
+    Clock::duration time{},updates{};
     for(unsigned i=0;i<draws;i++) {
-        if(i==draws/3) s.cpu_write(600,300,cpu_color);
-        if(i==2*draws/3) s.rsx_clear(620,320,clear_color);
+        if(i==draws/3) {
+            if(dense) s.cpu_fill(cpu_color);
+            else s.cpu_write(600,300,cpu_color);
+        }
+        if(i==2*draws/3) {
+            if(dense) s.rsx_clear(0,0,clear_color,s.w,s.h);
+            else s.rsx_clear(620,320,clear_color);
+        }
         const auto before=Clock::now();
         s.draw();
-        time+=Clock::now()-before;
-        check(s.pixel(600,300)==(i<draws/3?base_color:cpu_color) &&
-              s.pixel(620,320)==(i<2*draws/3?base_color:clear_color),"invalid 720p readback");
+        const auto elapsed=Clock::now()-before;
+        time+=elapsed;
+        if(i==draws/3 || i==2*draws/3) updates+=elapsed;
+        const auto first=i<draws/3?base_color:(dense && i>=2*draws/3?clear_color:cpu_color);
+        const auto second=i<2*draws/3?(dense && i>=draws/3?cpu_color:base_color):clear_color;
+        check(s.pixel(600,300)==first && s.pixel(620,320)==second,"invalid 720p readback");
         // Pixel verification is deliberately outside the timed draw.
         s.verify_all();
     }
     const auto& stats=s.c.texture_work;
-    const auto want=reuse?3u:draws;
-    check(stats.decoded==want && stats.uploads==want && stats.uploaded_bytes==want*1280ull*720*4,
-          "wrong 720p texture work counters");
-    std::cout<<(reuse?"reused":"baseline")<<" draws="<<draws<<" decoded="<<stats.decoded<<" uploads="<<stats.uploads
-             <<" uploaded_bytes="<<stats.uploaded_bytes<<" wall_ms="
-             <<std::chrono::duration<double,std::milli>(time).count()<<'\n';
+    const bool patched=partial && !dense;
+    constexpr uint64_t full=1280ull*720*4;
+    check(stats.decoded==3 && stats.uploads==3 && stats.partial_uploads==(patched?2u:0u) &&
+          stats.uploaded_bytes==(patched?full+8:3*full),"wrong 720p texture work counters");
+    std::cout<<(dense?"dense":"sparse")<<' '<<(partial?"rect":"whole")
+             <<" draws="<<draws<<" uploads="<<stats.uploads<<" partial_uploads="<<stats.partial_uploads
+             <<" uploaded_bytes="<<stats.uploaded_bytes
+             <<" update_ms="<<std::chrono::duration<double,std::milli>(updates).count()
+             <<" wall_ms="<<std::chrono::duration<double,std::milli>(time).count()<<'\n';
 }
 }
 int main(int argc,char** argv) try {
     if(argc==2 && std::string_view(argv[1])=="--benchmark") {
         Scene warm(1280,720,false);warm.draw();
-        for(unsigned i=0;i<5;i++) {bench(i&1);bench(!(i&1));}
+        for(bool dense:{false,true})
+            for(unsigned i=0;i<5;i++) {bench(i&1,dense);bench(!(i&1),dense);}
     } else {
         writes_and_reuse();
+        staging_and_predecessor();
         replace_mapping();
     }
     return 0;
