@@ -40,6 +40,8 @@ struct Context {
     VertexProgram vertex;
     using InlineVertex=std::array<std::array<float,4>,16>;
     std::vector<uint32_t> inline_words;
+    // One primitive spans every FIFO packet between BEGIN and END.
+    std::vector<uint32_t> vertex_indices;
     std::vector<InlineVertex> inline_vertices;
     bool has_draw{};
     struct ImageTransfer {
@@ -55,6 +57,7 @@ constexpr uint32_t callback_return=0xfffffff0;
 uint32_t enqueue_flip(Ppu&);
 void image_transfer(Ppu&,Context&,uint32_t method,uint32_t value);
 void decode_inline(Context&);
+void append_vertex_batch(Ppu&,Context&,uint32_t method,uint32_t argument);
 std::array<float,4> vertex_attribute(Ppu&,const Context&,unsigned slot,uint32_t index);
 void surface_method(Ppu&,Context&,uint32_t method,uint32_t value);
 void service_display(Ppu&,uint64_t now);

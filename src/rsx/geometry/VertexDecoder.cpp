@@ -1,5 +1,6 @@
 #include "rsx/RSXContext.hpp"
 #include "cpu/ppu/PPU.hpp"
+#include <algorithm>
 #include <bit>
 #include <stdexcept>
 
@@ -38,6 +39,44 @@ void decode_inline(Context& ctx) {
     }
 }
 
+// Resolve array/element packets into an ordered stream. Do not consume only
+// part of a packet when an index fetch fails on a later, unmapped page.
+void append_vertex_batch(Ppu& p,Context& ctx,uint32_t method,uint32_t arg) {
+    if(!ctx.inline_words.empty()) throw std::runtime_error("unsupported GCM mixed vertex data");
+    const bool batch=method==0x1814 || method==0x1824;
+    const unsigned n=batch?(arg>>24)+1:(method==0x180c?2:1);
+    if(ctx.vertex_indices.size()>65536-n) throw std::runtime_error("invalid GCM vertex count");
+    std::array<uint32_t,256> indices;
+    const auto first=arg&0xffffff;
+    if(method==0x1814) {
+        for(unsigned i=0;i<n;++i) indices[i]=first+i;
+    } else if(method==0x1824) {
+        const auto offset=ctx.registers[0x181c/4],dma=ctx.registers[0x1820/4];
+        if(dma&~0x11u) throw std::runtime_error("unsupported GCM index format");
+        const unsigned bytes=(dma&16)?2:4;
+        const bool main=dma&1;
+        uint64_t pos=offset+uint64_t(first)*bytes;
+        if((offset&(bytes-1)) || pos+n*bytes>(main?IoMap::limit:Context::bytes))
+            throw std::runtime_error("invalid GCM index bounds");
+        for(unsigned i=0;i<n;++i,pos+=bytes) {
+            // Aligned 2/4-byte elements cannot cross an IO or VM page.
+            auto ea=main?p.sysutil.gcm.translate(pos,true):std::optional<uint32_t>(Context::local+pos);
+            if(!ea) throw std::runtime_error("unmapped GCM index array");
+            const auto* v=p.memory.data()+p.translate(*ea,bytes,MemoryManager::Read);
+            uint32_t value=0;
+            for(unsigned j=0;j<bytes;++j) value=(value<<8)|v[j];
+            indices[i]=value;
+        }
+    } else if(method==0x180c) {
+        indices[0]=arg&65535;indices[1]=arg>>16;
+    } else if(method==0x1810) indices[0]=arg;
+    else throw std::runtime_error("invalid GCM vertex packet");
+    if(method!=0x1814 && ctx.registers[0x1dac/4] &&
+       std::find(indices.begin(),indices.begin()+n,ctx.registers[0x1db0/4])!=indices.begin()+n)
+        throw std::runtime_error("unsupported GCM primitive restart");
+    ctx.vertex_indices.insert(ctx.vertex_indices.end(),indices.begin(),indices.begin()+n);
+}
+
 std::array<float,4> vertex_attribute(Ppu& p,const Context& ctx,unsigned slot,uint32_t index) {
     if(slot>=16) throw std::runtime_error("invalid GCM attribute index");
     const auto format=ctx.registers[0x1740/4+slot],address=ctx.registers[0x1680/4+slot];
@@ -49,23 +88,24 @@ std::array<float,4> vertex_attribute(Ppu& p,const Context& ctx,unsigned slot,uin
     const auto width=type==2?4u:1u;
     if(offset+count*width>(main?IoMap::limit:Context::bytes))
         throw std::runtime_error("GCM vertex read outside memory");
-    // Translate each byte independently. IO pages need not be adjacent in
-    // PPU space and even a single float can straddle two mapped regions.
-    auto byte=[&](uint32_t pos) {
-        uint32_t ea=Context::local+pos;
-        if(main) {
-            auto mapped=p.sysutil.gcm.translate(pos,true);
-            if(!mapped) throw std::runtime_error("unmapped GCM vertex byte");
-            ea=*mapped;
-        }
-        return p.memory[p.translate(ea,1,MemoryManager::Read)];
-    };
+    // Most attributes require a single translation. Split at a guest page
+    // boundary: adjacent IO/VM pages need not be adjacent host addresses.
+    std::array<uint8_t,16> data;
+    for(unsigned copied=0;copied<count*width;) {
+        const auto pos=uint32_t(offset)+copied;
+        const auto n=std::min(count*width-copied,4096u-(pos&4095));
+        const auto ea=main?p.sysutil.gcm.translate(pos,true):std::optional<uint32_t>(Context::local+pos);
+        if(!ea) throw std::runtime_error("unmapped GCM vertex byte");
+        std::memcpy(data.data()+copied,p.memory.data()+p.translate(*ea,n,MemoryManager::Read),n);
+        copied+=n;
+    }
     std::array<float,4> value{0,0,0,1};
     for(unsigned i=0;i<count;i++) {
-        if(type==4) value[i]=byte(offset+i)/255.f;
+        if(type==4) value[i]=data[i]/255.f;
         else {
-            uint32_t bits=0;
-            for(unsigned j=0;j<4;j++) bits=(bits<<8)|byte(offset+i*4+j);
+            uint32_t bits;
+            std::memcpy(&bits,data.data()+4*i,4);
+            if constexpr(std::endian::native==std::endian::little) bits=std::byteswap(bits);
             value[i]=std::bit_cast<float>(bits);
         }
     }

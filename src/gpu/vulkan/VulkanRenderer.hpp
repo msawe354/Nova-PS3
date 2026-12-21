@@ -9,6 +9,8 @@ struct Frame {
     uint32_t width{},height{},x{},y{},w{},h{},mode{},mask{};
     bool blend{};
     uint32_t src{},dst{},equation{};
+    // A whole target or just the tightly packed scissor rectangle. Both
+    // contain input color for blending and receive the completed draw.
     std::vector<uint8_t> rgba;
 };
 void draw_vulkan(const Pipeline&,std::span<const Context::InlineVertex>,const Texture&,Frame&);
