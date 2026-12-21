@@ -1,57 +1,100 @@
 #include "hle/HLEModule.hpp"
 #include "memory/GuestSpan.hpp"
-#include <algorithm>
 #include "audio/AudioSink.hpp"
+#include <algorithm>
+#include <bit>
+#include <cstring>
 #include <cmath>
 #include <cstdlib>
 
 namespace nova {
+namespace {
+using StereoMix=std::array<float,512>;
+void mix_block(StereoMix& out,const uint8_t* input,unsigned channels,bool surround,float gain) {
+    for(unsigned frame=0;frame<256;++frame,input+=4*channels) {
+        auto read=[input](unsigned channel) {
+            uint32_t bits;
+            std::memcpy(&bits,input+4*channel,4);
+            if constexpr(std::endian::native==std::endian::little) bits=std::byteswap(bits);
+            const auto sample=std::bit_cast<float>(bits);
+            return std::isfinite(sample)?std::clamp(sample,-1.f,1.f):0.f;
+        };
+        if(surround) {
+            const auto center=read(2);
+            for(unsigned c=0;c<2;++c) {
+                const auto sample=read(c)+0.70710678f*(center+read(4+c))+0.5f*read(6+c);
+                out[frame*2+c]+=gain*sample;
+            }
+        } else {
+            out[frame*2]+=gain*read(0);
+            out[frame*2+1]+=gain*read(1);
+        }
+    }
+}
+}
+
 // Align the last due blocks of simultaneously running ports. A host stall
 // longer than a full ring cannot be recovered, so limit catch-up to one ring.
 void advance_audio(Ppu& p,uint64_t now) {
     auto& audio=p.sysutil.audio;
+    struct Due {uint64_t total{},delta{};unsigned count{},bytes{};};
+    std::array<Due,8> pending{};
     unsigned due=0;
-    for(auto& port:audio.ports) if(port.started && now>port.started) {
-        auto total=(now-port.started)*3/16000;
-        if(total>port.consumed) due=std::max(due,unsigned(std::min<uint64_t>(total-port.consumed,port.blocks)));
+    for(unsigned i=0;i<audio.ports.size();++i) {
+        const auto& port=audio.ports[i];
+        if(!port.started || now<=port.started) continue;
+        const auto total=(now-port.started)*3/16000; // 48 kHz, 256 samples per block
+        if(total<=port.consumed) continue;
+        const auto delta=total-port.consumed;
+        auto count=unsigned(std::min<uint64_t>(delta,port.blocks));
+        pending[i]={total,delta,count,port.bytes/port.blocks};
+        due=std::max(due,count);
     }
     if(!due) return;
-    std::array<std::array<float,512>,32> mix{};
-    for(auto& port:p.sysutil.audio.ports) {
-        if(!port.started || now<=port.started) continue;
-        auto total=(now-port.started)*3/16000; // 48 kHz, 256 samples per block
-        if(total<=port.consumed) continue;
-        auto delta=total-port.consumed;
-        auto block=port.bytes/port.blocks;
-        unsigned count=unsigned(std::min<uint64_t>(delta,port.blocks));
-        for(unsigned i=0;i<count;++i) {
-            auto addr=port.base+128+block*((port.index+delta-count+i)%port.blocks);
-            if(audio.sink) {
-                auto& output=mix[due-count+i];
-                for(unsigned frame=0;frame<256;frame++) {
-                    auto read=[&](unsigned c) {
-                        auto x=std::bit_cast<float>(p.load(addr+4*(port.channels*frame+c)));
-                        return std::isfinite(x)?std::clamp(x,-1.f,1.f):0.f;
-                    };
-                    for(unsigned c=0;c<2;c++) {
-                        float sample=read(c);
-                        if(port.channels==8 && audio.downmix)
-                            sample+=0.70710678f*(read(2)+read(4+c))+0.5f*read(6+c);
-                        output[frame*2+c]+=port.level*sample;
-                    }
-                }
-            }
-            auto phys=p.translate(addr,block,MemoryManager::Write);
-            std::fill_n(p.memory.data()+phys,block,0);
+
+    const auto ring_addr=[](const AudioContext::Port& port,const Due& job,unsigned remaining) {
+        return port.base+128+job.bytes*((port.index+job.delta-remaining)%port.blocks);
+    };
+    const auto clear_pcm=[&](uint64_t addr,unsigned bytes) {
+        const auto dst=p.translate(addr,bytes,MemoryManager::Write);
+        std::fill_n(p.memory.data()+dst,bytes,0);
+    };
+    if(!audio.sink) {
+        // Drain each silent port contiguously and without allocating mixer scratch.
+        for(unsigned i=0;i<audio.ports.size();++i) {
+            const auto& port=audio.ports[i];
+            const auto& job=pending[i];
+            for(unsigned remaining=job.count;remaining;--remaining)
+                clear_pcm(ring_addr(port,job,remaining),job.bytes);
         }
-        port.index=(port.index+delta)%port.blocks;
-        p.store(port.base,0);p.store(port.base+4,port.index);
-        port.consumed=total;
+    } else {
+        // Mix one stereo block at a time, newest due blocks aligned across ports.
+        StereoMix mix;
+        for(unsigned remaining=due;remaining;--remaining) {
+            mix.fill(0.f);
+            for(unsigned i=0;i<audio.ports.size();++i) {
+                const auto& job=pending[i];
+                if(job.count<remaining) continue;
+                const auto& port=audio.ports[i];
+                const auto addr=ring_addr(port,job,remaining);
+                // Runtime-owned contiguous ring: check access once per block,
+                // rather than once per PCM sample.
+                const auto src=p.translate(addr,job.bytes,MemoryManager::Read);
+                mix_block(mix,p.memory.data()+src,port.channels,port.channels==8 && audio.downmix,port.level);
+                clear_pcm(addr,job.bytes);
+            }
+            StereoBlock pcm;
+            for(unsigned j=0;j<pcm.size();++j) pcm[j]=int16_t(std::lround(std::clamp(mix[j],-1.f,1.f)*32767));
+            audio.sink->submit(pcm);
+        }
     }
-    if(audio.sink) for(unsigned i=0;i<due;i++) {
-        StereoBlock pcm;
-        for(unsigned j=0;j<512;j++) pcm[j]=int16_t(std::lround(std::clamp(mix[i][j],-1.f,1.f)*32767));
-        audio.sink->submit(pcm);
+    for(unsigned i=0;i<audio.ports.size();++i) {
+        auto& port=audio.ports[i];
+        const auto& job=pending[i];
+        if(!job.count) continue;
+        port.index=(port.index+job.delta)%port.blocks;
+        p.store(port.base,0);p.store(port.base+4,port.index);
+        port.consumed=job.total;
     }
 }
 void release_audio(Ppu& p) {

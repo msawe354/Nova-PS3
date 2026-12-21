@@ -72,6 +72,9 @@ for [sysmodule](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysmod
 and [audio](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/audio/audio.h).
 TestStartup and TestPorts use synthetic memory. Port limits, guest errors
 and single-threaded synchronization still require hardware validation.
+TestMixer feeds hand-authored big-endian PCM into NOVA's rings, checking
+stereo and 8-channel output, normalization, late-port alignment, and catch-up.
+The test captures PCM instead of using a physical sound device.
 
 ## Memory, SPU and RSX
 
