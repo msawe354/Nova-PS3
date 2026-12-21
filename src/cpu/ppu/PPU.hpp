@@ -61,5 +61,6 @@ struct Ppu : ThreadState {
         std::memcpy(memory.data()+a,&w,4);
     }
     void step();
+    void step_fetched(Word instruction);
 };
 }

@@ -14,6 +14,7 @@ public:
     void add_export(std::string module,uint32_t nid,uint32_t entry,uint32_t toc);
     void bind(uint32_t stub,std::string module,uint32_t nid);
     bool invoke(Ppu& cpu) const;
+    unsigned instructions_before_import(uint64_t pc,unsigned limit) const;
     // Resolve every static function import without invoking guest or host code.
     bool check_imports(const Ppu& cpu,std::ostream& log) const;
     bool empty() const { return imports.empty(); }

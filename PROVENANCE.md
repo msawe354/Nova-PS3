@@ -335,3 +335,18 @@ guest program. The test checks a dialog reply followed by two events
 through two slots, missing slots, callback ordering, nested polls, and
 the final guest stack, TOC and return value. It does not validate the
 dialog appearance or prove that a commercial title reaches its menu.
+
+## Native PPU blocks with imports
+
+The emitter still implements only the existing addi/addis/ori subset and
+a CTR-controlled backward edge. Linux x86-64 register selection follows
+the [System V AMD64 ABI](https://gitlab.com/x86-psABIs/x86-64-ABI);
+Windows retains its corresponding native calling convention. The
+allocation goes from writable to executable/read-only, using
+[mprotect](https://man7.org/linux/man-pages/man2/mprotect.2.html) or
+[VirtualProtect](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualprotect).
+The emulator bounds code generation by its own import map and does not
+batch across active service checkpoints. Differential tests compare a
+synthetic reference interpreter, a deliberately valid-looking HLE stub,
+modified guest code and exact display poll counts. This is neither an
+independent Cell conformance test nor a performance claim for a game.

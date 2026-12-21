@@ -49,6 +49,7 @@ if(WIN32)
 endif()
 nova_test(protection unit/memory/TestMemoryProtection.cpp)
 nova_test(differential differential/PPUInterpreterVsJIT.cpp)
+set_tests_properties(differential PROPERTIES ENVIRONMENT "NOVA_JIT=1")
 
 nova_test(modules integration/TestFirmwareModules.cpp)
 set_tests_properties(modules PROPERTIES FIXTURES_SETUP module_images)

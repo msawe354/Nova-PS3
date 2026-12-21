@@ -19,6 +19,12 @@ void HybridModuleManager::bind(uint32_t stub,std::string module,uint32_t nid) {
     if((stub&3) || !imports.emplace(stub,Key{module,nid}).second)
         throw std::runtime_error("invalid or duplicate import");
 }
+unsigned HybridModuleManager::instructions_before_import(uint64_t pc,unsigned limit) const {
+    const auto it=imports.lower_bound(pc);
+    if(it==imports.end()) return limit;
+    const auto until=(it->first-pc)/4;
+    return until<limit?static_cast<unsigned>(until):limit;
+}
 bool HybridModuleManager::invoke(Ppu& cpu) const {
     if(imports.empty() || cpu.pc<imports.begin()->first || cpu.pc>imports.rbegin()->first)
         return false;
