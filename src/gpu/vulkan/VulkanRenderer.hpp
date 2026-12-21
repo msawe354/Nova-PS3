@@ -1,0 +1,15 @@
+#pragma once
+#include "rsx/shaders/ShaderProgram.hpp"
+namespace nova::rsx {
+struct Texture {
+    uint32_t width{},height{},s{},t{},min{},mag{};
+    std::vector<uint8_t> rgba;
+};
+struct Frame {
+    uint32_t width{},height{},x{},y{},w{},h{},mode{},mask{};
+    bool blend{};
+    uint32_t src{},dst{},equation{};
+    std::vector<uint8_t> rgba;
+};
+void draw_vulkan(const Pipeline&,std::span<const Context::InlineVertex>,const Texture&,Frame&);
+}

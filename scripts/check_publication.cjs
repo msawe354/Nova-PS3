@@ -4,6 +4,7 @@ const {isUtf8} = require('node:buffer');
 const git = (...args) => execFileSync('git', args, {maxBuffer: 128 * 1024 * 1024});
 const limit = 1024 * 1024;
 function pathIssue(path) {
+    if (/(^|\/)nova-scanout-|\.(?:bmp|spv|ppm)(?:\.|$)/i.test(path)) return 'render capture';
     if (contentIssue('', Buffer.from(path))) return 'possible secret in path';
     if (/(^|\/)(?:id_(?:rsa|ecdsa|ed25519)|\.npmrc|\.netrc|\.pypirc|credentials(?:\.json)?|\.git-credentials|\.aws)(?:\.|\/|$)/i.test(path))
         return 'credential path';

@@ -8,6 +8,8 @@ const {pathIssue,contentIssue} = require(checker);
 for (const name of ['config/app-315.local','test.LOCAL.bak','dev_flash/bin/data','X/PS3_GAME/a','data.dmp','id.key'])
     assert.ok(pathIssue(name));
 assert.ok(contentIssue('data.txt',Buffer.from([1,0,2])));
+for (const path of ['nova-scanout-1.bmp','capture/FRAME.BMP.bak','shader.spv','nova-scanout-1.png'])
+    assert.ok(pathIssue(path));
 assert.ok(contentIssue('a.cpp',Buffer.from('ghp_'+'z'.repeat(36))));
 assert.equal(contentIssue('a.cpp',Buffer.from('int x = 0;')),undefined);
 for (const name of ['ssh/id_ed25519','dir/.git-credentials','config/.aws/config','.npmrc'])

@@ -196,8 +196,8 @@ int main() {
     // Split the first vertex across two FIFO packets.
     submit({0x41808,5,0x41818,0xff0080ff});
     submit({0x40141818,0x3f800000,0x40000000,0x00ff00ff,0xc0000000,0});
-    if(!reject(0x1808,0,"unsupported GCM shader execution") ||
-       g.inline_vertices.size()!=2 ||
+    nova::rsx::decode_inline(g);
+    if(g.inline_vertices.size()!=2 ||
        g.inline_vertices[0][0]!=std::array<float,4>{1,0,128.f/255,1} ||
        g.inline_vertices[0][1]!=std::array<float,4>{1,2,0,1} ||
        g.inline_vertices[1][1][0]!=-2) return 77;

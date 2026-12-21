@@ -1,11 +1,11 @@
 # ✦ NOVA PS3
 
-**Experimental Cell interpreter · Vulkan compute · Windows library in English and Russian**
+**Experimental Cell interpreter · RSX to SPIR-V · Vulkan graphics · English and Russian launcher**
 
 NOVA runs a small subset of static PPC64 test programs in ELF and plain SELF.
-BCES00510 reached RSX command submission after SPURS queue setup, automatic
-save loading and GCM initialization. A local run switched between solid-color
-1280×720 buffers. No menu, gameplay or game FPS measurement yet.
+BCES00510 displayed the opening copyright notice in a local 1280×720
+Vulkan readback. The run then reached a missing system dialog import.
+No menu, gameplay or game FPS measurement yet.
 Static import counts measure handler availability only. See [provenance and
 publication checks](PROVENANCE.md) for limitations.
 The launcher only starts the local NOVA core and
@@ -147,13 +147,15 @@ $games = @("D:\Discs\GameA", "D:\Tests\sample.elf")
   инструкций и передачи данных через NV308A. Поддержано линейное копирование
   32-битных слов в память RSX и отображённую основную память. Для команды
   INLINE_ARRAY декодер собирает атрибуты F32 и U8×4 из нескольких пакетов.
-  При остановке перед исполнением шейдера поле `decodedVertices` показывает
-  число разобранных вершин. Вывода этой геометрии в Vulkan пока нет.
+  Генератор SPIR-V обрабатывает часть вершинных и фрагментных инструкций.
+  Vulkan рисует треугольники с линейной текстурой и смешиванием цветов.
+  Поля `vulkanDraws`, `texturedDraws` и `decodedVertices` отражают
+  завершённые вызовы отрисовки и число переданных вершин.
   Тестовая программа PPU записывает пакет FIFO с цветом и маской.
   Методы 0x1d90 и 0x1d94 поддерживают маски каналов и повторные записи.
   Диагностика проверяет сохранение зелёного канала и альфа-канала.
   Медиана 31 отправки измеряет работу с готовым буфером команд.
-  Игровые кадры и частота кадров пока недоступны.
+  Частота игрового процесса пока неизвестна.
 - Тест WARP запускается отдельно через CTest на Windows.
 
 [Происхождение кода и порядок независимой реализации](PROVENANCE.md)

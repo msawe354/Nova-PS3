@@ -2,6 +2,8 @@
 #include "cpu/ppu/PPU.hpp"
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <chrono>
 namespace nova::rsx {
 namespace {
 // One argument, driver flip on the primary head.
@@ -92,6 +94,32 @@ void scan(Ppu& p,Context& ctx) {
         std::memcpy(ctx.scanout.data()+size_t(y)*row,p.memory.data()+src,row);
     }
 }
+// Optional local capture of a completed guest flip. Never sample a draw in
+// progress, and ignore variation confined to the non-displayed alpha byte.
+void capture(const Context& ctx) {
+    static thread_local int best=0;
+    if(best>=128) return;
+    auto b=ctx.buffers.at(ctx.pending);
+    auto& pixels=ctx.scanout;
+    int range=0;
+    for(size_t i=4;i<pixels.size();i+=4) {
+        for(unsigned c=1;c<=3;c++) range=std::max(range,std::abs(int(pixels[i+c])-pixels[c]));
+        if(range>=128) break;
+    }
+    if(range<=best || (best && range<2*best)) return;
+    auto name="nova-scanout-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bmp";
+    std::ofstream out(name,std::ios::binary|std::ios::noreplace);
+    if(!out) return;
+    auto le=[&](uint32_t v){for(int i=0;i<4;i++) out.put(char(v>>(8*i)));};
+    out.write("BM",2);le(54+pixels.size());le(0);le(54);le(40);le(b.width);le(0u-b.height);
+    le(0x200001);le(0);le(pixels.size());le(0);le(0);le(0);le(0);
+    std::vector<uint8_t> bgra(pixels.size());
+    for(size_t i=0;i<pixels.size();i+=4) {
+        bgra[i]=pixels[i+3];bgra[i+1]=pixels[i+2];bgra[i+2]=pixels[i+1];bgra[i+3]=255;
+    }
+    out.write(reinterpret_cast<const char*>(bgra.data()),bgra.size());
+    if(out.flush()) best=range;
+}
 }
 uint32_t enqueue_flip(Ppu& p) {
     auto& ctx=p.sysutil.gcm.context;
@@ -124,6 +152,7 @@ void service_display(Ppu& p,uint64_t now) {
     if(vblank) ctx.next_vblank+=((now-ctx.next_vblank)/interval+1)*interval;
     if(ctx.pending!=UINT32_MAX && (vblank || ctx.flip_mode!=2)) {
         scan(p,ctx);
+        if(std::getenv("NOVA_CAPTURE_FRAME")) capture(ctx);
         if(std::getenv("NOVA_TRACE_FIFO")) {
             bool uniform=true;
             for(size_t i=4;i<ctx.scanout.size();i+=4) {

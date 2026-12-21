@@ -223,3 +223,27 @@ and single-threaded synchronization still require hardware validation.
   and stopped before shader execution. All 2486 observed scanouts were
   uniform. The test suite uses independent synthetic inputs. These observations
   do not demonstrate a rendered game frame or establish a frame rate.
+
+## Vulkan graphics and shader translation
+
+The earlier stop before execution was superseded by a local run that
+reached the copyright notice. The test observed 938 completed graphics
+submissions and 469 nonuniform flips, then stopped on the system dialog
+import. These counts are specific to this run. A flip may repeat an image.
+
+- Register bit positions and ALU opcode numbers were checked against
+  Mesa's public [NV40 vertex fields](https://github.com/chaotic-cx/mesa-mirror/blob/main/src/gallium/drivers/nouveau/nv30/nv40_vertprog.h)
+  and [NVFX shader fields](https://github.com/chaotic-cx/mesa-mirror/blob/main/src/gallium/drivers/nouveau/nv30/nvfx_shader.h).
+  The [PSL1GHT texture definitions](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h)
+  identify linear formats and component remapping. The high-level
+  [shader overview](https://rcebits.com/ps3emu/shaders.html) describes the
+  separate program stages. No emulator source or binaries were used for this change.
+- The emitter targets [SPIR-V 1.0](https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html).
+  See the Vulkan [render pass](https://docs.vulkan.org/spec/latest/chapters/renderpass.html)
+  and [image copy](https://docs.vulkan.org/spec/latest/chapters/copies.html) rules.
+  TestRSXPipeline constructs its own instructions, colors and triangles.
+  No game microcode, texture data, local profiles or captures are shipped.
+- This subset uses straight-line vector operations, separate temporary
+  banks, half precision rounding, one 2D sampler, a single RGBA target
+  and synchronous readback. It does not model general control flow,
+  register aliasing, depth, stencil, mip chains or arbitrary render states.

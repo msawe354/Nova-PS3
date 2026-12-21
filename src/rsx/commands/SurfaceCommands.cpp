@@ -1,4 +1,5 @@
 #include "rsx/RSXContext.hpp"
+#include "rsx/shaders/ShaderProgram.hpp"
 #include "rsx/fifo/FIFOParser.hpp"
 #include <sstream>
 namespace nova::rsx {
@@ -80,10 +81,7 @@ void surface_method(Ppu& p,Context& ctx,uint32_t method,uint32_t value) {
             ctx.inline_vertices.clear();
         } else if(!ctx.inline_words.empty()) {
             decode_inline(ctx);
-            if(!ctx.vertex.valid.test(ctx.vertex.start))
-                throw std::runtime_error("invalid GCM vertex program entry");
-            throw std::runtime_error("unsupported GCM shader execution after inline decode vertices="+
-                                     std::to_string(ctx.inline_vertices.size()));
+            draw_inline(p,ctx);
         }
         primitive=value;
         return;

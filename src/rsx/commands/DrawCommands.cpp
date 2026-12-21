@@ -1,0 +1,99 @@
+#include "gpu/vulkan/VulkanRenderer.hpp"
+#include "cpu/ppu/PPU.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace nova::rsx {
+namespace {
+Texture load_texture(Ppu& p,const Context& ctx) {
+    auto r=[&](int m){return ctx.registers[m/4];};
+    unsigned format=r(0x1a04),location=format&3,kind=(format>>8)&255;
+    unsigned pitch=r(0x1840)&0xfffff,remap=r(0x1a10),address=r(0x1a00);
+    Texture t;
+    t.width=r(0x1a18)>>16;t.height=r(0x1a18)&65535;
+    t.s=r(0x1a08)&15;t.t=(r(0x1a08)>>8)&15;
+    t.min=(r(0x1a14)>>16)&7;t.mag=(r(0x1a14)>>24)&7;
+    if(!(r(0x1a0c)>>31) || (location!=1 && location!=2) || ((format>>4)&15)!=2 ||
+       (kind!=0xa5 && kind!=0xbe) || (remap>>16) || (format&4) || (format>>16)!=1)
+        throw std::runtime_error("unsupported GCM texture layout");
+    if(!t.width || !t.height || t.width>4096 || t.height>4096 || pitch<t.width*4 ||
+       ((pitch|address)&3) || address+uint64_t(t.height-1)*pitch+t.width*4>
+            (location==1?Context::bytes:IoMap::limit))
+        throw std::runtime_error("invalid GCM texture bounds");
+    unsigned map[4];
+    for(unsigned i=0;i<4;i++) {
+        auto mode=(remap>>(8+i*2))&3;
+        if(mode==3) throw std::runtime_error("invalid GCM texture remap");
+        map[(i+3)&3]=mode==2?(remap>>(2*i))&3:4+mode;
+    }
+    t.rgba.resize(t.width*t.height*4);
+    auto dst=t.rgba.data();
+    for(unsigned y=0;y<t.height;y++) {
+        unsigned pos=address+y*pitch;
+        for(unsigned left=t.width*4;left;) {
+            // A linear row can cross a non-contiguous IO page boundary.
+            unsigned bytes=std::min(left,4096-(pos&4095));
+            auto ea=location==1?std::optional<uint32_t>(Context::local+pos):p.sysutil.gcm.translate(pos,true);
+            if(!ea) throw std::runtime_error("unmapped GCM texture");
+            auto src=p.memory.data()+p.translate(*ea,bytes,MemoryManager::Read);
+            for(unsigned i=0;i<bytes;i+=4) {
+                uint8_t channels[]={src[i],src[i+1],src[i+2],src[i+3],0,255};
+                for(unsigned lane:map) *dst++=channels[lane];
+            }
+            left-=bytes;pos+=bytes;
+        }
+    }
+    return t;
+}
+}
+
+void draw_inline(Ppu& p,Context& ctx) {
+    auto r=[&](int m){return ctx.registers[m/4];};
+    if(!ctx.vertex.valid.test(ctx.vertex.start)) throw std::runtime_error("invalid GCM vertex program entry");
+    Frame f;
+    f.width=r(0x200)>>16;f.height=r(0x204)>>16;
+    auto pitch=r(0x20c),offset=r(0x210);
+    if(!f.width || !f.height || f.width>4096 || f.height>4096 || pitch<4*f.width || ((pitch|offset)&3) ||
+       (r(0x200)&65535) || (r(0x204)&65535) ||
+       offset+uint64_t(f.height-1)*pitch+4*f.width>Context::bytes)
+        throw std::runtime_error("invalid GCM render target");
+    if(r(0x220)!=1 || (r(0x208)&0xff1f)!=0x108 || (r(0x194) && r(0x194)!=0xfeed0000) ||
+       r(0x183c) || r(0xa74) || r(0x328) || r(0x304))
+        throw std::runtime_error("unsupported GCM draw state");
+    f.x=r(0x8c0)&65535;f.y=r(0x8c4)&65535;
+    if(f.x>=f.width || f.y>=f.height) return;
+    f.w=std::min(f.width-f.x,r(0x8c0)>>16); f.h=std::min(f.height-f.y,r(0x8c4)>>16);
+    if(!f.w || !f.h) return;
+    auto mask=r(0x324);
+    f.mask=((mask>>16)&1)|((mask>>7)&2)|((mask&1)<<2)|((mask>>21)&8);
+    f.blend=r(0x310)!=0;f.src=r(0x314);f.dst=r(0x318);f.equation=r(0x320);
+    f.mode=r(0x1808);
+    auto shaders=translate(ctx,fragment_code(p,ctx));
+    for(unsigned i=0;i<16;i++) if((shaders.vertex.inputs&(1u<<i)) && !(r(0x1740+4*i)&240))
+        throw std::runtime_error("unsupported GCM missing inline attribute");
+    Texture tex;
+    if(shaders.fragment.textures) tex=load_texture(p,ctx);
+    f.rgba.resize(f.width*f.height*4);
+    for(unsigned y=0;y<f.height;y++) {
+        auto row=p.translate(Context::local+offset+y*pitch,4*f.width,MemoryManager::Read);
+        auto src=p.memory.data()+row;
+        auto dst=f.rgba.data()+4*f.width*y;
+        for(unsigned x=0;x<f.width*4;x+=4) {
+            dst[x]=src[x+1];dst[x+1]=src[x+2];dst[x+2]=src[x+3];dst[x+3]=src[x];
+        }
+    }
+    draw_vulkan(shaders,ctx.inline_vertices,tex,f);
+    for(unsigned y=f.y;y<f.y+f.h;y++) {
+        auto row=p.translate(Context::local+offset+y*pitch+4*f.x,4*f.w,MemoryManager::Write);
+        auto dst=p.memory.data()+row;
+        auto src=f.rgba.data()+4*(f.width*y+f.x);
+        for(unsigned x=0;x<f.w*4;x+=4) {
+            dst[x]=src[x+3];dst[x+1]=src[x];dst[x+2]=src[x+1];dst[x+3]=src[x+2];
+        }
+    }
+    if(std::getenv("NOVA_TRACE_FIFO"))
+        std::fprintf(stderr,"vulkan draw vertices=%zu textured=%d\n",ctx.inline_vertices.size(),!!shaders.fragment.textures);
+}
+}

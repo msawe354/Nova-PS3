@@ -36,6 +36,7 @@ nova.local
 *.o
 *.obj
 *.spv
+nova-scanout-*.bmp
 .env
 .env.*
 keys/
