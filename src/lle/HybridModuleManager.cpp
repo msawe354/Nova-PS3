@@ -62,6 +62,11 @@ bool HybridModuleManager::invoke(Ppu& cpu) const {
     catch(const std::exception& e) {
         throw std::runtime_error(import_name(module,nid)+": "+e.what());
     }
+    if(profile && module=="cellSpurs" && (cpu.gpr[3]&0xffff0000u)==0x80410000u) {
+        static thread_local unsigned errors=0;
+        if(errors++<16) std::fprintf(stderr,"SPURS thread=%u nid=%08x result=%08x\n",
+            cpu.id,nid,unsigned(cpu.gpr[3]));
+    }
     if(trace && module==trace)
         std::fprintf(stderr,"%s %08x caller=%08x arg=%08x r4=%llx r5=%llx r6=%llx result=%08x\n",
             module.c_str(),nid,unsigned(cpu.lr),unsigned(arg),

@@ -268,3 +268,13 @@ reached the copyright notice. The test observed 938 completed graphics
   and the [export list](https://www.psdevwiki.com/ps3/Ps3.xml). The parser
   accepts plain version 1 containers only. Tests construct their own data.
   A local disc was used to check metadata parsing and boot progress.
+- Vector opcode numbers were checked against the public
+  [LLVM PowerPC AltiVec table](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Target/PowerPC/PPCInstrAltivec.td).
+  TestPPUVector covers integer and float lane operations, CR6 and aliasing.
+  Reciprocal estimates use host floating-point operations. Their exact
+  rounding and NaN payloads have not been compared with Cell hardware.
+- A search for SPURS flag documentation also surfaced RPCS3 snippets
+  about flag modes and a function signature. Those snippets were not
+  used to change flag modes or implement the scheduling policy.
+  The policy is a Nova scheduling heuristic tested with synthetic tasks.
+  The mutex checks follow Nova's own thread IDs and object layout.

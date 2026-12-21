@@ -1,12 +1,26 @@
 #include "gpu/vulkan/VulkanRenderer.hpp"
 #include "cpu/ppu/PPU.hpp"
 #include <algorithm>
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 namespace nova::rsx {
 namespace {
+// Both GCM surfaces and identity-remapped textures are byte ordered ARGB.
+// Rotate whole pixels so the compiler can vectorize without aliasing loads.
+template<bool ToRGBA,bool Opaque=false>
+void reorder(uint8_t* dst,const uint8_t* src,unsigned bytes) {
+    for(unsigned i=0;i<bytes;i+=4) {
+        uint32_t pixel;
+        std::memcpy(&pixel,src+i,4);
+        constexpr bool little=std::endian::native==std::endian::little;
+        if constexpr(Opaque) pixel|=little?0xffu:0xff000000u;
+        pixel=std::rotr(pixel,ToRGBA==little?8:-8);
+        std::memcpy(dst+i,&pixel,4);
+    }
+}
 Texture load_texture(Ppu& p,const Context& ctx) {
     auto r=[&](int m){return ctx.registers[m/4];};
     unsigned format=r(0x1a04),location=format&3,kind=(format>>8)&255;
@@ -38,7 +52,11 @@ Texture load_texture(Ppu& p,const Context& ctx) {
             auto ea=location==1?std::optional<uint32_t>(Context::local+pos):p.sysutil.gcm.translate(pos,true);
             if(!ea) throw std::runtime_error("unmapped GCM texture");
             auto src=p.memory.data()+p.translate(*ea,bytes,MemoryManager::Read);
-            for(unsigned i=0;i<bytes;i+=4) {
+            if(remap==0xaae4 || remap==0xa9e4) {
+                if(remap==0xaae4) reorder<true>(dst,src,bytes);
+                else reorder<true,true>(dst,src,bytes);
+                dst+=bytes;
+            } else for(unsigned i=0;i<bytes;i+=4) {
                 uint8_t channels[]={src[i],src[i+1],src[i+2],src[i+3],0,255};
                 for(unsigned lane:map) *dst++=channels[lane];
             }
@@ -80,18 +98,14 @@ void draw_inline(Ppu& p,Context& ctx) {
         auto row=p.translate(Context::local+offset+y*pitch,4*f.width,MemoryManager::Read);
         auto src=p.memory.data()+row;
         auto dst=f.rgba.data()+4*f.width*y;
-        for(unsigned x=0;x<f.width*4;x+=4) {
-            dst[x]=src[x+1];dst[x+1]=src[x+2];dst[x+2]=src[x+3];dst[x+3]=src[x];
-        }
+        reorder<true>(dst,src,4*f.width);
     }
     draw_vulkan(shaders,ctx.inline_vertices,tex,f);
     for(unsigned y=f.y;y<f.y+f.h;y++) {
         auto row=p.translate(Context::local+offset+y*pitch+4*f.x,4*f.w,MemoryManager::Write);
         auto dst=p.memory.data()+row;
         auto src=f.rgba.data()+4*(f.width*y+f.x);
-        for(unsigned x=0;x<f.w*4;x+=4) {
-            dst[x]=src[x+3];dst[x+1]=src[x];dst[x+2]=src[x+1];dst[x+3]=src[x+2];
-        }
+        reorder<false>(dst,src,4*f.w);
     }
     ctx.has_draw=true;
     if(std::getenv("NOVA_TRACE_FIFO"))

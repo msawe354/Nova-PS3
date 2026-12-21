@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <list>
 #include <stdexcept>
 
 namespace nova::rsx {
@@ -154,6 +155,37 @@ vk::PrimitiveTopology topology(unsigned v) {
     default:throw std::runtime_error("unsupported GCM primitive");
     }
 }
+// All draws wait on their fence before returning. The next draw on this
+// device can reuse its staging allocation, attachments and compiled state.
+struct DrawResources {
+    vr::DeviceMemory memory{nullptr};
+    vr::Buffer buffer{nullptr};
+    size_t capacity{};
+    std::optional<Image> color_target,sampled;
+    struct Compiled {
+        std::array<uint32_t,13> state;
+        std::vector<uint32_t> vs,fs;
+        vr::Pipeline handle;
+    };
+    std::list<Compiled> compiled;
+    void reserve(Device& d,size_t bytes) {
+        if(capacity>=bytes) return;
+        using B=vk::BufferUsageFlagBits;
+        vr::Buffer next(d.device,vk::BufferCreateInfo({},bytes,B::eTransferSrc|B::eTransferDst|B::eVertexBuffer));
+        auto allocation=d.allocate(next.getMemoryRequirements(),
+            vk::MemoryPropertyFlagBits::eHostVisible|vk::MemoryPropertyFlagBits::eHostCoherent);
+        next.bindMemory(*allocation,0);
+        buffer=std::move(next);
+        memory=std::move(allocation);
+        capacity=bytes;
+    }
+    Image& image(Device& d,unsigned width,unsigned height,bool texture) {
+        auto& slot=texture?sampled:color_target;
+        if(!slot || slot->size.width!=width || slot->size.height!=height)
+            slot.emplace(d,width,height,texture?vk::ImageUsageFlags(Usage::eSampled):Usage::eColorAttachment|Usage::eTransferSrc);
+        return *slot;
+    }
+};
 }
 
 void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> vertices,
@@ -167,50 +199,59 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     auto& d=backend();
     auto& dev=d.device;
     size_t texPos=vertices.size_bytes(),colorPos=texPos+tex.rgba.size(),size=colorPos+frame.rgba.size();
-    vr::DeviceMemory memory(nullptr);
-    using B=vk::BufferUsageFlagBits;
-    vr::Buffer buffer(dev,vk::BufferCreateInfo({},size,B::eTransferSrc|B::eTransferDst|B::eVertexBuffer));
-    memory=d.allocate(buffer.getMemoryRequirements(),
-        vk::MemoryPropertyFlagBits::eHostVisible|vk::MemoryPropertyFlagBits::eHostCoherent);
-    buffer.bindMemory(*memory,0);
+    static thread_local DrawResources resources;
+    resources.reserve(d,size);
+    auto& buffer=resources.buffer;
+    auto& memory=resources.memory;
     auto data=static_cast<uint8_t*>(memory.mapMemory(0,size));
     std::memcpy(data,vertices.data(),vertices.size_bytes());
     if(!tex.rgba.empty()) std::memcpy(data+texPos,tex.rgba.data(),tex.rgba.size());
     std::memcpy(data+colorPos,frame.rgba.data(),frame.rgba.size());
     memory.unmapMemory();
-    Image target(d,frame.width,frame.height,Usage::eColorAttachment|Usage::eTransferSrc);
+    auto& target=resources.image(d,frame.width,frame.height,false);
     vr::Framebuffer fb(dev,vk::FramebufferCreateInfo({},*d.pass,*target.view,frame.width,frame.height,1));
-    auto module=[&](const Shader& s){return vr::ShaderModule(dev,vk::ShaderModuleCreateInfo({},s.words.size()*4,s.words.data()));};
-    auto vs=module(shaders.vertex),fs=module(shaders.fragment);
-    std::array stages{
-        vk::PipelineShaderStageCreateInfo({},vk::ShaderStageFlagBits::eVertex,*vs,"main"),
-        vk::PipelineShaderStageCreateInfo({},vk::ShaderStageFlagBits::eFragment,*fs,"main")};
-    vk::VertexInputBindingDescription binding(0,sizeof(Context::InlineVertex),vk::VertexInputRate::eVertex);
-    std::vector<vk::VertexInputAttributeDescription> attrs;
-    for(unsigned i=0;i<16;i++) if(shaders.vertex.inputs&(1u<<i))
-        attrs.emplace_back(i,0,vk::Format::eR32G32B32A32Sfloat,i*16);
-    vk::PipelineVertexInputStateCreateInfo input({},binding,attrs);
-    vk::PipelineInputAssemblyStateCreateInfo assemble({},topology(frame.mode));
-    vk::Viewport viewport(0,0,float(frame.width),float(frame.height),0,1);
-    vk::Rect2D clip({int(frame.x),int(frame.y)},{frame.w,frame.h});
-    vk::PipelineViewportStateCreateInfo view({},viewport,clip);
-    vk::PipelineRasterizationStateCreateInfo raster;
-    raster.setLineWidth(1).setCullMode(vk::CullModeFlagBits::eNone);
-    vk::PipelineMultisampleStateCreateInfo samples;
-    vk::PipelineColorBlendAttachmentState state;
-    state.setColorWriteMask(vk::ColorComponentFlags(frame.mask)).setBlendEnable(frame.blend);
-    if(frame.blend) {
-        if(frame.equation!=0x80068006) throw std::runtime_error("unsupported GCM blend equation");
-        state.setSrcColorBlendFactor(factor(frame.src)).setDstColorBlendFactor(factor(frame.dst))
-             .setSrcAlphaBlendFactor(factor(frame.src>>16)).setDstAlphaBlendFactor(factor(frame.dst>>16));
+    auto& pipelines=resources.compiled;
+    const std::array<uint32_t,13> key{frame.width,frame.height,frame.x,frame.y,frame.w,frame.h,
+        frame.mode,frame.mask,frame.blend,frame.src,frame.dst,frame.equation,shaders.vertex.inputs};
+    auto hit=std::ranges::find_if(pipelines,[&](const auto& item) {
+        return item.state==key && item.vs==shaders.vertex.words && item.fs==shaders.fragment.words;
+    });
+    if(hit!=pipelines.end()) pipelines.splice(pipelines.begin(),pipelines,hit);
+    else {
+        auto module=[&](const Shader& s){return vr::ShaderModule(dev,vk::ShaderModuleCreateInfo({},s.words.size()*4,s.words.data()));};
+        auto vs=module(shaders.vertex),fs=module(shaders.fragment);
+        std::array stages{
+            vk::PipelineShaderStageCreateInfo({},vk::ShaderStageFlagBits::eVertex,*vs,"main"),
+            vk::PipelineShaderStageCreateInfo({},vk::ShaderStageFlagBits::eFragment,*fs,"main")};
+        vk::VertexInputBindingDescription binding(0,sizeof(Context::InlineVertex),vk::VertexInputRate::eVertex);
+        std::vector<vk::VertexInputAttributeDescription> attrs;
+        for(unsigned i=0;i<16;i++) if(shaders.vertex.inputs&(1u<<i))
+            attrs.emplace_back(i,0,vk::Format::eR32G32B32A32Sfloat,i*16);
+        vk::PipelineVertexInputStateCreateInfo input({},binding,attrs);
+        vk::PipelineInputAssemblyStateCreateInfo assemble({},topology(frame.mode));
+        vk::Viewport viewport(0,0,float(frame.width),float(frame.height),0,1);
+        vk::Rect2D clip({int(frame.x),int(frame.y)},{frame.w,frame.h});
+        vk::PipelineViewportStateCreateInfo view({},viewport,clip);
+        vk::PipelineRasterizationStateCreateInfo raster;
+        raster.setLineWidth(1).setCullMode(vk::CullModeFlagBits::eNone);
+        vk::PipelineMultisampleStateCreateInfo samples;
+        vk::PipelineColorBlendAttachmentState state;
+        state.setColorWriteMask(vk::ColorComponentFlags(frame.mask)).setBlendEnable(frame.blend);
+        if(frame.blend) {
+            if(frame.equation!=0x80068006) throw std::runtime_error("unsupported GCM blend equation");
+            state.setSrcColorBlendFactor(factor(frame.src)).setDstColorBlendFactor(factor(frame.dst))
+                 .setSrcAlphaBlendFactor(factor(frame.src>>16)).setDstAlphaBlendFactor(factor(frame.dst>>16));
+        }
+        vk::PipelineColorBlendStateCreateInfo blend;
+        blend.setAttachments(state);
+        vk::GraphicsPipelineCreateInfo info;
+        info.setStages(stages).setPVertexInputState(&input).setPInputAssemblyState(&assemble)
+            .setPViewportState(&view).setPRasterizationState(&raster).setPMultisampleState(&samples)
+            .setPColorBlendState(&blend).setLayout(*d.layout).setRenderPass(*d.pass);
+        pipelines.push_front({key,shaders.vertex.words,shaders.fragment.words,vr::Pipeline(dev,d.cache,info)});
+        if(pipelines.size()>32) pipelines.pop_back();
     }
-    vk::PipelineColorBlendStateCreateInfo blend;
-    blend.setAttachments(state);
-    vk::GraphicsPipelineCreateInfo info;
-    info.setStages(stages).setPVertexInputState(&input).setPInputAssemblyState(&assemble)
-        .setPViewportState(&view).setPRasterizationState(&raster).setPMultisampleState(&samples)
-        .setPColorBlendState(&blend).setLayout(*d.layout).setRenderPass(*d.pass);
-    vr::Pipeline pipeline(dev,d.cache,info);
+    auto& pipeline=pipelines.front().handle;
     vr::CommandPool commands(dev,vk::CommandPoolCreateInfo({},d.family));
     vr::CommandBuffers list(dev,vk::CommandBufferAllocateInfo(*commands,vk::CommandBufferLevel::ePrimary,1));
     auto& cmd=list[0];
@@ -218,12 +259,11 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     target.upload(cmd,*buffer,colorPos);
     target.barrier(cmd,Layout::eTransferDstOptimal,Layout::eColorAttachmentOptimal,Stage::eTransfer,
         Stage::eColorAttachmentOutput,Access::eTransferWrite,Access::eColorAttachmentRead|Access::eColorAttachmentWrite);
-    std::optional<Image> texture;
     vr::Sampler sampler(nullptr);
     vr::DescriptorPool pool(nullptr);
     vr::DescriptorSets sets(nullptr);
     if(shaders.fragment.textures) {
-        texture.emplace(d,tex.width,tex.height,Usage::eSampled);
+        auto texture=&resources.image(d,tex.width,tex.height,true);
         texture->upload(cmd,*buffer,texPos);
         texture->barrier(cmd,Layout::eTransferDstOptimal,Layout::eShaderReadOnlyOptimal,Stage::eTransfer,
             Stage::eFragmentShader,Access::eTransferWrite,Access::eShaderRead);

@@ -21,6 +21,8 @@ int main() {
         nova::resolve_hle("sysPrxForUser",id)(p);
         return r[3];
     };
+    if(user(0x1573dc3f,512)!=0x80010005 || p.threads.reschedule || p.mutex ||
+       user(0xaeb78725,512)!=0x80010005 || p.load(512)!=0) return 54;
     p.store(128,1024); p.store(132,4096);
     p.store(1024,0x38630001); // addi r3,r3,1
     p.store(1028,0x4e800020); // blr
@@ -48,4 +50,9 @@ int main() {
     if(user(0xda0eb71a,600,512,384) || user(0x1573dc3f,512) || user(0x2a6d9d51,600,10)) return 11;
     p.threads.schedule(p);
     if(r[3]!=0x8001000b || p.load(512)!=1) return 12;
+    p.store(512,2);
+    if(user(0x1573dc3f,512) || !p.threads.reschedule) return 55;
+    p.store(512,0);
+    p.threads.schedule(p);
+    if(p.mutex || p.deadline || r[3]!=0x80010005 || p.load(512)) return 56;
 }

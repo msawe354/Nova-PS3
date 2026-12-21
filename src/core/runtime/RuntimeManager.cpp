@@ -28,7 +28,7 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) {
             if(cpu.threads.reschedule || (!cpu.threads.other.empty() && ++cpu.threads.slice>=256))
                 cpu.threads.schedule(cpu,&budget);
         }
-        if(cpu.sysutil.scheduler) cpu.sysutil.scheduler->tick(&cpu);
+        if(cpu.sysutil.scheduler) cpu.sysutil.scheduler->tick(&cpu,32);
         if(profile && !(budget&1023)) {
             ++samples[cpu.id];
             auto now=thread_clock();
@@ -36,11 +36,33 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) {
                 std::fprintf(stderr,"Scheduler steps=%u",start_budget-budget);
                 for(auto [id,n]:samples) std::fprintf(stderr," thread%u=%u",id,n);
                 for(auto& [id,t]:cpu.threads.other) {
-                    if(t.ended) continue;
+                    if(t.ended || (t.condition && !t.deadline)) continue;
+                    if(t.mutex && !t.condition) {
+                        std::fprintf(stderr," mutex%u=owner%u",id,cpu.load(t.mutex));
+                        continue;
+                    }
                     std::fprintf(stderr," wait%u=%s",id,t.joining?"join":t.condition?"cond":
                         t.mutex?"mutex":t.deadline?"timer":"other");
                 }
                 std::fprintf(stderr,"\n");
+                if(auto& spurs=cpu.sysutil.scheduler) for(auto& [base,g]:spurs->groups) {
+                    std::fprintf(stderr,"SPURS active=%d",int(spurs->active));
+                    for(auto& worker:g.workers) {
+                        const char* status=!worker.running?"stopped":worker.spu.waiting?"blocked":
+                            worker.taskset?"task":worker.idle_grant?"idle":"work";
+                        std::fprintf(stderr," %s@%x",status,worker.spu.pc);
+                    }
+                    for(auto& [addr,event]:g.events) if(event.waiter) {
+                        auto req=*event.waiter;
+                        std::fprintf(stderr," event%u=%04x/%04x%s",req.thread,cpu.load(addr)>>16,
+                            unsigned(req.mask),req.any?"any":"all");
+                    }
+                    for(auto& [addr,q]:g.queues) {
+                        std::fprintf(stderr," queue=%u/%u",cpu.load(addr)>>16,cpu.load(addr+8)>>16);
+                        for(auto& req:q.waiters) std::fprintf(stderr," %s%u",req.push?"push":"pop",req.thread);
+                    }
+                    std::fprintf(stderr,"\n");
+                }
                 samples.clear();last=now;
             }
         }

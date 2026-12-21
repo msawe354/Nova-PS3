@@ -143,7 +143,7 @@ struct SpursScheduler {
             start(w,entry);
         }
     }
-    void tick(Ppu* cpu=nullptr) {
+    void tick(Ppu* cpu=nullptr,unsigned task_quantum=1) {
         if(!active && (!cpu || std::ranges::none_of(groups,[](const auto& item) {
             return item.second.flag_receiver.has_value();
         }))) return;
@@ -171,9 +171,23 @@ struct SpursScheduler {
                     ++w.traced;
                 }
                 try {
-                    if(cpu && w.taskset && w.spu.pc==task_service_pc &&
-                       w.spu.word(0x2ec4)==task_service_pc) task_service(*cpu,group,w);
-                    else w.spu.step(cpu);
+                    // Let a task make bounded progress while the PPU is
+                    // blocked on its group. Do not advance a suspended
+                    // workload, a blocked channel or the next task.
+                    unsigned count=1;
+                    if(cpu && w.taskset && task_quantum>1 && !trace &&
+                       std::ranges::any_of(group.events,[&](const auto& entry) {
+                           auto& flag=entry.second;
+                           return flag.waiter && (!flag.taskset || flag.taskset==w.taskset);
+                       })) count=std::min(task_quantum,64u);
+                    do {
+                        if(cpu && w.taskset && w.spu.pc==task_service_pc &&
+                           w.spu.word(0x2ec4)==task_service_pc) {
+                            task_service(*cpu,group,w);
+                            break;
+                        }
+                        w.spu.step(cpu);
+                    } while(!w.spu.stopped && !w.spu.waiting && --count);
                 }
                 catch(const std::exception& e) {
                     throw std::runtime_error(std::string(e.what())+" at SPU PC "+std::to_string(w.spu.pc)+

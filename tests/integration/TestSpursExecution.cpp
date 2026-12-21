@@ -35,8 +35,13 @@ int main() {
     unsigned budget=10;
     p.threads.schedule(p,&budget);
     if(p.load(192)!=42 || budget!=8 || !group.workers[1].running) return 5;
-    s.tick(&p);s.tick(&p);
-    if(call(poll,ts,1,192) || !call(join,ts,1,192)) return 6;
+    auto& event=group.events[1024];
+    event.taskset=ts;
+    event.waiter=decltype(event.waiter)::value_type{2,768,1,false};
+    s.tick(&p,32);
+    if(group.workers[1].running || !event.waiter || call(poll,ts,1,192) ||
+       p.load(192)!=42 || !call(join,ts,1,192)) return 6;
+    group.events.clear();
     p.store(elf+72,4);
     try { call(create,ts,128,elf,512,256); return 7; } catch(const std::runtime_error&) {}
     if(!set.tasks.empty()) return 8;

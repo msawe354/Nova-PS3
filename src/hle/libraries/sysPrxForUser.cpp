@@ -29,13 +29,22 @@ template<int Action> void mutex_op(Ppu& c) {
     c.translate(p,24,MemoryManager::Write);
     uint32_t owner=c.load(p),depth=c.load(p+12);
     auto& result=c.gpr[3];
-    if(owner==dead) { result=0x80010005; return; }
+    // A zero-filled object has no LV2 wait queue. Thread ID zero is
+    // never allocated, so queuing behind it would strand the caller.
+    if(!owner || owner==dead || !c.load(p+16)) {
+        if(std::getenv("NOVA_HLE_PROFILE")) {
+            static thread_local unsigned count=0;
+            if(count++<5) std::fprintf(stderr,"Scheduler invalid mutex op=%d thread=%u owner=%u queue=%u\n",
+                Action,c.id,owner,c.load(p+16));
+        }
+        result=0x80010005;
+        return;
+    }
     if(Action==0) {
         if(owner!=free_owner) { result=0x8001000a; return; }
         c.store(p,dead);
     } else if(Action==1 || Action==3) {
         if(owner==free_owner) c.store(p,c.id);
-        else if(owner==dead) {result=0x80010002;return;}
         else if(owner!=c.id) {
             if constexpr(Action==3) {result=0x8001000a;return;}
             c.mutex=p;

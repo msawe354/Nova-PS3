@@ -86,7 +86,15 @@ void GuestScheduler::schedule(Ppu& p,unsigned* budget) {
                 t.gpr[3]=0x8001000b;
             }
             if(t.deadline) wake=std::min(wake,t.deadline);
-            if(t.condition || (t.mutex && p.load(t.mutex)!=UINT32_MAX)) continue;
+            if(t.condition) continue;
+            if(t.mutex) {
+                auto owner=p.load(t.mutex);
+                if(!owner || owner==0xfffffffe || !p.load(t.mutex+16)) {
+                    t.gpr[3]=0x80010005;
+                    t.mutex=t.depth=0;
+                    t.deadline=0;
+                } else if(owner!=UINT32_MAX) continue;
+            }
             if(best==other.end() || (best->first<=last && it->first>last)) best=it;
         }
         if(best!=other.end()) {

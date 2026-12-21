@@ -47,6 +47,17 @@ int main(int argc,char**) try {
     for(unsigned y=0;y<8;y++) for(unsigned x=0;x<8;x++)
         for(unsigned i=0;i<4;i++)
             if(f.rgba[4*(8*y+x)+i]!=t.rgba[4*(2*(y/4)+x/4)+i]) return 4;
+    auto original=f.rgba;
+    t.rgba[0]=77;
+    draw_vulkan(shaders,v,t,f);
+    if(f.rgba[0]!=77 || f.rgba[4*4]!=0) return 7;
+    f.mask=2;
+    t.rgba[0]=255;t.rgba[1]=66;
+    draw_vulkan(shaders,v,t,f);
+    if(f.rgba[0]!=77 || f.rgba[1]!=66) return 8;
+    f.mask=15;t.rgba[1]=0;
+    draw_vulkan(shaders,v,t,f);
+    if(f.rgba!=original) return 9;
     // Inline constant, half precision output, alpha blend and scissor.
     c.registers[0x1d60/4]=0;
     std::array<Quad,2> fp{Quad{(1<<24)|(15<<9)|129,always|identity|2,0,0},
