@@ -422,6 +422,16 @@ the order and checks that acknowledging Tg does not clear a list notification.
 This does not model host parallel execution, class scheduling, or full MFC
 queue arbitration.
 
+## SPU inbound mailbox
+
+Mailbox availability (Mb) follows [IBM CBEA §9.12.4](https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf#page=166).
+TestSpursMailboxEvent creates its own SPU ELF and sends words from PPU
+instructions through [PSL1GHT's LV2 mailbox ABI](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/include/sys/spu.h).
+It checks cooperative wakeup on the first write and after a drain,
+no duplicate event while the mailbox remains nonempty, FIFO order,
+and a masked event that remains pending until acknowledged.
+This does not change the cooperative scheduler or add host threads.
+
 ## Single-sided stencil
 
 The [PSL1GHT RSX command interface](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h)

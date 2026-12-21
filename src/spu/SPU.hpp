@@ -24,7 +24,12 @@ struct Spu {
     bool waiting{};
     bool send(U32 value) {
         if(inbox.size()>=4) return false;
+        const bool was_empty=inbox.empty();
         inbox.push_back(value);
+        // CBEA §9.12.4: latch Mb on an empty->nonempty transition,
+        // independently of the mask. The guest clears it via WrEventAck.
+        constexpr U32 inbound_mailbox_event=0x10;
+        if(was_empty) events|=inbound_mailbox_event;
         return true;
     }
 
