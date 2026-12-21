@@ -19,6 +19,12 @@ nova_test(elf unit/loader/TestELFLoader.cpp)
 nova_test(fifo unit/rsx/TestFIFO.cpp)
 nova_test(sfo unit/loader/TestSFOParser.cpp)
 nova_test(boot integration/TestGameBoot.cpp)
+add_executable(system_cache_fixture integration/MakeCacheFixture.cpp)
+target_link_libraries(system_cache_fixture PRIVATE nova_core)
+add_test(NAME system_cache COMMAND "${CMAKE_COMMAND}" "-DNOVA=$<TARGET_FILE:nova>"
+    "-DFIXTURE=$<TARGET_FILE:system_cache_fixture>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestSystemCache.cmake")
+set_tests_properties(system_cache PROPERTIES TIMEOUT 60)
 add_test(NAME cli_help COMMAND nova --help)
 set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "--boot DIR")
 add_test(NAME cli_paths COMMAND "${CMAKE_COMMAND}" "-DNOVA=$<TARGET_FILE:nova>"

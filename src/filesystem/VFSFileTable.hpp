@@ -11,6 +11,20 @@
 
 namespace nova {
 struct DiscFileTable {
+    static constexpr std::string_view cache_root="/dev_hdd1/cache";
+    static constexpr std::string_view cache_prefix="/dev_hdd1/cache/";
+    static bool cache_path(std::string_view path) {
+        if(!path.starts_with(cache_prefix) || path.size()>1024) return false;
+        path.remove_prefix(cache_prefix.size());
+        for(;;) {
+            auto slash=path.find('/');
+            auto leaf=path.substr(0,slash);
+            if(leaf.empty() || leaf.size()>255 || leaf=="." || leaf==".." ||
+               leaf.find('\\')!=leaf.npos || leaf.find('\0')!=leaf.npos) return false;
+            if(slash==path.npos) return true;
+            path.remove_prefix(slash+1);
+        }
+    }
     struct Buffer : std::vector<uint8_t> {
         bool cache{};
         std::time_t modified=std::time(nullptr);
@@ -26,6 +40,7 @@ struct DiscFileTable {
     };
     std::array<File,32> slots;
     std::optional<std::string> cache_id;
+    bool cache_dirty{},cache_mounted{};
     std::map<std::string,std::shared_ptr<Buffer>> files;
     struct Directory { uint32_t mode; std::time_t modified; };
     std::map<std::string, Directory> directories;
@@ -43,10 +58,11 @@ struct DiscFileTable {
         auto on_cache=[](const auto& item){return item.first.starts_with("/dev_hdd1/");};
         std::erase_if(files,on_cache);
         std::erase_if(directories,on_cache);
-        directories.emplace("/dev_hdd1/cache",Directory{0777,std::time(nullptr)});
+        directories.emplace(cache_root,Directory{0777,std::time(nullptr)});
+        cache_dirty=true;
     }
     bool writable_path(std::string_view path) const {
-        if(path.starts_with("/dev_hdd1/cache/")) return cache_id.has_value();
+        if(path.starts_with(cache_prefix)) return cache_mounted && cache_path(path);
         constexpr std::string_view prefix="/dev_hdd0/game/";
         if(!path.starts_with(prefix)) return false;
         auto slash=path.find('/',prefix.size());

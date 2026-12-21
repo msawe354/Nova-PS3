@@ -96,6 +96,10 @@ int main() {
        call(809,1664,0) || std::memcmp(cpu.memory.data()+1536,cpu.memory.data()+1664,52)) return 20;
     r[3]=1024;mount(cpu);
     if(r[3]!=1 || call(818,0,0) || call(802,256,8) || cpu.load(256)!=0x41424300) return 13;
+    r[3]=0xe;nova::resolve_hle("cellSysmodule",0x32267a31)(cpu);
+    if(r[3]) return 62;
+    r[3]=0xe;nova::resolve_hle("cellSysmodule",0x112a5ee9)(cpu);
+    if(r[3] || call(802,256,8)!=0x8001002a || stat("/dev_hdd1/cache/dir/data.bin")) return 63;
     nova::resolve_hle("cellSysutil",0x744c1544)(cpu);
     if(r[3] || !call(802,256,8)) return 14;
     if(!call(809,1664,0) || stat("/dev_hdd1/cache/dir/data.bin")!=0x80010006 ||

@@ -19,6 +19,6 @@ int run(const CommandLineOptions& options, std::ostream& log) {
         throw std::runtime_error("Expected an ELF or SELF file.");
     const auto action = options.mode == Mode::Check ? BootAction::CheckImports :
                         options.mode == Mode::Inspect ? BootAction::Inspect : BootAction::Execute;
-    return boot(path, disc, action, log);
+    return boot(path, disc, action, log, options.cache);
 }
 }

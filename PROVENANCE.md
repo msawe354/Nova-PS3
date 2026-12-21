@@ -101,7 +101,10 @@ and single-threaded synchronization still require hardware validation.
   [export identifiers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libsysfs/exports.h)
   and [LV2 numbers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/file.h).
   User IDs, permissions and block sizes are virtual. All three timestamps use the
-  last modification time.
+  last modification time. The optional `--cache` archive is NOVA-specific.
+  The CLI integration test generates an open PPC64 ELF and checks mount,
+  LV2 reads and writes, clearing, and persistence across separate launches.
+  No commercial game or firmware is required.
 - Session game data uses the PSL1GHT [game declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/game.h)
   and [export identifiers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libsysgame/exports.h).
   The directory lifecycle and missing-data response are provisional. No persistent

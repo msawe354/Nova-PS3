@@ -1,5 +1,7 @@
 #include "loader/self/SELFMetadata.hpp"
 #include "loader/GameLoader.hpp"
+#include "filesystem/SysCacheArchive.hpp"
+#include "filesystem/VFSFileTable.hpp"
 #include "loader/sfo/SFOMetadata.hpp"
 #include "loader/elf/ELFLoader.hpp"
 #include "loader/self/SELFHeader.hpp"
@@ -20,7 +22,8 @@ static std::vector<std::uint8_t> read_file(const std::filesystem::path& path,siz
     return bytes;
 }
 
-int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostream& log) {
+int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostream& log,
+         const std::filesystem::path& cache_file) {
     const bool inspect=action==BootAction::Inspect;
     auto executable=path;
     SFOMetadata info;
@@ -54,6 +57,12 @@ int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostr
     if(disc) cpu.sysutil.disc=std::make_shared<Bdvd>(path);
     cpu.sysutil.metadata=std::move(info);
     if(inspect) { log<<"ELF entry "<<cpu.pc<<'\n'; return 0; }
+    std::optional<SysCacheArchive> cache;
+    if(!cache_file.empty()) {
+        cache.emplace(cache_file);
+        cpu.sysutil.files=std::make_shared<DiscFileTable>();
+        cache->load(*cpu.sysutil.files);
+    }
     log<<"PPU entry 0x"<<std::hex<<cpu.pc<<" TOC 0x"<<cpu.gpr[2]<<std::dec<<std::endl;
     unsigned result;
     try { result=execute(cpu,disc?disc_budget():1000000u,&modules); }
@@ -67,6 +76,7 @@ int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostr
            <<" r10=0x"<<cpu.gpr[10]<<" r11=0x"<<cpu.gpr[11]<<std::dec<<std::endl;
         throw;
     }
+    if(cache) cache->save(*cpu.sysutil.files);
     log<<"PPU exit: "<<result<<'\n';
     return 0;
 }

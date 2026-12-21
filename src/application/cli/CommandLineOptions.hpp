@@ -9,6 +9,7 @@ enum class Mode { Launcher, Help, Auto, Boot, Inspect, Executable, Check };
 struct CommandLineOptions {
     Mode mode;
     std::filesystem::path input;
+    std::filesystem::path cache;
 };
 inline constexpr std::string_view usage =
     "NOVA PS3\n"
@@ -20,6 +21,7 @@ inline constexpr std::string_view usage =
     "  nova --disc DIR    Inspect a disc without running it\n"
     "  nova --check PATH  Check static imports of a disc, ELF or SELF without execution\n"
     "  nova --elf FILE    Run an ELF/SELF file\n"
+    "  Append --cache FILE to --boot DIR or --elf FILE to persist guest system cache.\n"
     "  nova --help        Show this help\n";
 
 using Arguments = std::span<std::filesystem::path::value_type* const>;
