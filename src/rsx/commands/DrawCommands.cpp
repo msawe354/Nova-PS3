@@ -93,6 +93,7 @@ void draw_inline(Ppu& p,Context& ctx) {
             dst[x]=src[x+3];dst[x+1]=src[x];dst[x+2]=src[x+1];dst[x+3]=src[x+2];
         }
     }
+    ctx.has_draw=true;
     if(std::getenv("NOVA_TRACE_FIFO"))
         std::fprintf(stderr,"vulkan draw vertices=%zu textured=%d\n",ctx.inline_vertices.size(),!!shaders.fragment.textures);
 }

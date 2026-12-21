@@ -28,7 +28,7 @@ const proc = spawn(exe,[flag,path.resolve(input)],{
 });
 const result = {mode,seconds:+seconds,budget:+limit,enteredPPU:false,exitedPPU:false,queuePushes:0,
     eventWaitCalls:0,vertexUploads:0,inlineUploads:0,vulkanDraws:0,decodedVertices:0,
-    texturedDraws:0,scanouts:0,uniform:0,nonuniform:0,stop:'unknown'};
+    texturedDraws:0,presents:0,scanouts:0,uniform:0,nonuniform:0,stop:'unknown'};
 const timer = setTimeout(()=>{
     if (proc.kill()) result.stop='time-limit';
 },+seconds*1000);
@@ -38,6 +38,7 @@ for(const input of [proc.stdout,proc.stderr]) {
     lines.on('line',line=>{
         if(line.startsWith('PPU entry ')) result.enteredPPU=true;
         if(line.startsWith('PPU exit: ')) result.exitedPPU=true;
+        if(line==='vulkan present') result.presents++;
         const draw=/^vulkan draw vertices=(\d{1,5}) textured=([01])$/.exec(line);
         if(draw) {
             result.vulkanDraws++;

@@ -41,6 +41,7 @@ struct Context {
     using InlineVertex=std::array<std::array<float,4>,16>;
     std::vector<uint32_t> inline_words;
     std::vector<InlineVertex> inline_vertices;
+    bool has_draw{};
     struct ImageTransfer {
         uint32_t dma{},format{},pitch{},offset{},point{},output{},input{},cursor{};
         uint32_t source_format=4,operation=3;

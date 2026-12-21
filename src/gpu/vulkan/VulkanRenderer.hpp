@@ -12,4 +12,7 @@ struct Frame {
     std::vector<uint8_t> rgba;
 };
 void draw_vulkan(const Pipeline&,std::span<const Context::InlineVertex>,const Texture&,Frame&);
+#ifdef _WIN32
+void present_vulkan(std::span<const uint8_t>,unsigned width,unsigned height);
+#endif
 }

@@ -1,4 +1,5 @@
 #include "rsx/RSXContext.hpp"
+#include "gpu/vulkan/VulkanRenderer.hpp"
 #include "cpu/ppu/PPU.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -152,6 +153,12 @@ void service_display(Ppu& p,uint64_t now) {
     if(vblank) ctx.next_vblank+=((now-ctx.next_vblank)/interval+1)*interval;
     if(ctx.pending!=UINT32_MAX && (vblank || ctx.flip_mode!=2)) {
         scan(p,ctx);
+#ifdef _WIN32
+        if(ctx.has_draw && std::getenv("NOVA_WINDOW")) {
+            auto b=ctx.buffers.at(ctx.pending);
+            present_vulkan(ctx.scanout,b.width,b.height);
+        }
+#endif
         if(std::getenv("NOVA_CAPTURE_FRAME")) capture(ctx);
         if(std::getenv("NOVA_TRACE_FIFO")) {
             bool uniform=true;

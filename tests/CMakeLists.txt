@@ -67,6 +67,12 @@ option(NOVA_VULKAN_TESTS "Run physical Vulkan device tests" OFF)
 if(NOVA_VULKAN_TESTS)
     add_test(NAME vulkan_readback COMMAND rsx_pipeline_tests --gpu)
     set_tests_properties(vulkan_readback PROPERTIES TIMEOUT 60)
+    if(WIN32)
+        add_test(NAME vulkan_present COMMAND rsx_pipeline_tests --gpu --window)
+        set_tests_properties(vulkan_present PROPERTIES TIMEOUT 60
+            ENVIRONMENT "NOVA_WINDOW=hidden;NOVA_TRACE_FIFO=1"
+            PASS_REGULAR_EXPRESSION "vulkan present")
+    endif()
 endif()
 if(WIN32)
     if(PWSH AND NOT EXISTS "${PWSH}")

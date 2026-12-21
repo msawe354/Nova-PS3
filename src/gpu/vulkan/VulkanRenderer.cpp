@@ -1,5 +1,14 @@
 #include "gpu/vulkan/VulkanRenderer.hpp"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define VK_USE_PLATFORM_WIN32_KHR
+#endif
 #include <vulkan/vulkan_raii.hpp>
+#include <algorithm>
+#include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 
@@ -27,7 +36,12 @@ struct Device {
     uint32_t family{};
     Device() {
         vk::ApplicationInfo app("NOVA",1,"NovaRSX",1,VK_API_VERSION_1_0);
-        instance=vr::Instance(context,vk::InstanceCreateInfo({},&app));
+        vk::InstanceCreateInfo instance_info({},&app);
+#ifdef _WIN32
+        std::array extensions{VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+        if(std::getenv("NOVA_WINDOW")) instance_info.setPEnabledExtensionNames(extensions);
+#endif
+        instance=vr::Instance(context,instance_info);
         vr::PhysicalDevices devices(instance);
         int rank=-1;
         for(auto& candidate:devices) {
@@ -43,7 +57,12 @@ struct Device {
         if(rank<0) throw std::runtime_error("No Vulkan graphics queue");
         float priority=1;
         vk::DeviceQueueCreateInfo q({},family,1,&priority);
-        device=vr::Device(gpu,vk::DeviceCreateInfo({},q));
+        vk::DeviceCreateInfo device_info({},q);
+#ifdef _WIN32
+        const char* wsi=VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+        if(std::getenv("NOVA_WINDOW")) device_info.setPEnabledExtensionNames(wsi);
+#endif
+        device=vr::Device(gpu,device_info);
         queue=vr::Queue(device,family,0);
         vk::DescriptorSetLayoutBinding binding(0,combined,1,vk::ShaderStageFlagBits::eFragment);
         descriptors=vr::DescriptorSetLayout(device,vk::DescriptorSetLayoutCreateInfo({},binding));
@@ -66,6 +85,13 @@ struct Device {
         throw std::runtime_error("No suitable Vulkan memory type");
     }
 };
+Device& backend() {
+    static thread_local Device d;
+    return d;
+}
+#ifdef _WIN32
+#include "Win32Swapchain.hpp"
+#endif
 struct Image {
     vr::DeviceMemory memory{nullptr};
     vr::Image image{nullptr};
@@ -138,7 +164,7 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
        frame.w>frame.width-frame.x || frame.h>frame.height-frame.y ||
        (shaders.fragment.textures && (!tex.width || !tex.height || tex.width>4096 || tex.height>4096 ||
          tex.rgba.size()!=tex.width*tex.height*4))) throw std::runtime_error("invalid GCM draw bounds");
-    static thread_local Device d;
+    auto& d=backend();
     auto& dev=d.device;
     size_t texPos=vertices.size_bytes(),colorPos=texPos+tex.rgba.size(),size=colorPos+frame.rgba.size();
     vr::DeviceMemory memory(nullptr);
@@ -236,4 +262,14 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     std::memcpy(frame.rgba.data(),data+colorPos,frame.rgba.size());
     memory.unmapMemory();
 }
+#ifdef _WIN32
+void present_vulkan(std::span<const uint8_t> pixels,unsigned width,unsigned height) {
+    if(!width || !height || width>4096 || height>4096 || pixels.size()!=width*height*4)
+        throw std::runtime_error("invalid GCM scanout bounds");
+    static thread_local std::optional<Win32Swapchain> window;
+    if(!window) window.emplace(backend(),width,height);
+    try { window->show(pixels,width,height); }
+    catch(const vk::OutOfDateKHRError&) {window->rebuild();}
+}
+#endif
 }

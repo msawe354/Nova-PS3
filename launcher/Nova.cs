@@ -116,6 +116,13 @@ class Nova : Form {
                 RedirectStandardOutput=true, RedirectStandardError=true,
                 StandardOutputEncoding=System.Text.Encoding.UTF8,
                 Arguments=mode=="vk"?"":mode+" \""+file+"\"" };
+            if(mode=="--boot") {
+                start.EnvironmentVariables["NOVA_WINDOW"]="1";
+                if(!start.EnvironmentVariables.ContainsKey("NOVA_DISC_BUDGET"))
+                    start.EnvironmentVariables["NOVA_DISC_BUDGET"]="500000000";
+                status.Text=L("Запуск игры. Окно Vulkan откроется после первой отрисовки.",
+                              "Starting game. The Vulkan window opens after the first draw.");
+            }
             using(var p=Process.Start(start)) {
                 var output=p.StandardOutput.ReadToEndAsync();
                 var errors=p.StandardError.ReadToEndAsync();

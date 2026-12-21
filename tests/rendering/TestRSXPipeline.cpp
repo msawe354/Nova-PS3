@@ -56,6 +56,12 @@ int main(int argc,char**) try {
     draw_vulkan(translate(c,fp),v,{},f);
     if(f.rgba[0]!=255 || f.rgba[1]!=0 || f.rgba[36]<126 || f.rgba[36]>129 ||
        f.rgba[37]<126 || f.rgba[37]>129 || f.rgba[38]!=0 || f.rgba[39]!=255) return 5;
+#ifdef _WIN32
+    if(argc==3) {
+        if(!std::getenv("NOVA_WINDOW")) return 6;
+        for(int i=0;i<6;i++) present_vulkan(f.rgba,f.width,f.height);
+    }
+#endif
     std::cout<<"Vulkan texture, blend and scissor readback passed\n";
     return 0;
 } catch(const std::exception& e) { std::cerr<<e.what()<<'\n';return 10; }
