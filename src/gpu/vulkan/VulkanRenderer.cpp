@@ -36,7 +36,7 @@ struct Device {
     vr::Queue queue{nullptr};
     vr::DescriptorSetLayout descriptors{nullptr};
     vr::PipelineLayout layout{nullptr};
-    vr::RenderPass pass{nullptr},depth_pass{nullptr};
+    vr::RenderPass pass{nullptr},depth_pass{nullptr},stencil_pass{nullptr};
     vr::PipelineCache cache{nullptr};
     uint32_t family{};
     Device() {
@@ -72,17 +72,19 @@ struct Device {
         vk::DescriptorSetLayoutBinding binding(0,combined,1,vk::ShaderStageFlagBits::eFragment);
         descriptors=vr::DescriptorSetLayout(device,vk::DescriptorSetLayoutCreateInfo({},binding));
         layout=vr::PipelineLayout(device,vk::PipelineLayoutCreateInfo({},*descriptors));
-        pass=make_pass(false);
+        pass=make_pass(false,false);
         cache=vr::PipelineCache(device,vk::PipelineCacheCreateInfo{});
     }
-    vr::RenderPass make_pass(bool depth) {
+    vr::RenderPass make_pass(bool depth,bool stencil) {
         auto attachment=[](vk::Format fmt,Layout layout) {
             return vk::AttachmentDescription({},fmt,vk::SampleCountFlagBits::e1,
                 vk::AttachmentLoadOp::eLoad,vk::AttachmentStoreOp::eStore,
                 vk::AttachmentLoadOp::eDontCare,vk::AttachmentStoreOp::eDontCare,layout,layout);
         };
-        const std::array attachments{attachment(pixel,Layout::eColorAttachmentOptimal),
+        std::array attachments{attachment(pixel,Layout::eColorAttachmentOptimal),
                                      attachment(depth_format,Layout::eDepthStencilAttachmentOptimal)};
+        if(stencil) attachments[1].setStencilLoadOp(vk::AttachmentLoadOp::eLoad)
+                                  .setStencilStoreOp(vk::AttachmentStoreOp::eStore);
         vk::AttachmentReference color_ref(0,Layout::eColorAttachmentOptimal);
         vk::AttachmentReference depth_ref(1,Layout::eDepthStencilAttachmentOptimal);
         vk::SubpassDescription sub;
@@ -92,15 +94,16 @@ struct Device {
         info.setAttachmentCount(depth?2:1).setPAttachments(attachments.data()).setSubpasses(sub);
         return vr::RenderPass(device,info);
     }
-    vr::RenderPass& render_pass(bool depth) {
+    vr::RenderPass& render_pass(bool depth,bool stencil) {
         if(!depth) return pass;
-        if(!*depth_pass) {
+        auto& selected=stencil?stencil_pass:depth_pass;
+        if(!*selected) {
             const auto features=gpu.getFormatProperties(depth_format).optimalTilingFeatures;
             if(!(features&vk::FormatFeatureFlagBits::eDepthStencilAttachment))
                 throw std::runtime_error("Vulkan device does not support Z24S8");
-            depth_pass=make_pass(true);
+            selected=make_pass(true,stencil);
         }
-        return depth_pass;
+        return selected;
     }
     vr::DeviceMemory allocate(vk::MemoryRequirements req,vk::MemoryPropertyFlags flags) {
         auto props=gpu.getMemoryProperties();
@@ -173,6 +176,26 @@ vk::Filter filter(unsigned v) {
     if(v==2) return vk::Filter::eLinear;
     throw std::runtime_error("unsupported GCM texture filter");
 }
+vk::CompareOp comparison(uint32_t func) {
+    constexpr std::array ops{vk::CompareOp::eNever,vk::CompareOp::eLess,vk::CompareOp::eEqual,
+        vk::CompareOp::eLessOrEqual,vk::CompareOp::eGreater,vk::CompareOp::eNotEqual,
+        vk::CompareOp::eGreaterOrEqual,vk::CompareOp::eAlways};
+    if(func<0x200 || func>0x207) throw std::runtime_error("invalid GCM depth/stencil comparison");
+    return ops[func-0x200];
+}
+vk::StencilOp stencil_op(uint32_t value) {
+    switch(value) {
+    case 0:return vk::StencilOp::eZero;
+    case 0x150a:return vk::StencilOp::eInvert;
+    case 0x1e00:return vk::StencilOp::eKeep;
+    case 0x1e01:return vk::StencilOp::eReplace;
+    case 0x1e02:return vk::StencilOp::eIncrementAndClamp;
+    case 0x1e03:return vk::StencilOp::eDecrementAndClamp;
+    case 0x8507:return vk::StencilOp::eIncrementAndWrap;
+    case 0x8508:return vk::StencilOp::eDecrementAndWrap;
+    default:throw std::runtime_error("unsupported GCM stencil operation");
+    }
+}
 vk::PrimitiveTopology topology(unsigned v) {
     switch(v) {
     case 5:return vk::PrimitiveTopology::eTriangleList;
@@ -189,7 +212,7 @@ struct DrawResources {
     size_t capacity{};
     std::optional<Image> color_target,sampled,depth_target;
     struct Compiled {
-        std::array<uint32_t,10> state;
+        std::array<uint32_t,18> state;
         std::vector<uint32_t> vs,fs;
         vr::Pipeline handle;
     };
@@ -240,15 +263,25 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
         else for(unsigned i=0;i<frame.h;++i)
             copy(frame.rgba.data()+4*((frame.y+i)*frame.width+frame.x),staging+rowBytes*i,rowBytes);
     };
-    const bool depth=!frame.depth.empty();
-    if(depth && (frame.depth.size()!=size_t(frame.w)*frame.h ||
-                 frame.depth_func<0x200 || frame.depth_func>0x207))
-        throw std::runtime_error("invalid GCM depth data or comparison");
+    const bool depth=!frame.depth.empty(),stencil=frame.stencil.has_value();
+    const auto n=size_t(frame.w)*frame.h;
+    if((depth && frame.depth.size()!=n) || ((frame.depth_func || stencil) && !depth) ||
+       (frame.depth_write && !frame.depth_func) || (stencil && frame.stencil_values.size()!=n))
+        throw std::runtime_error("invalid GCM depth/stencil backing");
+    const auto test=frame.depth_func?comparison(frame.depth_func):vk::CompareOp::eAlways;
+    vk::StencilOpState stencil_state{};
+    if(stencil) {
+        const auto& v=*frame.stencil;
+        stencil_state=vk::StencilOpState(stencil_op(v.fail),stencil_op(v.pass),
+            stencil_op(v.depth_fail),comparison(v.func),v.read_mask,v.write_mask,v.ref);
+    }
+    const bool stencil_write=stencil && frame.stencil->write_mask;
     auto& d=backend();
-    auto& pass=d.render_pass(depth);
+    auto& pass=d.render_pass(depth,stencil);
     auto& dev=d.device;
     const size_t texPos=vertices.size_bytes(),colorPos=texPos+tex.rgba.size();
-    const size_t depthPos=colorPos+clipBytes,size=depthPos+frame.depth.size()*sizeof(uint32_t);
+    const size_t depthPos=colorPos+clipBytes,stencilPos=depthPos+frame.depth.size()*sizeof(uint32_t);
+    const size_t size=stencilPos+(stencil?frame.stencil_values.size():0);
     static thread_local DrawResources resources;
     resources.reserve(d,size);
     auto& buffer=resources.buffer;
@@ -258,6 +291,7 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     if(!tex.rgba.empty()) std::memcpy(data+texPos,tex.rgba.data(),tex.rgba.size());
     copyClip(data+colorPos,true);
     if(depth) std::memcpy(data+depthPos,frame.depth.data(),clipBytes);
+    if(stencil) std::memcpy(data+stencilPos,frame.stencil_values.data(),n);
     memory.unmapMemory();
     auto& target=resources.image(d,frame.width,frame.height,false);
     auto* zeta=depth?&resources.zeta(d,frame.width,frame.height):nullptr;
@@ -267,9 +301,11 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
         .setAttachmentCount(depth?2:1).setPAttachments(views.data());
     vr::Framebuffer fb(dev,fb_info);
     auto& pipelines=resources.compiled;
-    const std::array<uint32_t,10> key{frame.mode,frame.mask,frame.blend,frame.blend?frame.src:0,
+    const auto sref=frame.stencil.value_or(Frame::Stencil{});
+    const std::array<uint32_t,18> key{frame.mode,frame.mask,frame.blend,frame.blend?frame.src:0,
         frame.blend?frame.dst:0,frame.blend?frame.equation:0,shaders.vertex.inputs,
-        depth,depth?frame.depth_func:0u,depth&&frame.depth_write};
+        depth,frame.depth_func,frame.depth_write,stencil,
+        sref.func,sref.ref,sref.read_mask,sref.write_mask,sref.fail,sref.depth_fail,sref.pass};
     auto hit=std::ranges::find_if(pipelines,[&](const auto& item) {
         return item.state==key && item.vs==shaders.vertex.words && item.fs==shaders.fragment.words;
     });
@@ -303,13 +339,9 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
         vk::PipelineColorBlendStateCreateInfo blend;
         blend.setAttachments(state);
         vk::PipelineDepthStencilStateCreateInfo zstate;
-        if(depth) {
-            constexpr std::array ops{vk::CompareOp::eNever,vk::CompareOp::eLess,vk::CompareOp::eEqual,
-                vk::CompareOp::eLessOrEqual,vk::CompareOp::eGreater,vk::CompareOp::eNotEqual,
-                vk::CompareOp::eGreaterOrEqual,vk::CompareOp::eAlways};
-            zstate.setDepthTestEnable(true).setDepthWriteEnable(frame.depth_write)
-                  .setDepthCompareOp(ops[frame.depth_func-0x200]);
-        }
+        zstate.setDepthTestEnable(frame.depth_func!=0).setDepthWriteEnable(frame.depth_write)
+              .setDepthCompareOp(test).setStencilTestEnable(stencil);
+        if(stencil) zstate.setFront(stencil_state).setBack(stencil_state);
         vk::GraphicsPipelineCreateInfo info;
         info.setStages(stages).setPVertexInputState(&input).setPInputAssemblyState(&assemble)
             .setPViewportState(&view).setPRasterizationState(&raster).setPMultisampleState(&samples)
@@ -333,10 +365,14 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
         Stage::eColorAttachmentOutput,Access::eTransferWrite,Access::eColorAttachmentRead|Access::eColorAttachmentWrite);
     auto depthRegion=copyRegion;
     depthRegion.setBufferOffset(depthPos).setImageSubresource(vk::ImageSubresourceLayers(depth_aspect,0,0,1));
+    auto stencilRegion=copyRegion;
+    stencilRegion.setBufferOffset(stencilPos)
+                 .setImageSubresource(vk::ImageSubresourceLayers(vk::ImageAspectFlagBits::eStencil,0,0,1));
     if(zeta) {
         zeta->barrier(cmd,Layout::eUndefined,Layout::eTransferDstOptimal,Stage::eTopOfPipe,
             Stage::eTransfer,{},Access::eTransferWrite);
         cmd.copyBufferToImage(*buffer,*zeta->image,Layout::eTransferDstOptimal,depthRegion);
+        if(stencil) cmd.copyBufferToImage(*buffer,*zeta->image,Layout::eTransferDstOptimal,stencilRegion);
         zeta->barrier(cmd,Layout::eTransferDstOptimal,Layout::eDepthStencilAttachmentOptimal,
             Stage::eTransfer,depth_tests,Access::eTransferWrite,
             Access::eDepthStencilAttachmentRead|Access::eDepthStencilAttachmentWrite);
@@ -372,10 +408,11 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     target.barrier(cmd,Layout::eColorAttachmentOptimal,Layout::eTransferSrcOptimal,Stage::eColorAttachmentOutput,
         Stage::eTransfer,Access::eColorAttachmentWrite,Access::eTransferRead);
     cmd.copyImageToBuffer(*target.image,Layout::eTransferSrcOptimal,*buffer,copyRegion);
-    if(zeta && frame.depth_write) {
+    if(zeta && (frame.depth_write || stencil_write)) {
         zeta->barrier(cmd,Layout::eDepthStencilAttachmentOptimal,Layout::eTransferSrcOptimal,
             depth_tests,Stage::eTransfer,Access::eDepthStencilAttachmentWrite,Access::eTransferRead);
-        cmd.copyImageToBuffer(*zeta->image,Layout::eTransferSrcOptimal,*buffer,depthRegion);
+        if(frame.depth_write) cmd.copyImageToBuffer(*zeta->image,Layout::eTransferSrcOptimal,*buffer,depthRegion);
+        if(stencil_write) cmd.copyImageToBuffer(*zeta->image,Layout::eTransferSrcOptimal,*buffer,stencilRegion);
     }
     vk::MemoryBarrier visible(Access::eTransferWrite,Access::eHostRead);
     cmd.pipelineBarrier(Stage::eTransfer,Stage::eHost,{},visible,{},{});
@@ -389,6 +426,7 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     data=static_cast<uint8_t*>(memory.mapMemory(0,size));
     copyClip(data+colorPos,false);
     if(depth && frame.depth_write) std::memcpy(frame.depth.data(),data+depthPos,clipBytes);
+    if(stencil_write) std::memcpy(frame.stencil_values.data(),data+stencilPos,n);
     memory.unmapMemory();
 }
 #ifdef _WIN32

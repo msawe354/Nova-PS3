@@ -364,3 +364,15 @@ one suspended list per tag, with up to 16 suspended commands overall.
 Conflicting fenced commands behind a stalled list are explicitly rejected.
 This does not model host parallel execution, class scheduling, or full MFC
 queue arbitration.
+
+## Single-sided stencil
+
+The [PSL1GHT RSX command interface](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h)
+distinguishes standard stencil state at 0x0328–0x0344 from the second side.
+The operations and compare masks follow the
+[Vulkan per-face stencil state](https://docs.vulkan.org/refpages/latest/refpages/source/VkStencilOpState.html)
+and its separate aspect transfer rules. TestRSXBatches sends original
+commands and reads back color plus the two guest Z24S8 fields after
+masked replacement, stencil fail, depth fail and an odd-size scissor.
+Only single-sided testing is implemented; two-sided stencil, MSAA and
+compressed depth surfaces remain unsupported.
