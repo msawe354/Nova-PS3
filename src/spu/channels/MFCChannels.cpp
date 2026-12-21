@@ -5,7 +5,7 @@
 #include <cstdio>
 namespace nova {
 namespace {
-constexpr unsigned list_event=2,queue_available_event=8;
+constexpr unsigned tag_event=1,list_event=2,queue_available_event=8;
 constexpr unsigned queue_slots=16;
 unsigned free_queue_slots(const Spu::Mfc& mfc) {
     return queue_slots-std::min(queue_slots,unsigned(std::popcount(mfc.stalled_tags)));
@@ -19,7 +19,7 @@ void publish_tag_status(Spu& spu) {
     if(condition==2 && ready!=mask) return;
     mfc.status=ready;
     mfc.query.reset();
-    spu.events|=1;
+    spu.events|=tag_event;
 }
 void notify_list(Spu& spu,unsigned tag) {
     if(!spu.mfc.list_status) spu.events|=list_event;
@@ -166,7 +166,9 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
             data={mfc.list_status};mfc.list_status=0;return true;
         case 24:
             if(!mfc.status) return false;
-            data={*mfc.status};mfc.status.reset();events&=~1u;
+            // RdTagStat drains the response channel, not the pending Tg
+            // event. Only the separate WrEventAck clears that latch.
+            data={*mfc.status};mfc.status.reset();
             return true;
         }
     } else if(code==0xf) {

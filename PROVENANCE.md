@@ -415,6 +415,10 @@ TestSpursMfcQueueWake generates an original ELF32 SPU task and submits it via
 [SPURS CreateTask2/JoinTask2](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libspurs/exports.h).
 It checks Qv only when the modeled list queue crosses
 from full to available, together with the tag result and ordered DMA data.
+TestSpursMfcTagEvent checks the independent response channel and event latch
+described by IBM CBEA [§9.12.1](https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf#page=163).
+Its own SPU ELF reads tag status before event acknowledgment, then reverses
+the order and checks that acknowledging Tg does not clear a list notification.
 This does not model host parallel execution, class scheduling, or full MFC
 queue arbitration.
 
