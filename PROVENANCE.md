@@ -422,6 +422,24 @@ the order and checks that acknowledging Tg does not clear a list notification.
 This does not model host parallel execution, class scheduling, or full MFC
 queue arbitration.
 
+## MPEG-2 program-stream demultiplexing
+
+`MpegProgramStream` implements an original subset of [ITU-T H.222.0 v9
+§2.4.3.6–7 and §2.5.3](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.222.0-202308-S%21%21PDF-E&lang=e&type=items#page=90):
+it reads pack framing and returns bounded video PES payloads with optional
+raw 33-bit PTS/DTS. It skips non-video packets by length, does not scan
+inside payload data, and rejects unsupported MPEG-1 syntax, conditional-access
+packets, scrambled video PES, and incomplete headers or payloads. This is
+not PAMF parsing, access-unit assembly, a decoder, or a guest `cellVdec`
+implementation. TestMpegProgramStream reads its own synthetic PS file with
+guest PPC64 file syscalls on `/dev_bdvd`; the host parser consumes those bytes.
+
+The optional `-DNOVA_FFMPEG_TESTS=ON` test uses an installed [FFmpeg](https://ffmpeg.org/ffmpeg-formats.html#mpeg_002c-vcd_002c-vob_002c-dvd_002c-svcd)
+executable to generate an original video pattern and compare elementary
+stream bytes with a second demuxer. No FFmpeg code or binaries are copied,
+linked, or distributed; the normal build and tests do not require it.
+Its own build's terms are described on [FFmpeg's licensing page](https://ffmpeg.org/legal.html).
+
 ## SPU inbound mailbox
 
 Mailbox availability (Mb) follows [IBM CBEA §9.12.4](https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf#page=166).

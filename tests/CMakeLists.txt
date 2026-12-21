@@ -20,6 +20,15 @@ nova_test(fifo unit/rsx/TestFIFO.cpp)
 nova_test(sfo unit/loader/TestSFOParser.cpp)
 nova_test(boot integration/TestGameBoot.cpp)
 nova_test(disc_stream integration/TestDiscStream.cpp)
+nova_test(mpeg_program_stream integration/TestMpegProgramStream.cpp)
+option(NOVA_FFMPEG_TESTS "Compare MPEG demux with an external FFmpeg executable" OFF)
+if(NOVA_FFMPEG_TESTS)
+    find_program(NOVA_FFMPEG ffmpeg REQUIRED)
+    add_test(NAME mpeg_ffmpeg_reference COMMAND "${CMAKE_COMMAND}"
+        "-DFFMPEG=${NOVA_FFMPEG}" "-DCOMPARE=$<TARGET_FILE:mpeg_program_stream_tests>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestMpegReference.cmake")
+    set_tests_properties(mpeg_ffmpeg_reference PROPERTIES TIMEOUT 30)
+endif()
 add_test(NAME cli_help COMMAND nova --help)
 set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "--boot DIR")
 add_test(NAME cli_paths COMMAND "${CMAKE_COMMAND}" "-DNOVA=$<TARGET_FILE:nova>"
