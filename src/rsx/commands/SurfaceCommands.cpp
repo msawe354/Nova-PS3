@@ -78,10 +78,11 @@ void surface_method(Ppu& p,Context& ctx,uint32_t method,uint32_t value) {
             throw std::runtime_error("invalid GCM begin/end sequence");
         if(value) {
             ctx.inline_words.clear();
+            ctx.vertex_indices.clear();
             ctx.inline_vertices.clear();
-        } else if(!ctx.inline_words.empty()) {
-            decode_inline(ctx);
-            draw_inline(p,ctx);
+        } else if(!ctx.inline_words.empty() || !ctx.vertex_indices.empty()) {
+            if(!ctx.inline_words.empty()) decode_inline(ctx);
+            draw_vertices(p,ctx);
         }
         primitive=value;
         return;
@@ -89,11 +90,13 @@ void surface_method(Ppu& p,Context& ctx,uint32_t method,uint32_t value) {
     case 0x180c:case 0x1810:case 0x1814:case 0x1818:case 0x1824:
         if(!ctx.registers[0x1808/4]) throw std::runtime_error("invalid GCM draw outside begin/end");
         if(method==0x1818) {
+            if(!ctx.vertex_indices.empty()) throw std::runtime_error("unsupported GCM mixed vertex data");
             if(ctx.inline_words.size()>=262144) throw std::runtime_error("invalid GCM inline size");
             ctx.inline_words.push_back(value);
             return;
         }
-        break;
+        append_vertex_batch(p,ctx,method,value);
+        return;
     case 0x1710:case 0x1714:case 0x1718:case 0x1fd8:
         // Vertex and image reads go directly to guest memory. There is
         // no retained host copy or asynchronous work to invalidate.

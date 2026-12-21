@@ -188,7 +188,7 @@ int main() {
         return false;
     };
     if(!reject(0x1808,3,"invalid GCM begin") ||
-       !reject(0x1814,0,"unsupported GCM method") || g.registers[0x1808/4]!=5) return 75;
+       g.registers[0x1808/4]!=5) return 75;
     submit({0x41808,0});
     if(!reject(0x1814,0,"invalid GCM draw") || !reject(0x1808,11,"invalid GCM begin") ||
        !reject(0x1808,0,"invalid GCM begin")) return 76;

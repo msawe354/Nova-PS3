@@ -163,7 +163,7 @@ struct DrawResources {
     size_t capacity{};
     std::optional<Image> color_target,sampled;
     struct Compiled {
-        std::array<uint32_t,13> state;
+        std::array<uint32_t,7> state;
         std::vector<uint32_t> vs,fs;
         vr::Pipeline handle;
     };
@@ -191,14 +191,26 @@ struct DrawResources {
 void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> vertices,
                  const Texture& tex,Frame& frame) {
     if(!frame.width || !frame.height || frame.width>4096 || frame.height>4096 ||
-       frame.rgba.size()!=frame.width*frame.height*4 || vertices.empty() || vertices.size()>65536 ||
+       vertices.empty() || vertices.size()>65536 ||
        !frame.w || !frame.h || frame.x>=frame.width || frame.y>=frame.height ||
        frame.w>frame.width-frame.x || frame.h>frame.height-frame.y ||
        (shaders.fragment.textures && (!tex.width || !tex.height || tex.width>4096 || tex.height>4096 ||
          tex.rgba.size()!=tex.width*tex.height*4))) throw std::runtime_error("invalid GCM draw bounds");
+    const size_t rowBytes=4*frame.w,clipBytes=rowBytes*frame.h;
+    const bool packed=frame.rgba.size()==clipBytes;
+    if(!packed && frame.rgba.size()!=4*frame.width*frame.height)
+        throw std::runtime_error("invalid GCM color backing");
+    auto copyClip=[&](uint8_t* staging,bool upload) {
+        auto copy=[&](uint8_t* host,uint8_t* gpu,size_t n) {
+            if(upload) std::memcpy(gpu,host,n); else std::memcpy(host,gpu,n);
+        };
+        if(packed) copy(frame.rgba.data(),staging,clipBytes);
+        else for(unsigned i=0;i<frame.h;++i)
+            copy(frame.rgba.data()+4*((frame.y+i)*frame.width+frame.x),staging+rowBytes*i,rowBytes);
+    };
     auto& d=backend();
     auto& dev=d.device;
-    size_t texPos=vertices.size_bytes(),colorPos=texPos+tex.rgba.size(),size=colorPos+frame.rgba.size();
+    size_t texPos=vertices.size_bytes(),colorPos=texPos+tex.rgba.size(),size=colorPos+clipBytes;
     static thread_local DrawResources resources;
     resources.reserve(d,size);
     auto& buffer=resources.buffer;
@@ -206,13 +218,13 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     auto data=static_cast<uint8_t*>(memory.mapMemory(0,size));
     std::memcpy(data,vertices.data(),vertices.size_bytes());
     if(!tex.rgba.empty()) std::memcpy(data+texPos,tex.rgba.data(),tex.rgba.size());
-    std::memcpy(data+colorPos,frame.rgba.data(),frame.rgba.size());
+    copyClip(data+colorPos,true);
     memory.unmapMemory();
     auto& target=resources.image(d,frame.width,frame.height,false);
     vr::Framebuffer fb(dev,vk::FramebufferCreateInfo({},*d.pass,*target.view,frame.width,frame.height,1));
     auto& pipelines=resources.compiled;
-    const std::array<uint32_t,13> key{frame.width,frame.height,frame.x,frame.y,frame.w,frame.h,
-        frame.mode,frame.mask,frame.blend,frame.src,frame.dst,frame.equation,shaders.vertex.inputs};
+    const std::array<uint32_t,7> key{frame.mode,frame.mask,frame.blend,frame.blend?frame.src:0,
+        frame.blend?frame.dst:0,frame.blend?frame.equation:0,shaders.vertex.inputs};
     auto hit=std::ranges::find_if(pipelines,[&](const auto& item) {
         return item.state==key && item.vs==shaders.vertex.words && item.fs==shaders.fragment.words;
     });
@@ -229,9 +241,10 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
             attrs.emplace_back(i,0,vk::Format::eR32G32B32A32Sfloat,i*16);
         vk::PipelineVertexInputStateCreateInfo input({},binding,attrs);
         vk::PipelineInputAssemblyStateCreateInfo assemble({},topology(frame.mode));
-        vk::Viewport viewport(0,0,float(frame.width),float(frame.height),0,1);
-        vk::Rect2D clip({int(frame.x),int(frame.y)},{frame.w,frame.h});
-        vk::PipelineViewportStateCreateInfo view({},viewport,clip);
+        vk::PipelineViewportStateCreateInfo view;
+        view.setViewportCount(1).setScissorCount(1);
+        const std::array dynamicStates{vk::DynamicState::eViewport,vk::DynamicState::eScissor};
+        vk::PipelineDynamicStateCreateInfo dynamic({},dynamicStates);
         vk::PipelineRasterizationStateCreateInfo raster;
         raster.setLineWidth(1).setCullMode(vk::CullModeFlagBits::eNone);
         vk::PipelineMultisampleStateCreateInfo samples;
@@ -247,7 +260,7 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
         vk::GraphicsPipelineCreateInfo info;
         info.setStages(stages).setPVertexInputState(&input).setPInputAssemblyState(&assemble)
             .setPViewportState(&view).setPRasterizationState(&raster).setPMultisampleState(&samples)
-            .setPColorBlendState(&blend).setLayout(*d.layout).setRenderPass(*d.pass);
+            .setPColorBlendState(&blend).setPDynamicState(&dynamic).setLayout(*d.layout).setRenderPass(*d.pass);
         pipelines.push_front({key,shaders.vertex.words,shaders.fragment.words,vr::Pipeline(dev,d.cache,info)});
         if(pipelines.size()>32) pipelines.pop_back();
     }
@@ -256,7 +269,12 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     vr::CommandBuffers list(dev,vk::CommandBufferAllocateInfo(*commands,vk::CommandBufferLevel::ePrimary,1));
     auto& cmd=list[0];
     cmd.begin({});
-    target.upload(cmd,*buffer,colorPos);
+    const vk::Rect2D clip({int(frame.x),int(frame.y)},{frame.w,frame.h});
+    const vk::BufferImageCopy copyRegion(colorPos,0,0,vk::ImageSubresourceLayers(color,0,0,1),
+        {int(frame.x),int(frame.y),0},{frame.w,frame.h,1});
+    target.barrier(cmd,Layout::eUndefined,Layout::eTransferDstOptimal,Stage::eTopOfPipe,Stage::eTransfer,
+        {},Access::eTransferWrite);
+    cmd.copyBufferToImage(*buffer,*target.image,Layout::eTransferDstOptimal,copyRegion);
     target.barrier(cmd,Layout::eTransferDstOptimal,Layout::eColorAttachmentOptimal,Stage::eTransfer,
         Stage::eColorAttachmentOutput,Access::eTransferWrite,Access::eColorAttachmentRead|Access::eColorAttachmentWrite);
     vr::Sampler sampler(nullptr);
@@ -279,8 +297,9 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
         dev.updateDescriptorSets(write,{});
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,*d.layout,0,*sets[0],{});
     }
-    vk::Rect2D area({0,0},{frame.width,frame.height});
-    cmd.beginRenderPass(vk::RenderPassBeginInfo(*d.pass,*fb,area),vk::SubpassContents::eInline);
+    cmd.beginRenderPass(vk::RenderPassBeginInfo(*d.pass,*fb,clip),vk::SubpassContents::eInline);
+    cmd.setViewport(0,vk::Viewport(0,0,float(frame.width),float(frame.height),0,1));
+    cmd.setScissor(0,clip);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,*pipeline);
     vk::DeviceSize start=0;
     cmd.bindVertexBuffers(0,*buffer,start);
@@ -288,7 +307,7 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     cmd.endRenderPass();
     target.barrier(cmd,Layout::eColorAttachmentOptimal,Layout::eTransferSrcOptimal,Stage::eColorAttachmentOutput,
         Stage::eTransfer,Access::eColorAttachmentWrite,Access::eTransferRead);
-    cmd.copyImageToBuffer(*target.image,Layout::eTransferSrcOptimal,*buffer,target.region(colorPos));
+    cmd.copyImageToBuffer(*target.image,Layout::eTransferSrcOptimal,*buffer,copyRegion);
     vk::MemoryBarrier visible(Access::eTransferWrite,Access::eHostRead);
     cmd.pipelineBarrier(Stage::eTransfer,Stage::eHost,{},visible,{},{});
     cmd.end();
@@ -299,7 +318,7 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     if(dev.waitForFences(*done,true,UINT64_MAX)!=vk::Result::eSuccess)
         throw std::runtime_error("Vulkan draw did not complete");
     data=static_cast<uint8_t*>(memory.mapMemory(0,size));
-    std::memcpy(frame.rgba.data(),data+colorPos,frame.rgba.size());
+    copyClip(data+colorPos,false);
     memory.unmapMemory();
 }
 #ifdef _WIN32

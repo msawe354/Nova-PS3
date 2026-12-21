@@ -288,3 +288,22 @@ reached the copyright notice. The test observed 938 completed graphics
   and the [export list](https://www.psdevwiki.com/ps3/Ps3.xml).
   The list tests supply a deterministic host picker with synthetic slots.
   The Windows picker asks the user before deleting any session record.
+
+## Memory-backed RSX vertex batches
+
+Packet layout and attribute/index encodings follow the public
+[PSL1GHT NV40 register table](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
+and the packet sequences emitted by
+[PSL1GHT's draw commands](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
+TestRSXBatches submits original FIFO packets, checks errors and rollback on
+an unmapped second index page, and reads back four draws and a degenerate
+triangle through a guest flip. Coverage is limited to the existing triangle
+pipeline with F32/U8 inputs. Encountered restart markers and unsupported
+frequency modes are rejected. No commercial game or firmware was used for
+these tests; a pass does not establish game compatibility.
+
+The partial-color-transfer path follows the Vulkan specification for
+[buffer/image copy regions](https://docs.vulkan.org/refpages/latest/refpages/source/VkBufferImageCopy.html).
+The software tests compare packed/scissored draws, guest memory outside
+the scissor, and guest flips. Viewport and scissor are dynamic Vulkan
+pipeline state; a different rectangle alone does not need a new pipeline.

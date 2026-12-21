@@ -1,5 +1,7 @@
 #include "gpu/vulkan/VulkanRenderer.hpp"
 #include <bit>
+#include <chrono>
+#include <algorithm>
 #include <iostream>
 using namespace nova::rsx;
 namespace {
@@ -17,7 +19,7 @@ void setup(Context& c) {
     c.registers[0x1d60/4]=0x40;
 }
 }
-int main(int argc,char**) try {
+int main(int argc,char** argv) try {
     Context c;
     setup(c);
     constexpr unsigned identity=(0xe4<<9),always=7<<18;
@@ -47,6 +49,22 @@ int main(int argc,char**) try {
     for(unsigned y=0;y<8;y++) for(unsigned x=0;x<8;x++)
         for(unsigned i=0;i<4;i++)
             if(f.rgba[4*(8*y+x)+i]!=t.rgba[4*(2*(y/4)+x/4)+i]) return 4;
+    if(argc==3 && std::string_view(argv[2])=="--bench-scissor") {
+        // Optional synthetic host-side microbenchmark. Not a gameplay FPS test.
+        f.width=1280;f.height=720;f.w=f.h=64;f.rgba.resize(4*f.width*f.height);
+        std::vector<double> times;
+        for(unsigned i=0;i<81;i++) {
+            f.x=(19*i)%(f.width-f.w);f.y=(13*i)%(f.height-f.h);
+            auto start=std::chrono::steady_clock::now();
+            draw_vulkan(shaders,v,t,f);
+            auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+            if(i>=9) times.push_back(ms);
+        }
+        std::sort(times.begin(),times.end());
+        std::cout<<"1280x720, 64x64 scissor synthetic draw median_ms="<<times[times.size()/2]
+                 <<" p95_ms="<<times[68]<<" (72 timed draws)\n";
+        return 0;
+    }
     auto original=f.rgba;
     t.rgba[0]=77;
     draw_vulkan(shaders,v,t,f);

@@ -67,7 +67,7 @@ Texture load_texture(Ppu& p,const Context& ctx) {
 }
 }
 
-void draw_inline(Ppu& p,Context& ctx) {
+void draw_vertices(Ppu& p,Context& ctx) {
     auto r=[&](int m){return ctx.registers[m/4];};
     if(!ctx.vertex.valid.test(ctx.vertex.start)) throw std::runtime_error("invalid GCM vertex program entry");
     Frame f;
@@ -90,21 +90,30 @@ void draw_inline(Ppu& p,Context& ctx) {
     f.mode=r(0x1808);
     auto shaders=translate(ctx,fragment_code(p,ctx));
     for(unsigned i=0;i<16;i++) if((shaders.vertex.inputs&(1u<<i)) && !(r(0x1740+4*i)&240))
-        throw std::runtime_error("unsupported GCM missing inline attribute");
+        throw std::runtime_error("unsupported GCM missing vertex attribute");
+    if(!ctx.vertex_indices.empty()) {
+        ctx.inline_vertices.resize(ctx.vertex_indices.size());
+        for(unsigned slot=0;slot<16;slot++) if(shaders.vertex.inputs&(1u<<slot)) {
+            if(ctx.registers[0x1fc0/4]&(1u<<slot))
+                throw std::runtime_error("unsupported GCM vertex frequency mode");
+            for(size_t i=0;i<ctx.vertex_indices.size();i++)
+                ctx.inline_vertices[i][slot]=vertex_attribute(p,ctx,slot,ctx.vertex_indices[i]);
+        }
+    }
     Texture tex;
     if(shaders.fragment.textures) tex=load_texture(p,ctx);
-    f.rgba.resize(f.width*f.height*4);
-    for(unsigned y=0;y<f.height;y++) {
-        auto row=p.translate(Context::local+offset+y*pitch,4*f.width,MemoryManager::Read);
+    f.rgba.resize(f.w*f.h*4);
+    for(unsigned y=f.y;y<f.y+f.h;y++) {
+        auto row=p.translate(Context::local+offset+y*pitch+4*f.x,4*f.w,MemoryManager::Read);
         auto src=p.memory.data()+row;
-        auto dst=f.rgba.data()+4*f.width*y;
-        reorder<true>(dst,src,4*f.width);
+        auto dst=f.rgba.data()+4*f.w*(y-f.y);
+        reorder<true>(dst,src,4*f.w);
     }
     draw_vulkan(shaders,ctx.inline_vertices,tex,f);
     for(unsigned y=f.y;y<f.y+f.h;y++) {
         auto row=p.translate(Context::local+offset+y*pitch+4*f.x,4*f.w,MemoryManager::Write);
         auto dst=p.memory.data()+row;
-        auto src=f.rgba.data()+4*(f.width*y+f.x);
+        auto src=f.rgba.data()+4*f.w*(y-f.y);
         reorder<false>(dst,src,4*f.w);
     }
     ctx.has_draw=true;
