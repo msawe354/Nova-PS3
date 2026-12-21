@@ -1,8 +1,48 @@
 #include "spu/SPU.hpp"
+#include <bit>
 #include <string>
 #include <cstdlib>
 #include <cstdio>
 namespace nova {
+namespace {
+constexpr unsigned list_event=2;
+constexpr unsigned queue_slots=16;
+void publish_tag_status(Spu& spu) {
+    auto& mfc=spu.mfc;
+    if(!mfc.query) return;
+    auto [mask,condition]=*mfc.query;
+    const auto ready=mask&~mfc.stalled_tags;
+    if(condition==1 && !ready) return;
+    if(condition==2 && ready!=mask) return;
+    mfc.status=ready;
+    mfc.query.reset();
+    spu.events|=1;
+}
+void notify_list(Spu& spu,unsigned tag) {
+    if(!spu.mfc.list_status) spu.events|=list_event;
+    spu.mfc.list_status|=1u<<tag;
+}
+// Return true for a completed list, false for a stall. Reading each
+// element at issue time allows the SPU to edit later entries before ACK.
+bool transfer_list(Spu& spu,Ppu& p,Spu::Mfc::List& list) {
+    while(list.next<list.end) {
+        const auto flags=spu.word(list.next),ea=spu.word(list.next+4);
+        if(flags&0x7fff8000u) throw std::runtime_error("invalid MFC list element flags");
+        const auto n=flags&0x7fff;
+        list.next+=8;
+        if(n) {
+            const auto lsa=n<16?(list.local&~15u)|(ea&15):list.local;
+            if(list.get && list.next<list.end && lsa<list.end && uint64_t(lsa)+n>list.next)
+                throw std::runtime_error("MFC list transfer overlaps future elements");
+            spu.transfer(list.get?Spu::Dma::Get:Spu::Dma::Put,p,ea,lsa,n);
+            list.local=(lsa+n+15)&~15u;
+        }
+        // Hardware ignores a stall bit on the last element.
+        if((flags>>31) && list.next<list.end) return false;
+    }
+    return true;
+}
+}
 bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
     uint64_t elapsed=0;
     if(channel==0 || channel==8) {
@@ -34,6 +74,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         case 21: {
             if(!cpu || mfc.high) throw std::runtime_error("unavailable MFC address space");
             unsigned cmd=value&255;
+            if(std::popcount(mfc.stalled_tags)>=queue_slots) return false;
             static const bool trace=std::getenv("NOVA_SPU_TRACE")!=nullptr;
             static thread_local unsigned records=0;
             if(trace && records<96) {
@@ -59,7 +100,24 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
                 }
                 return true;
             }
+            if((cmd>=0x24 && cmd<=0x26) || (cmd>=0x44 && cmd<=0x46)) {
+                if((mfc.ea&7) || (mfc.size&7) || mfc.size>16384 || mfc.ea>ls.size() ||
+                   mfc.size>ls.size()-mfc.ea || mfc.local>=ls.size())
+                    throw std::runtime_error("invalid MFC list range");
+                const auto tag_bit=1u<<mfc.tag;
+                if(mfc.stalled_tags&tag_bit)
+                    throw std::runtime_error("unsupported concurrent MFC lists with one tag");
+                Mfc::List list{mfc.ea,mfc.ea+mfc.size,mfc.local,cmd>=0x44};
+                if(!transfer_list(*this,*cpu,list)) {
+                    mfc.lists[mfc.tag]=list;
+                    mfc.stalled_tags|=tag_bit;
+                    notify_list(*this,mfc.tag);
+                }
+                return true;
+            }
             if((cmd>=0x20 && cmd<=0x22) || (cmd>=0x40 && cmd<=0x42)) {
+                if((cmd&3) && (mfc.stalled_tags&(1u<<mfc.tag)))
+                    throw std::runtime_error("unsupported MFC fence behind a stalled list");
                 transfer(cmd>=0x40?Dma::Get:Dma::Put,*cpu,mfc.ea,mfc.local,mfc.size);
                 return true;
             }
@@ -68,10 +126,19 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         case 22: mfc.mask=value; return true;
         case 23:
             if(value>2) throw std::runtime_error("invalid MFC tag update");
-            if(mfc.status) return false;
-            // All previous GET and PUT commands have completed before their next instruction.
-            mfc.status=mfc.mask;
-            events|=1;
+            if(mfc.status || (mfc.query && value)) return false;
+            mfc.query=Mfc::Query{mfc.mask,value};
+            publish_tag_status(*this);
+            return true;
+        case 26:
+            if(value>=32) throw std::runtime_error("invalid MFC list acknowledgment");
+            if(!mfc.lists[value]) return true;
+            if(!cpu) throw std::runtime_error("unavailable MFC list address space");
+            if(transfer_list(*this,*cpu,*mfc.lists[value])) {
+                mfc.lists[value].reset();
+                mfc.stalled_tags&=~(1u<<value);
+                publish_tag_status(*this);
+            } else notify_list(*this,value);
             return true;
         }
     } else if(code==0xd) {
@@ -87,6 +154,9 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         case 27:
             if(!mfc.atomic_status) return false;
             data={*mfc.atomic_status};mfc.atomic_status.reset();return true;
+        case 25:
+            if(!mfc.list_status) return false;
+            data={mfc.list_status};mfc.list_status=0;return true;
         case 24:
             if(!mfc.status) return false;
             data={*mfc.status};mfc.status.reset();events&=~1u;
@@ -96,9 +166,11 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         switch(channel) {
         case 0: data={U32((events&event_mask)!=0)};return true;
         case 8:case 11:case 12:case 13:case 14:case 15: data={1};return true;
-        case 21: data={16};return true;
+        case 21: data={queue_slots-unsigned(std::popcount(mfc.stalled_tags))};return true;
         case 23: data={U32(!mfc.status)};return true;
         case 24: data={U32(mfc.status.has_value())};return true;
+        case 25: data={U32(mfc.list_status!=0)};return true;
+        case 26: data={1};return true;
         case 27: data={U32(mfc.atomic_status.has_value())};return true;
         }
     }

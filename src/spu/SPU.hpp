@@ -32,6 +32,11 @@ struct Spu {
         U32 local{},high{},ea{},size{},tag{},mask{};
         std::optional<U32> status;
         std::optional<U32> atomic_status;
+        struct List {U32 next,end,local; bool get;};
+        struct Query {U32 mask,condition;};
+        std::array<std::optional<List>,32> lists;
+        U32 stalled_tags{},list_status{};
+        std::optional<Query> query;
         ReservationTable::Ticket reservation;
     } mfc;
     U32 event_mask{},events{};
