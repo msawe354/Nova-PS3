@@ -4,7 +4,7 @@
 
 NOVA runs a small subset of static PPC64 test programs in ELF and plain SELF.
 BCES00510 displayed the opening copyright notice in a local 1280×720
-Vulkan readback. The run then reached a missing system dialog import.
+Vulkan readback. A subsequent run negotiated 48 kHz stereo output.
 No menu, gameplay or game FPS measurement yet.
 Static import counts measure handler availability only. See [provenance and
 publication checks](PROVENANCE.md) for limitations.
@@ -113,7 +113,12 @@ $games = @("D:\Discs\GameA", "D:\Tests\sample.elf")
   ожидание завершения, базовые операции lwmutex и lwcond.
   Реализована часть cellSysutil, cellIo и cellAudio. Аудиопорты выделяют
   буферы в памяти PPU. Запуск и остановка меняют состояние порта, индекс
-  чтения продвигается по таймеру. Воспроизведение и уведомления пока недоступны.
+  чтения продвигается по таймеру. Лаунчер включает стереовыход Windows
+  через WaveOut. В CLI его включает `NOVA_AUDIO=1`. Микшер принимает
+  2 или 8 каналов и ограничивает уровень выходного сигнала. Аудиоуведомления
+  и декодирование звука из видеороликов не реализованы.
+  Системные сообщения поддерживают выбор кнопки и два индикатора прогресса.
+  В режиме без окна программа не отвечает на запросы от имени пользователя.
   Для запросов языка гостевой системы можно задать `$env:NOVA_LANG="ru"`.
   Автосохранения обычных файлов доступны до завершения сеанса. Защищённые
   файлы и перенос сохранений на диск не поддерживаются.
@@ -144,8 +149,8 @@ $games = @("D:\Discs\GameA", "D:\Tests\sample.elf")
   Для окна из PowerShell задай `$env:NOVA_WINDOW='1'` перед запуском.
   Для локального захвата задай `$env:NOVA_CAPTURE_FRAME='1'`. Файлы
   `nova-scanout-*.bmp` появляются в рабочей папке при изменении контраста.
-  В локальном прогоне BCES00510 версии 01.00 для 140 из 184 импортов
-  нашлись обработчики. Осталось 44 пропуска. Трассировка `NOVA_TRACE_FIFO=1`
+  В локальном прогоне BCES00510 версии 01.00 для 144 из 184 импортов
+  нашлись обработчики. Осталось 40 пропусков. Трассировка `NOVA_TRACE_FIFO=1`
   показывает вызовы и признак одноцветной поверхности `uniform=1`.
   FIFO принимает вершинные программы и константы. Декодер атрибутов
   читает F32 и нормализованные U8 из локальной памяти и через карту IO.

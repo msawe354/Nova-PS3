@@ -1,24 +1,56 @@
 #include "hle/HLEModule.hpp"
 #include <algorithm>
+#include "audio/AudioSink.hpp"
+#include <cmath>
+#include <cstdlib>
 
 namespace nova {
-// Discard consumed PCM when no host sink is attached. Derive the cursor from
-// total elapsed time so that long scheduling pauses do not accumulate drift.
+// Align the last due blocks of simultaneously running ports. A host stall
+// longer than a full ring cannot be recovered, so limit catch-up to one ring.
 void advance_audio(Ppu& p,uint64_t now) {
+    auto& audio=p.sysutil.audio;
+    unsigned due=0;
+    for(auto& port:audio.ports) if(port.started && now>port.started) {
+        auto total=(now-port.started)*3/16000;
+        if(total>port.consumed) due=std::max(due,unsigned(std::min<uint64_t>(total-port.consumed,port.blocks)));
+    }
+    if(!due) return;
+    std::array<std::array<float,512>,32> mix{};
     for(auto& port:p.sysutil.audio.ports) {
         if(!port.started || now<=port.started) continue;
         auto total=(now-port.started)*3/16000; // 48 kHz, 256 samples per block
         if(total<=port.consumed) continue;
         auto delta=total-port.consumed;
         auto block=port.bytes/port.blocks;
-        for(unsigned i=0;i<std::min<uint64_t>(delta,port.blocks);++i) {
-            auto addr=port.base+128+block*((port.index+i)%port.blocks);
+        unsigned count=unsigned(std::min<uint64_t>(delta,port.blocks));
+        for(unsigned i=0;i<count;++i) {
+            auto addr=port.base+128+block*((port.index+delta-count+i)%port.blocks);
+            if(audio.sink) {
+                auto& output=mix[due-count+i];
+                for(unsigned frame=0;frame<256;frame++) {
+                    auto read=[&](unsigned c) {
+                        auto x=std::bit_cast<float>(p.load(addr+4*(port.channels*frame+c)));
+                        return std::isfinite(x)?std::clamp(x,-1.f,1.f):0.f;
+                    };
+                    for(unsigned c=0;c<2;c++) {
+                        float sample=read(c);
+                        if(port.channels==8 && audio.downmix)
+                            sample+=0.70710678f*(read(2)+read(4+c))+0.5f*read(6+c);
+                        output[frame*2+c]+=port.level*sample;
+                    }
+                }
+            }
             auto phys=p.translate(addr,block,MemoryManager::Write);
             std::fill_n(p.memory.data()+phys,block,0);
         }
         port.index=(port.index+delta)%port.blocks;
         p.store(port.base,0);p.store(port.base+4,port.index);
         port.consumed=total;
+    }
+    if(audio.sink) for(unsigned i=0;i<due;i++) {
+        StereoBlock pcm;
+        for(unsigned j=0;j<512;j++) pcm[j]=int16_t(std::lround(std::clamp(mix[i][j],-1.f,1.f)*32767));
+        audio.sink->submit(pcm);
     }
 }
 void release_audio(Ppu& p) {
@@ -28,6 +60,7 @@ void release_audio(Ppu& p) {
         port={};
     }
     audio.initialized=false;
+    audio.sink.reset();
 }
 
 namespace {
@@ -78,6 +111,10 @@ uint32_t dispatch(Ppu& p,uint32_t id) {
     if(!port.base) return unopened;
     if(id==0x89be28f2) {
         if(port.started) return 0x80310707;
+        if(!a.sink && std::getenv("NOVA_AUDIO")) {
+            try {a.sink=host_audio_sink();}
+            catch(const std::runtime_error&) {return failed;}
+        }
         port.started=thread_clock();
         port.consumed=0;
         return 0;

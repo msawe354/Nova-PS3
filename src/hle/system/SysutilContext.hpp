@@ -11,7 +11,13 @@ class Bdvd;
 struct DiscFileTable;
 struct SpursScheduler;
 struct SaveSession;
+struct Dialog;
+struct TrophyDatabase;
+struct AudioSink;
 struct AudioContext {
+    std::shared_ptr<AudioSink> sink;
+    uint32_t downmix{};
+    bool output_configured{};
     struct Port {
         uint32_t base{},channels{},blocks{},bytes{};
         float level{1.f};
@@ -22,6 +28,7 @@ struct AudioContext {
     std::array<Port,8> ports{};
 };
 struct SysutilContext {
+    std::shared_ptr<Dialog> dialog;
     std::shared_ptr<SaveSession> saves;
     std::optional<unsigned> process_exit;
     struct Display { uint8_t resolution=2,format=0,aspect=2; uint32_t pitch=5120; } display;
@@ -34,6 +41,7 @@ struct SysutilContext {
     bool game{},content_pending{};
     SFOMetadata metadata;
     struct TrophyService {
+        std::shared_ptr<TrophyDatabase> db;
         bool loaded{},initialized{};
         std::array<uint32_t,16> handles{};
         uint32_t serial{};

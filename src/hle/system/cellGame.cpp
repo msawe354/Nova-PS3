@@ -54,7 +54,9 @@ void param(Ppu& p) {
 }
 }
 HostCall game_function(uint32_t nid) {
+    extern void content_error_dialog(Ppu&);
     switch(nid) {
+    case 0xb0a1f8c6:return content_error_dialog;
     case 0xf52639ea: return check;
     case 0xdb9819f3: return game_data_check;
     case 0x42a2e133: return create_game_data;

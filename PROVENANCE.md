@@ -228,8 +228,8 @@ and single-threaded synchronization still require hardware validation.
 
 The earlier stop before execution was superseded by a local run that
 reached the copyright notice. The test observed 938 completed graphics
-submissions and 469 nonuniform flips, then stopped on the system dialog
-import. These counts are specific to this run. A flip may repeat an image.
+  submissions and 469 nonuniform flips, then stopped on the audio capability
+  query. These counts are specific to this run. A flip may repeat an image.
 
 - Register bit positions and ALU opcode numbers were checked against
   Mesa's public [NV40 vertex fields](https://github.com/chaotic-cx/mesa-mirror/blob/main/src/gallium/drivers/nouveau/nv30/nv40_vertprog.h)
@@ -247,3 +247,18 @@ import. These counts are specific to this run. A flip may repeat an image.
   banks, half precision rounding, one 2D sampler, a single RGBA target
   and synchronous readback. It does not model general control flow,
   register aliasing, depth, stencil, mip chains or arbitrary render states.
+
+## Dialog and audio output
+
+- The [public NID table](https://www.psdevwiki.com/ps3/Ps3.xml) identifies
+  0xc01b4e7c as cellAudioOutGetSoundAvailability and 0x7603d3db as
+  cellMsgDialogOpen2. This corrects the earlier diagnosis. Local guest calls
+  requested coding types 0, 1 and 6 at rate flag 4 and accepted LPCM stereo.
+  The configuration fields are provisional. TestAudioOut uses synthetic
+  samples and an in-memory sink. Windows playback follows the
+  [WaveOut contract](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutwrite).
+- [Dialog flags and button values](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/msg.h),
+  [game content errors](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/game.h)
+  and [export declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libsysutil/exports.h)
+  informed the dialog state machine. TestDialogs supplies synthetic user input.
+  No game message, audio or other runtime payload is committed.

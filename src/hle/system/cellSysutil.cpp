@@ -1,6 +1,7 @@
 #include "hle/HLEModule.hpp"
 #include <cstdlib>
 namespace nova {
+bool poll_dialog(Ppu&);
 namespace {
 void system_int(Ppu& p) {
     if(!p.gpr[4]) {p.gpr[3]=0x8002b102;return;}
@@ -31,6 +32,7 @@ template<bool add> void registration(Ppu& p) {
     r[3]=0;
 }
 void poll(Ppu& p) {
+    if(poll_dialog(p)) return;
     auto& ctx=p.sysutil;
     while(!ctx.pending.empty()) {
         auto& event=ctx.pending.front();
@@ -50,6 +52,10 @@ void poll(Ppu& p) {
 }
 }
 HostCall sysutil_function(uint32_t nid) {
+    extern HostCall dialog_function(uint32_t);
+    extern HostCall audio_out_function(uint32_t);
+    if(auto f=dialog_function(nid)) return f;
+    if(auto f=audio_out_function(nid)) return f;
     extern HostCall display_function(uint32_t);
     if(auto f=display_function(nid)) return f;
     if(nid==0x40e895d3) return system_int;

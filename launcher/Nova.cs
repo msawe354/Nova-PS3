@@ -118,6 +118,8 @@ class Nova : Form {
                 Arguments=mode=="vk"?"":mode+" \""+file+"\"" };
             if(mode=="--boot") {
                 start.EnvironmentVariables["NOVA_WINDOW"]="1";
+                start.EnvironmentVariables["NOVA_AUDIO"]="1";
+                start.EnvironmentVariables["NOVA_LANG"]=ru?"ru":"en";
                 if(!start.EnvironmentVariables.ContainsKey("NOVA_DISC_BUDGET"))
                     start.EnvironmentVariables["NOVA_DISC_BUDGET"]="500000000";
                 status.Text=L("Запуск игры. Окно Vulkan откроется после первой отрисовки.",

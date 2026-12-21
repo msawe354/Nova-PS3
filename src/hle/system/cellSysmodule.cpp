@@ -44,7 +44,7 @@ void unload(Ppu& p) {
     case 0xe: s.files.reset(); break;
     case 0x10: release_gcm(p); break;
     case 0x11: release_audio(p); break;
-    case 0x15: s.callbacks={}; s.pending.clear(); break;
+    case 0x15: s.callbacks={}; s.pending.clear(); s.dialog.reset(); break;
     case 0x16: s.np={}; break;
     case 0xf035: s.trophy={}; break;
     case 0x3e: reset_game_data_request(p); break;
