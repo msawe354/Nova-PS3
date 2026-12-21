@@ -20,6 +20,7 @@ struct DiscFileTable {
         std::optional<Entries> entries;
         bool cache_dir{};
         std::ifstream stream;
+        std::optional<uint64_t> stream_pos; // Known read cursor of the buffered host stream.
         uint64_t size{},pos{},flags{};
         std::shared_ptr<Buffer> buffer;
         std::time_t modified{};
