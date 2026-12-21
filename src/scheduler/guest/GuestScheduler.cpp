@@ -1,4 +1,5 @@
 #include "cpu/ppu/PPU.hpp"
+#include "audio/AudioTiming.hpp"
 #include "scheduler/guest/SpursScheduler.hpp"
 #include <algorithm>
 #include <thread>
@@ -63,12 +64,25 @@ void GuestScheduler::schedule(Ppu& p,unsigned* budget) {
         other[last]=static_cast<ThreadState&>(p);
     p.reserved.reset();
     for(;;) {
-        auto now=thread_clock(),wake=uint64_t(-1);
+        const auto now=thread_clock();
+        auto wake=UINT64_MAX;
+        const bool feed_audio=p.event_queues.has_audio_subscribers() &&
+            std::ranges::any_of(other,[&](const auto& entry) {
+            const auto& thread=entry.second;
+            return !thread.ended && thread.queue_wait && p.event_queues.drives_audio(thread.queue_wait);
+        });
+        if(feed_audio) advance_audio(p,now);
+        const auto audio_wake=feed_audio?next_audio_block(p):UINT64_MAX;
         auto best=other.end();
         bool waiting_for_spu=false;
         for(auto it=other.begin();it!=other.end();++it) {
             auto& t=it->second;
             if(t.ended) continue;
+            if(t.queue_wait && p.event_queues.waiting(t,now)) {
+                wake=std::min(wake,t.queue_until);
+                if(p.event_queues.drives_audio(t.queue_wait)) wake=std::min(wake,audio_wake);
+                continue;
+            }
             if(p.sysutil.scheduler && (!p.sysutil.scheduler->event_ready(p,t.id) ||
                                        !p.sysutil.scheduler->queue_ready(p,t.id) ||
                                        !p.sysutil.scheduler->tasks_ready(p,t.id))) {
@@ -121,6 +135,7 @@ void GuestScheduler::schedule(Ppu& p,unsigned* budget) {
             continue;
         }
         if(wake==UINT64_MAX) throw std::runtime_error("no runnable guest PPU thread");
+        if(wake<=now) continue;
         if(wake-now>1000000) throw std::runtime_error("guest wait exceeds scheduler time slice");
         std::this_thread::sleep_for(std::chrono::microseconds(wake-now));
     }

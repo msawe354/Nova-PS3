@@ -22,7 +22,8 @@ struct ThreadState {
     bool summary_overflow{},carry{};
     Word id=1,priority=1001,stack{},stack_size{};
     Word mutex{},condition{},depth{},joining{};
-    Address deadline{},join_result{};
+    Address deadline{},join_result{},queue_until{};
+    Word queue_wait{};
     bool joinable{},ended{};
     Address exit_code{};
     static constexpr Address return_pc=0xfffffff8;

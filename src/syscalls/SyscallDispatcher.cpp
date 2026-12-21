@@ -43,6 +43,9 @@ std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
             r[3]=0;
             return {};
         }
+        case 129:case 130:case 133:
+            r[3]=cpu.event_queues.syscall(cpu,r[11]);
+            return {};
         case 141:case 142: {
             auto now=thread_clock();
             auto scale=r[11]==141?1ull:1000000ull;

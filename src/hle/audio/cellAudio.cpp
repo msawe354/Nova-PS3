@@ -1,6 +1,7 @@
 #include "hle/HLEModule.hpp"
 #include "memory/GuestSpan.hpp"
 #include "audio/AudioSink.hpp"
+#include "audio/AudioTiming.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstring>
@@ -10,6 +11,9 @@
 namespace nova {
 namespace {
 using StereoMix=std::array<float,512>;
+uint64_t port_deadline(const AudioContext::Port& port) {
+    return port.started+((port.consumed+1)*16000+2)/3;
+}
 void mix_block(StereoMix& out,const uint8_t* input,unsigned channels,bool surround,float gain) {
     for(unsigned frame=0;frame<256;++frame,input+=4*channels) {
         auto read=[input](unsigned channel) {
@@ -33,6 +37,14 @@ void mix_block(StereoMix& out,const uint8_t* input,unsigned channels,bool surrou
 }
 }
 
+uint64_t next_audio_block(const Ppu& p) {
+    auto next=UINT64_MAX;
+    if(p.sysutil.audio.initialized)
+        for(const auto& port:p.sysutil.audio.ports)
+            if(port.started) next=std::min(next,port_deadline(port));
+    return next;
+}
+
 // Align the last due blocks of simultaneously running ports. A host stall
 // longer than a full ring cannot be recovered, so limit catch-up to one ring.
 void advance_audio(Ppu& p,uint64_t now) {
@@ -40,11 +52,13 @@ void advance_audio(Ppu& p,uint64_t now) {
     struct Due {uint64_t total{},delta{};unsigned count{},bytes{};};
     std::array<Due,8> pending{};
     unsigned due=0;
+    auto first_due=UINT64_MAX;
     for(unsigned i=0;i<audio.ports.size();++i) {
         const auto& port=audio.ports[i];
         if(!port.started || now<=port.started) continue;
         const auto total=(now-port.started)*3/16000; // 48 kHz, 256 samples per block
         if(total<=port.consumed) continue;
+        first_due=std::min(first_due,port_deadline(port));
         const auto delta=total-port.consumed;
         auto count=unsigned(std::min<uint64_t>(delta,port.blocks));
         pending[i]={total,delta,count,port.bytes/port.blocks};
@@ -96,6 +110,7 @@ void advance_audio(Ppu& p,uint64_t now) {
         p.store(port.base,0);p.store(port.base+4,port.index);
         port.consumed=job.total;
     }
+    p.event_queues.notify_audio(first_due);
 }
 void release_audio(Ppu& p) {
     auto& audio=p.sysutil.audio;
@@ -105,6 +120,7 @@ void release_audio(Ppu& p) {
     }
     audio.initialized=false;
     audio.sink.reset();
+    p.event_queues.detach_audio();
 }
 
 namespace {
@@ -150,6 +166,9 @@ uint32_t dispatch(Ppu& p,uint32_t id) {
     if(!a.initialized) return inactive;
     if(id==0xca5ac370) { release_audio(p); return 0; }
     if(id==0xcd7bc431) return open_port(p);
+    if(id==0x04af134e) return p.event_queues.create_audio(p,p.gpr[3],p.gpr[4]);
+    if(id==0x377e0cd9 || id==0xff3626fd)
+        return p.event_queues.subscribe_audio(p,p.gpr[3],id==0x377e0cd9);
     if(p.gpr[3]>=a.ports.size()) return invalid;
     auto& port=a.ports[p.gpr[3]];
     if(!port.base) return unopened;
@@ -195,6 +214,9 @@ HostCall audio_function(uint32_t nid) {
     case 0xcd7bc431: return call<0xcd7bc431>;
     case 0x4129fe2d: return call<0x4129fe2d>;
     case 0x74a66af0: return call<0x74a66af0>;
+    case 0x04af134e: return call<0x04af134e>;
+    case 0x377e0cd9: return call<0x377e0cd9>;
+    case 0xff3626fd: return call<0xff3626fd>;
     default: return nullptr;
     }
 }

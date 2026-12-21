@@ -75,6 +75,15 @@ and single-threaded synchronization still require hardware validation.
 TestMixer feeds hand-authored big-endian PCM into NOVA's rings, checking
 stereo and 8-channel output, normalization, late-port alignment, and catch-up.
 The test captures PCM instead of using a physical sound device.
+Audio notifications use the public PSL1GHT [audio exports](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/sprx/libaudio/exports.h)
+and [event queue ABI](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/include/sys/event_queue.h).
+The [SDK register wrapper](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/include/ppu-lv2.h)
+copies the four returned registers to the event structure. NOVA's first
+producer is audio; generic LV2 queue creation, event ports and IPC are not
+implemented here. Pending wake-ups coalesce and unsubscribe clears them.
+Payload values and boundary behavior remain provisional until hardware-tested.
+TestAudioNotify uses a deterministic mixer clock and generates a standalone ELF
+that waits, wakes and refills PCM through guest instructions on the CLI.
 
 ## Memory, SPU and RSX
 

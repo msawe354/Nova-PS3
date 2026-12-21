@@ -64,6 +64,15 @@ nova_test(startup unit/kernel/TestStartup.cpp)
 nova_test(pad unit/input/TestPad.cpp)
 nova_test(audio unit/audio/TestPorts.cpp)
 nova_test(audio_mixer unit/audio/TestMixer.cpp)
+nova_test(audio_notify integration/TestAudioNotify.cpp)
+add_test(NAME audio_notify_fixture COMMAND audio_notify_tests --fixture)
+set_tests_properties(audio_notify_fixture PROPERTIES FIXTURES_SETUP open_audio_guest
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+add_test(NAME audio_guest COMMAND "${CMAKE_COMMAND}" -E env --unset=NOVA_AUDIO
+    "$<TARGET_FILE:nova>" --elf audio-notify-fixture.elf)
+set_tests_properties(audio_guest PROPERTIES FIXTURES_REQUIRED open_audio_guest
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}" TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 42"
+    FAIL_REGULAR_EXPRESSION "PPU exit: 9|Stopped at PC=")
 nova_test(savedata integration/TestSaveData.cpp)
 nova_test(spu_channels unit/spu/TestSPUChannels.cpp)
 nova_test(mfc_lists unit/spu/TestMFCLists.cpp)

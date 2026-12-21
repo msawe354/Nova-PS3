@@ -1,4 +1,5 @@
 #pragma once
+#include "kernel/synchronization/EventQueues.hpp"
 #include "scheduler/guest/GuestThread.hpp"
 #include "memory/MemoryManager.hpp"
 #include "memory/atomic/ReservationTable.hpp"
@@ -15,6 +16,7 @@
 namespace nova {
 struct Ppu : ThreadState {
     GuestScheduler threads;
+    EventQueues event_queues;
     std::vector<Word> exit_handlers;
     std::vector<std::uint8_t> memory;
 

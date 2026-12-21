@@ -1,4 +1,5 @@
 #include "jit/JITManager.hpp"
+#include "audio/AudioTiming.hpp"
 #include "core/Emulator.hpp"
 #include "kernel/LV2Kernel.hpp"
 #include "hle/storage/SaveSession.hpp"
@@ -10,7 +11,6 @@
 #include <cstdio>
 #include <cstdlib>
 namespace nova {
-void advance_audio(Ppu&,uint64_t now);
 void stop_motors(Ppu&);
 unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,RuntimeStats* stats) try {
     struct StopFeedback {Ppu& p; ~StopFeedback(){stop_motors(p);}} feedback{cpu};
