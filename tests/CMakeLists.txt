@@ -21,11 +21,14 @@ nova_test(sfo unit/loader/TestSFOParser.cpp)
 nova_test(boot integration/TestGameBoot.cpp)
 nova_test(disc_stream integration/TestDiscStream.cpp)
 nova_test(mpeg_program_stream integration/TestMpegProgramStream.cpp)
+nova_test(mpeg2_access_units integration/TestMpeg2AccessUnits.cpp)
 option(NOVA_FFMPEG_TESTS "Compare MPEG demux with an external FFmpeg executable" OFF)
 if(NOVA_FFMPEG_TESTS)
     find_program(NOVA_FFMPEG ffmpeg REQUIRED)
+    find_program(NOVA_FFPROBE ffprobe REQUIRED)
     add_test(NAME mpeg_ffmpeg_reference COMMAND "${CMAKE_COMMAND}"
-        "-DFFMPEG=${NOVA_FFMPEG}" "-DCOMPARE=$<TARGET_FILE:mpeg_program_stream_tests>"
+        "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}"
+        "-DCOMPARE=$<TARGET_FILE:mpeg_program_stream_tests>" "-DASSEMBLE=$<TARGET_FILE:mpeg2_access_units_tests>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestMpegReference.cmake")
     set_tests_properties(mpeg_ffmpeg_reference PROPERTIES TIMEOUT 30)
 endif()

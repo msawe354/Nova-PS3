@@ -440,6 +440,25 @@ stream bytes with a second demuxer. No FFmpeg code or binaries are copied,
 linked, or distributed; the normal build and tests do not require it.
 Its own build's terms are described on [FFmpeg's licensing page](https://ffmpeg.org/legal.html).
 
+## MPEG-2 access-unit assembly
+
+`Mpeg2AccessUnits` collects H.262 picture units for the selected video ID.
+[ITU-T H.262 §6.2](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.262-200002-S%21%21PDF-E&lang=e&type=items#page=40)
+defines the elementary start codes;
+[ITU-T H.222.0](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.222.0-202308-S%21%21PDF-E&lang=e&type=items#page=26)
+defines the unit boundary and
+[which picture owns the PES timestamps](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.222.0-202308-S%21%21PDF-E&lang=e&type=items#page=66).
+Sequence/GOP headers stay with the following picture. Start codes and
+clocks can cross PES boundaries; timestamps are not guessed or reused.
+This is a bounded assembler, not a compressed-slice validator, presentation
+reorderer, decoder or guest Vdec implementation.
+
+The existing opt-in FFmpeg reference test also requires `ffprobe`.
+It checks every access-unit size against the independently parsed elementary
+stream, then decodes the original program stream and NOVA's reassembled
+stream with the external FFmpeg executable and compares the full YUV420p
+output. Neither executable is used by the normal emulator runtime.
+
 ## SPU inbound mailbox
 
 Mailbox availability (Mb) follows [IBM CBEA §9.12.4](https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf#page=166).
