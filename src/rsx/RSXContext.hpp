@@ -38,6 +38,13 @@ struct Context {
     std::vector<uint8_t> scanout;
     std::array<uint32_t,2048> registers{};
     VertexProgram vertex;
+    using InlineVertex=std::array<std::array<float,4>,16>;
+    std::vector<uint32_t> inline_words;
+    std::vector<InlineVertex> inline_vertices;
+    struct ImageTransfer {
+        uint32_t dma{},format{},pitch{},offset{},point{},output{},input{},cursor{};
+        uint32_t source_format=4,operation=3;
+    } transfer;
     std::optional<uint32_t> fifo_return;
     bool flip_event{},queue_event{};
     uint64_t next_vblank{};
@@ -45,6 +52,8 @@ struct Context {
 };
 constexpr uint32_t callback_return=0xfffffff0;
 uint32_t enqueue_flip(Ppu&);
+void image_transfer(Ppu&,Context&,uint32_t method,uint32_t value);
+void decode_inline(Context&);
 std::array<float,4> vertex_attribute(Ppu&,const Context&,unsigned slot,uint32_t index);
 void surface_method(Ppu&,Context&,uint32_t method,uint32_t value);
 void service_display(Ppu&,uint64_t now);

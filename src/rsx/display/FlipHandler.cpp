@@ -52,11 +52,11 @@ void consume(Ppu& p,Context& ctx) {
         else if((header&3)==1) get=header&~3u;
         else if((header&0xe0000003)==0x20000000) get=header&0x1ffffffc;
         else {
-            auto count=(header>>18)&2047,method=header&0x1ffc;
+            auto count=(header>>18)&2047,method=header&0xfffc;
             auto stride=header&0x40000000?0u:4u;
             auto end=get+4+4*count;
-            if((header&~0x5ffc1ffcu) || !count || end>IoMap::limit ||
-               (put>get && end>put) || method+stride*(count-1)>=8192)
+            if((header&~0x5ffcfffcU) || !count || end>IoMap::limit ||
+               (put>get && end>put) || (method&0x1ffc)+stride*(count-1)>=8192)
                 throw std::runtime_error("invalid GCM FIFO packet method="+std::to_string(method)+
                     " count="+std::to_string(count)+" channel="+std::to_string((header>>13)&7)+
                     " flags="+std::to_string(header&~0x5ffcfffcU));
@@ -71,8 +71,11 @@ void consume(Ppu& p,Context& ctx) {
                 p.store(ctl+4,get);
                 continue;
             }
-            for(unsigned n=0;n<count;++n)
-                surface_method(p,ctx,method+n*stride,word(p,get+4+n*4));
+            for(unsigned n=0;n<count;++n) {
+                const auto index=method+n*stride,value=word(p,get+4+n*4);
+                if(index<0x2000) surface_method(p,ctx,index,value);
+                else image_transfer(p,ctx,index,value);
+            }
             get=end;
         }
         p.store(ctl+4,get);

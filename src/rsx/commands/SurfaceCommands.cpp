@@ -65,11 +65,44 @@ void surface_method(Ppu& p,Context& ctx,uint32_t method,uint32_t value) {
     // matching shader pipeline and must not be acknowledged by this path.
     if((method>=0x300 && method<=0x388) || (method>=0xa20 && method<=0xa3c) ||
        (method>=0xa60 && method<=0xa7c) || (method>=0x1680 && method<0x16c0) ||
-       (method>=0x1740 && method<0x1780)) {
+       (method>=0x1740 && method<0x1780) || (method>=0xb00 && method<0xb60) ||
+       (method>=0x1840 && method<0x1880) || (method>=0x1a00 && method<0x1c00)) {
         ctx.registers.at(method/4)=value;
         return;
     }
     switch(method) {
+    case 0x1808: {
+        auto& primitive=ctx.registers[method/4];
+        if(value>10 || (value && primitive) || (!value && !primitive))
+            throw std::runtime_error("invalid GCM begin/end sequence");
+        if(value) {
+            ctx.inline_words.clear();
+            ctx.inline_vertices.clear();
+        } else if(!ctx.inline_words.empty()) {
+            decode_inline(ctx);
+            if(!ctx.vertex.valid.test(ctx.vertex.start))
+                throw std::runtime_error("invalid GCM vertex program entry");
+            throw std::runtime_error("unsupported GCM shader execution after inline decode vertices="+
+                                     std::to_string(ctx.inline_vertices.size()));
+        }
+        primitive=value;
+        return;
+    }
+    case 0x180c:case 0x1810:case 0x1814:case 0x1818:case 0x1824:
+        if(!ctx.registers[0x1808/4]) throw std::runtime_error("invalid GCM draw outside begin/end");
+        if(method==0x1818) {
+            if(ctx.inline_words.size()>=262144) throw std::runtime_error("invalid GCM inline size");
+            ctx.inline_words.push_back(value);
+            return;
+        }
+        break;
+    case 0x1710:case 0x1714:case 0x1718:case 0x1fd8:
+        // Vertex and image reads go directly to guest memory. There is
+        // no retained host copy or asynchronous work to invalidate.
+        return;
+    case 0x181c:case 0x1820:case 0x1828:case 0x182c:case 0x1830:
+    case 0x1fc0:case 0x1ff8:
+        ctx.registers[method/4]=value;return;
     case 0x60:case 0x64:
         if(method==0x64 && ((value&3) || value>=4096))
             throw std::runtime_error("invalid GCM semaphore offset");
@@ -95,10 +128,9 @@ void surface_method(Ppu& p,Context& ctx,uint32_t method,uint32_t value) {
     case 0x280:case 0x284:case 0x288:case 0x28c:case 0x1d90:
         ctx.registers[method/4]=value;return;
     case 0x1d94:clear(p,ctx,value);return;
-    default:
-        std::ostringstream message;
-        message<<"unsupported GCM method 0x"<<std::hex<<method;
-        throw std::runtime_error(message.str());
     }
+    std::ostringstream message;
+    message<<"unsupported GCM method 0x"<<std::hex<<method;
+    throw std::runtime_error(message.str());
 }
 }

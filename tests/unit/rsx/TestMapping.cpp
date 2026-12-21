@@ -179,6 +179,49 @@ int main() {
     try {nova::rsx::vertex_attribute(cpu,g,16,0);return 57;} catch(const std::runtime_error&) {}
     submit({0x41684,0x8ffffffc});
     try {nova::rsx::vertex_attribute(cpu,g,1,0);return 58;} catch(const std::runtime_error&) {}
+    submit({0x40b40,1,0x81a00,0x140,0x12,0x41808,5});
+    if(g.registers[0xb40/4]!=1 || g.registers[0x1a04/4]!=0x12 ||
+       g.registers[0x1808/4]!=5) return 74;
+    auto reject=[&](unsigned method,unsigned value,std::string_view reason) {
+        try {nova::rsx::surface_method(cpu,g,method,value);}
+        catch(const std::runtime_error& e) {return std::string_view(e.what()).starts_with(reason);}
+        return false;
+    };
+    if(!reject(0x1808,3,"invalid GCM begin") ||
+       !reject(0x1814,0,"unsupported GCM method") || g.registers[0x1808/4]!=5) return 75;
+    submit({0x41808,0});
+    if(!reject(0x1814,0,"invalid GCM draw") || !reject(0x1808,11,"invalid GCM begin") ||
+       !reject(0x1808,0,"invalid GCM begin")) return 76;
+    // The previously bound arrays supply one U8x4 and one F32x2 per vertex.
+    // Split the first vertex across two FIFO packets.
+    submit({0x41808,5,0x41818,0xff0080ff});
+    submit({0x40141818,0x3f800000,0x40000000,0x00ff00ff,0xc0000000,0});
+    if(!reject(0x1808,0,"unsupported GCM shader execution") ||
+       g.inline_vertices.size()!=2 ||
+       g.inline_vertices[0][0]!=std::array<float,4>{1,0,128.f/255,1} ||
+       g.inline_vertices[0][1]!=std::array<float,4>{1,2,0,1} ||
+       g.inline_vertices[1][1][0]!=-2) return 77;
+    g.inline_words.pop_back();
+    if(!reject(0x1808,0,"invalid GCM inline vertex stream")) return 78;
+    g.inline_words.clear();
+    submit({0x41808,0});
+    // Interleave 2D surface setup on channel 3 and an inline upload on
+    // channel 5. The fourth input word per row is padding.
+    cpu.store(local+page+80,0xcafebabe);
+    submit({0x46188,0xfeed0000,0x86300,10,0x00200020,0x4630c,page+64,
+            0x10a300,4,1,0x20003,0x20004,0x20a400,11,22,33,44,55,66,77,88});
+    if(cpu.load(local+page+68)!=11 || cpu.load(local+page+76)!=33 ||
+       cpu.load(local+page+80)!=0xcafebabe || cpu.load(local+page+100)!=55 ||
+       cpu.load(local+page+108)!=77) return 68;
+    try {nova::rsx::image_transfer(cpu,g,0xa400,9);return 69;} catch(const std::runtime_error&) {}
+    submit({0x46188,0xfeed0001,0x4630c,0x9000,0xca304,0,0x10002,0x10002,
+            0x4008a400,0xaa,0xbb});
+    if(cpu.load(ea+0x9000)!=0xaa || cpu.load(ea+0x9004)!=0xbb) return 70;
+    submit({0x4630c,0xfffffffc,0x4a30c,0x10002});
+    try {nova::rsx::image_transfer(cpu,g,0xa400,1);return 71;} catch(const std::runtime_error&) {}
+    if(g.transfer.cursor || cpu.load(ea+0x9000)!=0xaa) return 72;
+    try {submit({0x87ffc,0,0});return 73;} catch(const std::runtime_error&) {}
+    cpu.store(g.control()+4,cursor);
     // A subroutine can stall on a label. Preserve its return address
     // across service calls until the semaphore has been acquired.
     unsigned sub=0x4000;

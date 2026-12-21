@@ -212,3 +212,14 @@ and single-threaded synchronization still require hardware validation.
   implementation supports one outstanding return address. TestMapping
   covers a stalled semaphore inside a subroutine and rejects nested
   calls, invalid targets and unmatched returns.
+- The NV3062 and NV308A subchannel methods follow the RSX command table.
+  The [2D context](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_ctxobj.xml)
+  and [image input](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv1_ifc.xml)
+  register descriptions identify 32-bit formats and port ranges. NOVA
+  models a linear copy only. TestMapping exercises padding, pitch, repeated
+  ports, IO mapping and invalid addresses with synthetic pixels.
+- The inline vertex decoder uses the public NV40 field definitions above.
+  A local BCES00510 run with a 500 million step budget decoded three vertices
+  and stopped before shader execution. All 2486 observed scanouts were
+  uniform. The test suite uses independent synthetic inputs. These observations
+  do not demonstrate a rendered game frame or establish a frame rate.
