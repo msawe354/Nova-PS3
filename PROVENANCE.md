@@ -350,3 +350,17 @@ batch across active service checkpoints. Differential tests compare a
 synthetic reference interpreter, a deliberately valid-looking HLE stub,
 modified guest code and exact display poll counts. This is neither an
 independent Cell conformance test nor a performance claim for a game.
+
+## MFC list DMA
+
+List layout, small-transfer alignment, stall-and-notify and tag-status
+channels follow [Cell Broadband Engine Architecture 1.02, §7.4 and §9.3](https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf#page=63).
+TestMFCLists generates its own SPU channel instructions, descriptors and
+RAM. It checks the low LS alignment, skipped zero-size elements, repeated
+stalls, live descriptor updates on resume, per-tag query visibility, a
+masked stall event, and reservation invalidation on PUTL.
+NOVA still completes runnable transfers synchronously. It supports up to
+one suspended list per tag, with up to 16 suspended commands overall.
+Conflicting fenced commands behind a stalled list are explicitly rejected.
+This does not model host parallel execution, class scheduling, or full MFC
+queue arbitration.
