@@ -99,7 +99,9 @@ void scan(Ppu& p,Context& ctx) {
 // progress, and ignore variation confined to the non-displayed alpha byte.
 void capture(const Context& ctx) {
     static thread_local int best=0;
-    if(best>=128) return;
+    static thread_local unsigned frames=0;
+    const bool sample=ctx.has_draw && std::getenv("NOVA_CAPTURE_SERIES") && ++frames%400==0 && frames<=4800;
+    if(best>=128 && !sample) return;
     auto b=ctx.buffers.at(ctx.pending);
     auto& pixels=ctx.scanout;
     int range=0;
@@ -107,7 +109,7 @@ void capture(const Context& ctx) {
         for(unsigned c=1;c<=3;c++) range=std::max(range,std::abs(int(pixels[i+c])-pixels[c]));
         if(range>=128) break;
     }
-    if(range<=best || (best && range<2*best)) return;
+    if(!sample && (range<=best || (best && range<2*best))) return;
     auto name="nova-scanout-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".bmp";
     std::ofstream out(name,std::ios::binary|std::ios::noreplace);
     if(!out) return;
@@ -119,7 +121,7 @@ void capture(const Context& ctx) {
         bgra[i]=pixels[i+3];bgra[i+1]=pixels[i+2];bgra[i+2]=pixels[i+1];bgra[i+3]=255;
     }
     out.write(reinterpret_cast<const char*>(bgra.data()),bgra.size());
-    if(out.flush()) best=range;
+    if(out.flush()) best=std::max(best,range);
 }
 }
 uint32_t enqueue_flip(Ppu& p) {
@@ -135,7 +137,7 @@ uint32_t enqueue_flip(Ppu& p) {
     p.store(descriptor+8,current+8);
     return 0;
 }
-// One virtual output. No host presentation or FPS accounting is done here.
+// One virtual output. A guest flip can display an unchanged image.
 void service_display(Ppu& p,uint64_t now) {
     auto& ctx=*p.sysutil.gcm.context;
     if(p.pc==callback_return) {

@@ -262,3 +262,9 @@ reached the copyright notice. The test observed 938 completed graphics
   and [export declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libsysutil/exports.h)
   informed the dialog state machine. TestDialogs supplies synthetic user input.
   No game message, audio or other runtime payload is committed.
+- Indexed floating transfers follow the [IBM Power instruction reference](https://www.ibm.com/docs/en/aix/7.1.0?topic=is-lfdux-load-floating-point-double-update-indexed-instruction).
+  Tests exercise synthetic instruction words and guest memory.
+- The offline trophy service uses [public declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/trophy.h)
+  and the [export list](https://www.psdevwiki.com/ps3/Ps3.xml). The parser
+  accepts plain version 1 containers only. Tests construct their own data.
+  A local disc was used to check metadata parsing and boot progress.

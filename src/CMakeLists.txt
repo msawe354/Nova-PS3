@@ -22,6 +22,7 @@ endif()
 add_subdirectory(jit)
 
 add_subdirectory(hle)
+target_sources(nova_core PRIVATE storage/trophies/TrophyDatabase.cpp)
 target_sources(nova_core PRIVATE rsx/display/FlipHandler.cpp)
 target_sources(nova_core PRIVATE rsx/commands/SurfaceCommands.cpp)
 target_sources(nova_core PRIVATE rsx/commands/DrawCommands.cpp)

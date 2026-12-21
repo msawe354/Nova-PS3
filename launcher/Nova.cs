@@ -119,6 +119,8 @@ class Nova : Form {
             if(mode=="--boot") {
                 start.EnvironmentVariables["NOVA_WINDOW"]="1";
                 start.EnvironmentVariables["NOVA_AUDIO"]="1";
+                if(!start.EnvironmentVariables.ContainsKey("NOVA_KEYBOARD"))
+                    start.EnvironmentVariables["NOVA_KEYBOARD"]="1";
                 start.EnvironmentVariables["NOVA_LANG"]=ru?"ru":"en";
                 if(!start.EnvironmentVariables.ContainsKey("NOVA_DISC_BUDGET"))
                     start.EnvironmentVariables["NOVA_DISC_BUDGET"]="500000000";

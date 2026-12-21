@@ -4,7 +4,12 @@
 struct Win32Swapchain {
     struct Window {
         HWND handle{};
-        ~Window() { if(handle && IsWindow(handle)) DestroyWindow(handle); }
+        ~Window() {
+            if(handle && IsWindow(handle)) {
+                RemovePropW(handle,L"NovaGuestInput");
+                DestroyWindow(handle);
+            }
+        }
     } window;
     Device& d;
     vr::SurfaceKHR surface{nullptr};
@@ -26,6 +31,7 @@ struct Win32Swapchain {
             CW_USEDEFAULT,CW_USEDEFAULT,area.right-area.left,area.bottom-area.top,
             nullptr,nullptr,module,nullptr);
         if(!window.handle) throw std::runtime_error("Cannot create Vulkan output window");
+        SetPropW(window.handle,L"NovaGuestInput",window.handle);
         hidden=std::string_view(std::getenv("NOVA_WINDOW"))=="hidden";
         if(!hidden) ShowWindow(window.handle,SW_SHOWNOACTIVATE);
         surface=vr::SurfaceKHR(d.instance,vk::Win32SurfaceCreateInfoKHR({},module,window.handle));

@@ -1,4 +1,5 @@
 #include "hle/HLEModule.hpp"
+#include <cstdlib>
 #ifdef _WIN32
 #include <windows.h>
 #include <xinput.h>
@@ -6,11 +7,30 @@
 namespace nova {
 namespace {
 constexpr uint32_t rumbling=1u<<31;
-struct Pad { unsigned d1=0,d2=0,rx=128,ry=128,lx=128,ly=128,lt=0,rt=0; };
+struct Pad { unsigned d1=0,d2=0,rx=128,ry=128,lx=128,ly=128,lt=0,rt=0; bool keyboard{}; };
 bool sample(unsigned port,Pad& out) {
 #ifdef _WIN32
     XINPUT_STATE state{};
-    if(port>=4 || XInputGetState(port,&state)!=ERROR_SUCCESS) return false;
+    if(port>=4 || XInputGetState(port,&state)!=ERROR_SUCCESS) {
+        auto use=std::getenv("NOVA_KEYBOARD");
+        if(port || !use || std::string_view(use)!="1") return false;
+        out={};out.keyboard=true;
+        // Only the foreground Vulkan window receives game input.
+        auto window=GetForegroundWindow();
+        DWORD process{};
+        if(!window || !GetWindowThreadProcessId(window,&process) || process!=GetCurrentProcessId()) return true;
+        if(!GetPropW(window,L"NovaGuestInput")) return true;
+        auto key=[](int k) {return (GetAsyncKeyState(k)&0x8000)!=0;};
+        out.d1=key(VK_BACK)|(key('C')<<1)|(key('V')<<2)|(key(VK_RETURN)<<3)|
+               (key(VK_UP)<<4)|(key(VK_RIGHT)<<5)|(key(VK_DOWN)<<6)|(key(VK_LEFT)<<7);
+        out.d2=key('1')|(key('3')<<1)|(key('Q')<<2)|(key('E')<<3)|
+               (key('I')<<4)|(key('L')<<5)|(key('K')<<6)|(key('J')<<7);
+        out.lt=key('1')?255:0;out.rt=key('3')?255:0;
+        auto axis=[&](int neg,int pos){return key(neg)==key(pos)?128:key(neg)?0:255;};
+        out.lx=axis('A','D');out.ly=axis('W','S');
+        out.rx=axis('F','H');out.ry=axis('T','G');
+        return true;
+    }
     auto& g=state.Gamepad;
     out.lt=g.bLeftTrigger;out.rt=g.bRightTrigger;
     unsigned b=g.wButtons;
@@ -34,7 +54,7 @@ void info(Ppu& p) {
     for(unsigned i=0;i<p.sysutil.ports;++i) if(sample(i,pad)) {
         p.store(ptr+12+4*i,1);
         p.store(ptr+40+4*i,p.sysutil.pad_settings[i]&2);
-        p.store(ptr+68+4*i,0x13);
+        p.store(ptr+68+4*i,pad.keyboard?0x03:0x13);
         ++connected;
     }
     p.store(ptr,p.sysutil.ports);
@@ -80,6 +100,7 @@ template<unsigned Id> void configure(Ppu& p) {
     if constexpr(Id==1) settings=(settings&rumbling)|uint32_t(arg);
     if constexpr(Id==2) {
 #ifdef _WIN32
+        if(pad.keyboard) {p.gpr[3]=0x80121108;return;}
         auto ptr=p.translate(arg,2,MemoryManager::Read);
         auto small=p.memory[ptr],large=p.memory[ptr+1];
         if(small>1) {p.gpr[3]=0x80121102;return;}

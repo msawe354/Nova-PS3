@@ -24,6 +24,19 @@ void Ppu::step() {
             carry=value<x || (increment && value==x);
             return value;
         };
+        auto floating_transfer=[&](unsigned mode,Address addr) {
+            bool update=mode&1,wide=mode&2,write=mode&4;
+            if(update && !a) throw std::runtime_error("invalid floating point update");
+            translate(addr,wide?8:4,write?MemoryManager::Write:MemoryManager::Read);
+            if(write && wide) {
+                auto bits=std::bit_cast<uint64_t>(fpr[t]);
+                store(addr,bits>>32);
+                store(addr+4,Word(bits));
+            } else if(write) store(addr,std::bit_cast<Word>(float(fpr[t])));
+            else if(wide) fpr[t]=std::bit_cast<double>((Address(load(addr))<<32)|load(addr+4));
+            else fpr[t]=std::bit_cast<float>(load(addr));
+            if(update) gpr[a]=addr;
+        };
         switch (op >> 26) {
         case 4: vmx::execute(vr,op,cr); break;
         case 59: case 63: floating_point(*this,op); break;
@@ -34,19 +47,7 @@ void Ppu::step() {
             break;
         case 48: case 49: case 50: case 51:
         case 52: case 53: case 54: case 55: {
-            const auto primary=op>>26;
-            bool update=primary&1,wide=primary&2,write=primary&4;
-            if(update && !a) throw std::runtime_error("invalid floating point update");
-            auto addr=base+imm;
-            translate(addr,wide?8:4,write?MemoryManager::Write:MemoryManager::Read);
-            if(write && wide) {
-                auto bits=std::bit_cast<uint64_t>(fpr[t]);
-                store(addr,bits>>32);
-                store(addr+4,Word(bits));
-            } else if(write) store(addr,std::bit_cast<Word>(float(fpr[t])));
-            else if(wide) fpr[t]=std::bit_cast<double>((Address(load(addr))<<32)|load(addr+4));
-            else fpr[t]=std::bit_cast<float>(load(addr));
-            if(update) gpr[a]=addr;
+            floating_transfer(op>>26,base+imm);
             break;
         }
         case 10:
@@ -114,6 +115,11 @@ void Ppu::step() {
         case 31: {
             const auto b=(op>>11)&31;
             auto xo=(op>>1)&1023;
+            if(xo>=535 && xo<=759 && (xo&31)==23) {
+                if(op&1) throw std::runtime_error("invalid indexed floating record bit");
+                floating_transfer((xo-535)/32,base+gpr[b]);
+                break;
+            }
             if(xo==53 || xo==181 || xo==55 || xo==183 || xo==119 || xo==247 ||
                xo==279 || xo==311 || xo==343 || xo==375 || xo==407 || xo==439 ||
                xo==341 || xo==373 || xo==534 || xo==662 || xo==790 || xo==918) {
@@ -217,6 +223,13 @@ void Ppu::step() {
             case 598: // sync
                 std::atomic_thread_fence(std::memory_order_seq_cst);
                 break;
+            case 54: case 86: case 982: {
+                // dcbst, dcbf and icbi. Data and fetch share one backing
+                // store. The JIT revalidates instruction words on entry.
+                translate(base+gpr[b],1,MemoryManager::Read);
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+                break;
+            }
             case 6: case 38: {
                 auto delta=(base+gpr[b])&15;
                 for(unsigned i=0;i<16;i++) vr[t][i]=i+(xo==6?delta:16-delta);
@@ -332,7 +345,7 @@ void Ppu::step() {
                 else reg=gpr[t];
                 break;
             }
-            default: throw std::runtime_error("unsupported X form");
+            default: throw std::runtime_error("unsupported PPU X form XO "+std::to_string(xo));
             }
             if(op&1) record(gpr[result_t?t:a]);
             break;

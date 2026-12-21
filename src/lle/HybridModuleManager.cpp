@@ -40,6 +40,19 @@ bool HybridModuleManager::invoke(Ppu& cpu) const {
         return true;
     }
     const auto& [module,nid]=i->second;
+    static const bool profile=std::getenv("NOVA_HLE_PROFILE")!=nullptr;
+    if(profile) {
+        static thread_local std::map<uint32_t,unsigned> counts;
+        static thread_local uint64_t last=thread_clock();
+        counts[nid]++;
+        auto now=thread_clock();
+        if(now-last>10000000) {
+            std::fprintf(stderr,"HLE interval");
+            for(auto [id,n]:counts) if(n>=5) std::fprintf(stderr," %08x=%u",id,n);
+            std::fprintf(stderr,"\n");
+            counts.clear();last=now;
+        }
+    }
     auto fn=resolve_hle(module,nid);
     if(!fn) throw std::runtime_error("unresolved import "+import_name(module,nid));
     auto stub=cpu.pc;

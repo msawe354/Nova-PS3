@@ -109,4 +109,20 @@ int main() {
     c.store(4,(31u<<26)|(3<<21)|(1<<16)|(2<<11)|(534<<1));
     c.step();
     CHECK(c.gpr[3]==0x40000000);
+    for(unsigned mode=0;mode<8;mode++) {
+        c.pc=0;
+        c.gpr[1]=32;c.gpr[2]=8;
+        c.store(40,(mode&2)?0xc0040000:0xc0200000);
+        c.store(44,0);
+        c.fpr[3]=3.5;
+        c.store(0,(31u<<26)|(3<<21)|(1<<16)|(2<<11)|((535+32*mode)<<1));
+        c.step();
+        CHECK(c.gpr[1]==(mode&1?40:32));
+        if(mode&4) CHECK(c.load(40)==(mode&2?0x400c0000:0x40600000));
+        else CHECK(c.fpr[3]==-2.5);
+    }
+    c.pc=0;c.gpr[1]=52;
+    c.store(0,(31u<<26)|(3<<21)|(1<<16)|(2<<11)|(631<<1));
+    try {c.step();return 11;} catch(const std::out_of_range&) {}
+    CHECK(c.gpr[1]==52);
 }

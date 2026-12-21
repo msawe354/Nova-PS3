@@ -1,6 +1,7 @@
 #include "hle/HLEModule.hpp"
 #include "hle/storage/cellGameData.hpp"
 #include "rsx/RSXContext.hpp"
+#include "storage/trophies/TrophyDatabase.hpp"
 namespace nova {
 HostCall sysutil_function(uint32_t nid);
 HostCall pad_function(uint32_t nid);
@@ -37,6 +38,7 @@ void unload(Ppu& p) {
     auto id=p.gpr[3];
     auto loaded=flag(s,id);
     if(!loaded || !*loaded) {p.gpr[3]=loaded?unloaded:unknown; return;}
+    if(id==0xf035 && s.trophy.db && s.trophy.db->current) {p.gpr[3]=0x80012004;return;}
     if(id==0xa && s.scheduler) {p.gpr[3]=0x80012004;return;}
     if(id==0x10 && s.gcm.context && s.gcm.context->interrupted) {p.gpr[3]=0x80012004;return;}
     *loaded=false;
@@ -73,7 +75,8 @@ HostCall system_function(std::string_view name,uint32_t nid) {
     if(nid==0x96c07adf) return [](Ppu& p) {
         auto& s=p.sysutil;
         if(!s.modules_initialized) {p.gpr[3]=unloaded;return;}
-        if(s.scheduler || (s.gcm.context && s.gcm.context->interrupted)) {p.gpr[3]=0x80012004;return;}
+        if(s.scheduler || (s.gcm.context && s.gcm.context->interrupted) ||
+           (s.trophy.db && s.trophy.db->current)) {p.gpr[3]=0x80012004;return;}
         for(unsigned id:{0xe,0x10,0x11,0x15,0x16,0x17,0x31,0x3e,0xf035,0xa}) {
             if(*flag(s,id)) {
                 p.gpr[3]=id;
