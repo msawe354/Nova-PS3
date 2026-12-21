@@ -150,7 +150,7 @@ void draw_vertices(Ppu& p,Context& ctx) {
             std::memcpy(word,&bits,4);
         }
     }
-    ctx.has_draw=true;
+    ctx.has_draw=ctx.draw_since_flip=true;
     if(std::getenv("NOVA_TRACE_FIFO"))
         std::fprintf(stderr,"vulkan draw vertices=%zu textured=%d\n",ctx.inline_vertices.size(),!!shaders.fragment.textures);
 }

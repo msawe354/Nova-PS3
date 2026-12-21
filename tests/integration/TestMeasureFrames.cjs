@@ -1,0 +1,14 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {spawnSync} = require('node:child_process');
+const [script,image,core] = process.argv.slice(2);
+const run=spawnSync(process.execPath,[script,image,'0','1',core],{encoding:'utf8',timeout:10000});
+assert.equal(run.error,undefined);
+assert.equal(run.status,1,run.stderr);
+assert.equal(run.stderr,'');
+const data=JSON.parse(run.stdout);
+assert.equal(data.status,'no-flips');
+assert.equal(data.guestFlipRateHz,null);
+assert.equal(data.drawFlipRateHz,null);
+assert.equal(data.stop,'process-exit');
+assert.ok(!run.stdout.includes('nova-demo'));

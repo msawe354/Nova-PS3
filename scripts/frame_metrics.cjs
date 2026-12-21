@@ -1,0 +1,53 @@
+'use strict';
+const tickPattern = /^NOVA_FRAME_TICK ([0-9]{1,16}) ([01])$/;
+const maxIntervals = 100000;
+function round(value) { return Math.round(value * 1000) / 1000; }
+function frameMetrics(warmupSeconds, sampleSeconds) {
+    let origin, last, start, end, lastDraw, flips = 0, drawFlips = 0;
+    let invalid = false, intervals = [];
+    return {
+        tick(line) {
+            const match = tickPattern.exec(line);
+            if (!match) return false;
+            const us = Number(match[1]);
+            if (!Number.isSafeInteger(us) || (last !== undefined && us < last)) {
+                invalid = true;
+                return true;
+            }
+            if (origin === undefined) {
+                origin = us;
+                start = origin + warmupSeconds * 1000000;
+                end = start + sampleSeconds * 1000000;
+            }
+            last = us;
+            if (us < start || us >= end) return true;  // Half-open measurement window.
+            flips++;
+            if (match[2] === '1') {
+                if (lastDraw !== undefined) {
+                    if (intervals.length >= maxIntervals) invalid = true;
+                    else intervals.push(us - lastDraw);
+                }
+                lastDraw = us;
+                drawFlips++;
+            }
+            return true;
+        },
+        started() { return origin !== undefined; },
+        covered() { return origin !== undefined && last >= end && !invalid; },
+        summary() {
+            const status = invalid ? 'invalid-telemetry' : origin === undefined ? 'no-flips'
+                         : last < end ? 'incomplete-window' : !drawFlips ? 'no-draw-flips' : 'measured';
+            intervals.sort((a,b) => a-b);
+            const pct = fraction => intervals.length
+                ? round(intervals[Math.ceil(fraction * intervals.length)-1] / 1000) : null;
+            return { status, warmupSeconds, sampleSeconds, flips, drawFlips,
+                guestFlipRateHz: this.covered() ? round(flips / sampleSeconds) : null,
+                drawFlipRateHz: this.covered() ? round(drawFlips / sampleSeconds) : null,
+                drawFlipIntervalP50Ms: this.covered() ? pct(.50) : null,
+                drawFlipIntervalP95Ms: this.covered() ? pct(.95) : null,
+                drawFlipIntervalP99Ms: this.covered() ? pct(.99) : null,
+                trailingWithoutDrawMs: this.covered() ? round((end - (lastDraw ?? start)) / 1000) : null };
+        },
+    };
+}
+module.exports = {frameMetrics};

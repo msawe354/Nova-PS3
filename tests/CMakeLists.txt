@@ -9,6 +9,8 @@ if(NOVA_NODE AND NOVA_GIT)
     add_test(NAME publication_guard COMMAND "${NOVA_NODE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestPublication.cjs")
     set_tests_properties(publication_guard PROPERTIES TIMEOUT 60)
+    add_test(NAME frame_metrics COMMAND "${NOVA_NODE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestFrameMetrics.cjs")
 endif()
 nova_test(ppu unit/ppu/TestPPUInteger.cpp)
 nova_test(vmx unit/ppu/TestPPUVector.cpp)
@@ -29,6 +31,11 @@ if(NOVA_NODE)
     set_tests_properties(measure_boot PROPERTIES FIXTURES_REQUIRED plain_self TIMEOUT 25
         PASS_REGULAR_EXPRESSION "enteredPPU\":true,\"exitedPPU\":true"
         FAIL_REGULAR_EXPRESSION "nova-demo|0x10000|PPU entry|PPU exit")
+    add_test(NAME measure_no_flips COMMAND "${NOVA_NODE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestMeasureFrames.cjs"
+        "${PROJECT_SOURCE_DIR}/scripts/measure_frames.cjs" "${CMAKE_BINARY_DIR}/nova-demo.elf"
+        "$<TARGET_FILE:nova>")
+    set_tests_properties(measure_no_flips PROPERTIES FIXTURES_REQUIRED plain_self TIMEOUT 15)
 endif()
 add_test(NAME self_boot COMMAND nova --elf nova-demo.self)
 set_tests_properties(elf PROPERTIES FIXTURES_SETUP plain_self WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -71,7 +78,8 @@ nova_test(rsx_batches rendering/TestRSXBatches.cpp)
 option(NOVA_VULKAN_TESTS "Run physical Vulkan device tests" OFF)
 if(NOVA_VULKAN_TESTS)
     add_test(NAME vulkan_batch_readback COMMAND rsx_batches_tests --gpu)
-    set_tests_properties(vulkan_batch_readback PROPERTIES TIMEOUT 60)
+    set_tests_properties(vulkan_batch_readback PROPERTIES TIMEOUT 60
+        ENVIRONMENT "NOVA_FRAME_STATS=1")
     add_test(NAME vulkan_readback COMMAND rsx_pipeline_tests --gpu)
     set_tests_properties(vulkan_readback PROPERTIES TIMEOUT 60)
     if(WIN32)

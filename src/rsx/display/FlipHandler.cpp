@@ -169,6 +169,12 @@ void service_display(Ppu& p,uint64_t now) {
             }
             std::fprintf(stderr,"scanout buffer=%u bytes=%zu uniform=%d\n",ctx.pending,ctx.scanout.size(),int(uniform));
         }
+        if(std::getenv("NOVA_FRAME_STATS")) {
+            using namespace std::chrono;
+            const auto us=duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+            std::fprintf(stderr,"NOVA_FRAME_TICK %lld %d\n",static_cast<long long>(us),int(ctx.draw_since_flip));
+        }
+        ctx.draw_since_flip=false;
         ctx.front=ctx.pending;
         ctx.pending=UINT32_MAX;
         ctx.flip_event=true;

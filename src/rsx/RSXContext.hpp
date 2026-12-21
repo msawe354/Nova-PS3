@@ -43,7 +43,7 @@ struct Context {
     // One primitive spans every FIFO packet between BEGIN and END.
     std::vector<uint32_t> vertex_indices;
     std::vector<InlineVertex> inline_vertices;
-    bool has_draw{};
+    bool has_draw{},draw_since_flip{};
     struct ImageTransfer {
         uint32_t dma{},format{},pitch{},offset{},point{},output{},input{},cursor{};
         uint32_t source_format=4,operation=3;
