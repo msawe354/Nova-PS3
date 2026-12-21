@@ -1,5 +1,6 @@
 #include "application/Application.hpp"
 #include "application/cli/CommandLineOptions.hpp"
+#include "application/cli/PadReplay.hpp"
 #include "loader/GameLoader.hpp"
 #include <stdexcept>
 
@@ -19,6 +20,7 @@ int run(const CommandLineOptions& options, std::ostream& log) {
         throw std::runtime_error("Expected an ELF or SELF file.");
     const auto action = options.mode == Mode::Check ? BootAction::CheckImports :
                         options.mode == Mode::Inspect ? BootAction::Inspect : BootAction::Execute;
-    return boot(path, disc, action, log);
+    auto sampler=options.pad_replay.empty()?PadSampler{}:load_pad_replay(options.pad_replay);
+    return boot(path,disc,action,log,std::move(sampler));
 }
 }

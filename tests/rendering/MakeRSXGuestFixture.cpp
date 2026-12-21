@@ -12,14 +12,20 @@ constexpr unsigned color_background=0xff102030,red=0xffff0000,green=0xff00ff00;
 constexpr unsigned entry=0x100,fail=0x700,callback=0x800,done=0x900,desc=0x904,
     config=0x910,fp_seed=0x940,callback_desc=0x980,put_table=0x2000;
 
-enum class Cadence { Cooperative, Padded, Immediate };
+enum class Scenario { Cooperative, Padded, Immediate, Menu };
+constexpr unsigned menu_callback=0x840,system_desc=0x990,dialog_desc=0x998,log_count=0x9a0,
+    delay=0x9a8,records=0x9b0,dialog_text=0xa00,pad_report=0xa40;
 
-void make_guest(const char* file,Cadence cadence) {
-    const bool paced=cadence!=Cadence::Immediate;
-    constexpr unsigned proc=0xb00,imports=0xb40,module_stub=0xd00,gcm_stubs=0xd10;
+void make_guest(const char* file,Scenario scenario) {
+    const bool menu=scenario==Scenario::Menu;
+    const bool paced=scenario==Scenario::Cooperative || scenario==Scenario::Padded;
+    constexpr unsigned proc=0xb00,imports=0xb40,module_stub=0xd00,gcm_stubs=0xd10,
+        sys_stubs=0xd30,pad_stubs=0xd50;
     constexpr std::array gcm_ids={0x15bae46bu,0x4ae8d215u,0xa53d12aeu,0xa547addeu,
                                   0xa41ef7e8u,0xe315a0b2u};
-    const unsigned frames=paced?360:8;
+    constexpr std::array sys_ids={0x9d98afa0u,0x7603d3dbu,0x189a74dau,0x20543730u};
+    constexpr std::array pad_ids={0x1cf98800u,0x8b72cda1u,0x4d9b75d5u};
+    const unsigned frames=menu?2:paced?360:8;
     nova::Ppu image(io+vertex_data+64);
     image.store(0,0x7f454c46);image.store(4,0x02020100);
     image.store(16,0x00020015);image.store(20,1);image.store(28,entry);
@@ -28,7 +34,7 @@ void make_guest(const char* file,Cadence cadence) {
     image.store(100,image.memory.size());image.store(108,2*io);
     image.store(120,0x60000002);image.store(140,proc);image.store(164,32);
     image.store(proc,32);image.store(proc+4,0x1b434cec);
-    image.store(proc+24,imports);image.store(proc+28,imports+88);
+    image.store(proc+24,imports);image.store(proc+28,imports+(menu?176:88));
     const auto library=[&](unsigned off,unsigned name,std::string_view module,unsigned nidtable,
                            unsigned stubtable,unsigned stub,std::span<const unsigned> ids) {
         image.store(off,0x2c000001);image.store(off+4,ids.size());
@@ -40,8 +46,16 @@ void make_guest(const char* file,Cadence cadence) {
         }
     };
     constexpr std::array module_nid={0x32267a31u};
-    library(imports,0xbc0,"cellSysmodule",0xbe0,0xc20,module_stub,module_nid);
-    library(imports+44,0xbd0,"cellGcmSys",0xbe4,0xc24,gcm_stubs,gcm_ids);
+    library(imports,0xc00,"cellSysmodule",0xc60,0xcb0,module_stub,module_nid);
+    library(imports+44,0xc10,"cellGcmSys",0xc64,0xcb4,gcm_stubs,gcm_ids);
+    if(menu) {
+        library(imports+88,0xc20,"cellSysutil",0xc7c,0xccc,sys_stubs,sys_ids);
+        library(imports+132,0xc30,"sys_io",0xc8c,0xcdc,pad_stubs,pad_ids);
+        constexpr char text[]="Open menu fixture. This notice closes automatically.";
+        std::memcpy(image.memory.data()+dialog_text,text,sizeof(text));
+        image.store(system_desc,menu_callback);image.store(system_desc+4,0x5910);
+        image.store(dialog_desc,menu_callback);image.store(dialog_desc+4,0x5920);
+    }
 
     // A position-only MOV and a fragment MOV from one immediate color, using
     // NOVA's checked-in minimal shader encodings. No game shaders or assets.
@@ -69,7 +83,7 @@ void make_guest(const char* file,Cadence cadence) {
     method(0xa20,{hw,hh});method(0xa30,{hw,hh,0x3f800000});
     method(0x1680,{vertex_data|0x80000000u});method(0x1740,{0x1042});
     for(unsigned i=0;i<frames;++i) {
-        if(!(i&1)) {
+        if(menu || !(i&1)) {
             method(0x1d90,{color_background});method(0x1d94,{0xf0});
             method(0x1808,{5});method(0x1814,{0x02000000});method(0x1808,{0});
         }
@@ -100,7 +114,29 @@ void make_guest(const char* file,Cadence cadence) {
     const auto hle=[&](unsigned i) {jump(gcm_stubs+4*i,true);};
     const auto ok=[&]() {cmpi(3,0);branch(0x40820000,fail);};
     const auto syscall=[&](unsigned nr) {li(11,nr);emit(0x44000002);};
+    const auto eqi=[&](unsigned reg,unsigned value) {cmpi(reg,value);branch(0x40820000,fail);};
+    const auto field=[&](unsigned addr,uint32_t value) {
+        lwz(8,0,addr);u32(9,value);cmp(8,9);branch(0x40820000,fail);
+    };
     li(1,0x7000); // Direct-entry ELF: provide a mapped, aligned callback stack.
+    if(menu) {
+        li(2,0x5000);
+        li(30,30);li(3,0);li(4,system_desc);li(5,0x393);jump(sys_stubs,true);ok();
+        li(30,31);li(3,0x20);li(4,dialog_text);li(5,dialog_desc);
+        li(6,0x448);li(7,0);jump(sys_stubs+4,true);ok();
+        li(30,32);jump(sys_stubs+8,true);ok();
+        lwz(8,0,log_count);eqi(8,1);
+        field(records,0x121);
+        li(30,33);emit(0xc0200000|delay); // lfs f1,0.0f at delay(0)
+        jump(sys_stubs+12,true);ok();
+        jump(sys_stubs+8,true);ok();
+        jump(sys_stubs+8,true);ok(); // A second poll must not re-deliver anything.
+        lwz(8,0,log_count);eqi(8,3);eqi(1,0x7000);eqi(2,0x5000);
+        constexpr std::array events={0x121u,0u,0x393u,0x5910u,
+                                     0xffffffffu,0x448u,0u,0x5920u,
+                                     0x122u,0u,0x393u,0x5910u};
+        for(unsigned i=0;i<events.size();++i) field(records+4*i,events[i]);
+    }
     li(30,10);li(3,0x10);jump(module_stub,true);ok();
     li(30,11);li(3,desc);u32(4,65536);u32(5,io);u32(6,io);hle(0);ok();
     li(30,12);li(3,paced?2:1);hle(1);ok();
@@ -112,30 +148,45 @@ void make_guest(const char* file,Cadence cadence) {
     for(unsigned i=0;i<fp.size();++i) {lwz(8,0,fp_seed+4*i);stw(8,24,4*i);}
 
     li(25,0);li(22,put_table);u32(27,color_background);
-    if(paced) u32(17,318800); // 4 ms at 79.8 MHz, with 5 us clock-quantization tolerance.
+    if(paced || menu) u32(17,318800); // 4 ms at 79.8 MHz, with 5 us clock-quantization tolerance.
     const auto frame=pc;
-    andi(25,8,1);
-    const auto no_draw=hole(0x40820000);
-    andi(25,8,2);
+    if(menu) {
+        cmpi(25,1);
+        const auto first_frame=hole(0x40820000);
+        li(30,34);li(3,1);jump(pad_stubs,true);ok();
+        const auto read=[&](unsigned len) {
+            li(3,0);li(4,pad_report);jump(pad_stubs+4,true);ok();
+            lwz(8,0,pad_report);eqi(8,len);
+        };
+        read(8);field(pad_report+8,0); // Connected and neutral.
+        read(0); // No new report for unchanged host state (ignore stale payload).
+        li(30,35);read(8);field(pad_report+8,0x40); // Cross selects "New Game".
+        li(30,36);read(8);field(pad_report+8,0); // Exhausted replay releases the button.
+        jump(pad_stubs+8,true);ok();
+        patch(first_frame,pc);
+    }
+    if(!menu) andi(25,8,1);
+    const auto no_draw=menu?0:hole(0x40820000);
+    andi(25,8,menu?1:2);
     const auto green_path=hole(0x40820000);
     li(8,0x3f80);stw(8,24,16);li(8,0);stw(8,24,20);u32(26,red);
     const auto skip_green=pc;emit(0x48000000);
     patch(green_path,pc);
     li(8,0);stw(8,24,16);li(8,0x3f80);stw(8,24,20);u32(26,green);
     image.store(skip_green,0x48000000|((pc-skip_green)&0x03fffffc));
-    patch(no_draw,pc);
+    if(!menu) patch(no_draw,pc);
     // Publish one ordinary guest FIFO region, then wait for the flip handler.
     li(8,0);stw(8,0,done);lwz(8,22,0);stw(8,20,0);addi(22,22,4);
     const auto wait=pc;
     lwz(9,0,done);cmpi(9,0);
     const auto finished=hole(0x40820000);
-    if(paced) {
+    if(paced || menu) {
         li(30,19);mftb(14);li(3,4000);syscall(141);ok();mftb(15);
         emit(0x7dee7850); // subf r15,r14,r15
         emit(0x7c2f8800); // cmpd r15,r17
         branch(0x41800000,fail); // blt: the timer returned early or time moved backwards
     }
-    if(cadence!=Cadence::Cooperative) {
+    if(scenario==Scenario::Padded || scenario==Scenario::Immediate) {
         li(8,512);emit(0x7d0903a6); // mtctr r8
         branch(0x42000000,pc);       // bdnz self: one full runtime poll interval
     }
@@ -152,6 +203,17 @@ void make_guest(const char* file,Cadence cadence) {
     pc=fail;emit(0x7fc3f378);syscall(3); // mr r3,r30
     pc=callback;lwz(8,0,done);addi(8,8,1);stw(8,0,done);emit(0x4e800020);
     image.store(callback_desc,callback);
+    if(menu) {
+        pc=menu_callback;
+        lwz(7,0,log_count);
+        // Limit the guest log to 4 entries so duplicate callbacks fail
+        // deterministically instead of writing past the record buffer.
+        cmpi(7,4);branch(0x40800000,fail); // bge
+        emit((21u<<26)|(7<<21)|(8<<16)|(4<<11)|(27<<1)); // slwi r8,r7,4
+        addi(8,8,records);
+        stw(3,8,0);stw(4,8,4);stw(5,8,8);stw(2,8,12);
+        addi(7,7,1);stw(7,0,log_count);emit(0x4e800020);
+    }
 
     std::ofstream out(file,std::ios::binary);
     out.write(reinterpret_cast<const char*>(image.memory.data()),image.memory.size());
@@ -159,8 +221,9 @@ void make_guest(const char* file,Cadence cadence) {
 }
 }
 int main() try {
-    make_guest("rsx-paced-fixture.elf",Cadence::Cooperative);
-    make_guest("rsx-padded-fixture.elf",Cadence::Padded);
-    make_guest("rsx-immediate-fixture.elf",Cadence::Immediate);
+    make_guest("rsx-paced-fixture.elf",Scenario::Cooperative);
+    make_guest("rsx-padded-fixture.elf",Scenario::Padded);
+    make_guest("rsx-immediate-fixture.elf",Scenario::Immediate);
+    make_guest("rsx-menu-fixture.elf",Scenario::Menu);
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

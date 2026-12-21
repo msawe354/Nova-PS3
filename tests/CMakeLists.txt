@@ -117,6 +117,10 @@ if(NOVA_VULKAN_TESTS)
         add_test(NAME rsx_open_fixture COMMAND rsx_guest_fixture)
         set_tests_properties(rsx_open_fixture PROPERTIES FIXTURES_SETUP open_rsx_guest
             WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+        add_test(NAME rsx_open_menu COMMAND "${NOVA_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rendering/TestOpenMenu.cjs"
+            "$<TARGET_FILE:nova>" "${CMAKE_BINARY_DIR}/rsx-menu-fixture.elf")
+        set_tests_properties(rsx_open_menu PROPERTIES FIXTURES_REQUIRED open_rsx_guest TIMEOUT 30)
         add_test(NAME rsx_guest_pacing COMMAND "${NOVA_NODE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/rendering/TestRSXGuestPacing.cjs"
             "$<TARGET_FILE:nova>" "${CMAKE_BINARY_DIR}/rsx-paced-fixture.elf"

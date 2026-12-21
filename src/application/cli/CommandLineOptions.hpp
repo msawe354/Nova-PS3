@@ -9,6 +9,7 @@ enum class Mode { Launcher, Help, Auto, Boot, Inspect, Executable, Check };
 struct CommandLineOptions {
     Mode mode;
     std::filesystem::path input;
+    std::filesystem::path pad_replay{};
 };
 inline constexpr std::string_view usage =
     "NOVA PS3\n"
@@ -20,6 +21,7 @@ inline constexpr std::string_view usage =
     "  nova --disc DIR    Inspect a disc without running it\n"
     "  nova --check PATH  Check static imports of a disc, ELF or SELF without execution\n"
     "  nova --elf FILE    Run an ELF/SELF file\n"
+    "  nova --elf FILE --pad-replay FILE    Replay port-0 digital samples for offline testing\n"
     "  nova --help        Show this help\n";
 
 using Arguments = std::span<std::filesystem::path::value_type* const>;

@@ -1,4 +1,4 @@
-target_sources(nova PRIVATE Application.cpp cli/CommandLineParser.cpp)
+target_sources(nova PRIVATE Application.cpp cli/CommandLineParser.cpp cli/PadReplay.cpp)
 if(WIN32)
     target_sources(nova PRIVATE ../platform/windows/WindowsLauncher.cpp)
     find_program(NOVA_CSC csc HINTS "$ENV{WINDIR}/Microsoft.NET/Framework64/v4.0.30319")

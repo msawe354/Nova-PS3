@@ -422,6 +422,21 @@ the order and checks that acknowledging Tg does not clear a list notification.
 This does not model host parallel execution, class scheduling, or full MFC
 queue arbitration.
 
+## Open menu integration fixture
+
+The original PPC64 ELF fixture uses the public
+[PSL1GHT message dialog](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/include/sysutil/msg.h),
+[Sysutil callback](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/include/sysutil/sysutil.h),
+and [digital pad](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/include/io/pad.h)
+interfaces. A guest-issued close produces the targeted `NONE` callback,
+not an emulated OK click. The guest checks begin/reply/end order and
+callback data, then looks for a real digital edge via `cellPadGetData`.
+Explicit CLI pad replay substitutes only port sampling, not dialog,
+controller report generation or GPU results. The fixture uses the same
+original test triangle as the pacing fixture, with distinct readback
+colors before and after Cross. Circle is a negative control. No window,
+game data, or game FPS is verified by this test.
+
 ## MPEG-2 program-stream demultiplexing
 
 `MpegProgramStream` implements an original subset of [ITU-T H.222.0 v9

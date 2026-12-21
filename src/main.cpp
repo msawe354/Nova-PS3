@@ -24,6 +24,8 @@ try {
     // Resolve relative game paths before selecting the runtime directory.
     if (!options->input.empty())
         options->input = std::filesystem::absolute(options->input);
+    if (!options->pad_replay.empty())
+        options->pad_replay = std::filesystem::absolute(options->pad_replay);
 #ifdef _WIN32
     const auto home = nova::installation_directory();
     if (options->mode == nova::Mode::Launcher)
