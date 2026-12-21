@@ -12,6 +12,10 @@ struct Frame {
     // A whole target or just the tightly packed scissor rectangle. Both
     // contain input color for blending and receive the completed draw.
     std::vector<uint8_t> rgba;
+    // Tightly packed scissor, low 24 bits of each native uint32_t.
+    std::vector<uint32_t> depth;
+    uint32_t depth_func{};
+    bool depth_write{};
 };
 void draw_vulkan(const Pipeline&,std::span<const Context::InlineVertex>,const Texture&,Frame&);
 #ifdef _WIN32

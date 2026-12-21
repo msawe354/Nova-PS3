@@ -79,6 +79,60 @@ struct Scene {
             p.store(Context::local+i*4,0); // A stale image must not pass the next draw.
         }
     }
+    static constexpr unsigned zeta=0x5000,zpitch=40;
+    uint32_t z(unsigned x,unsigned y) const {return Context::local+zeta+y*zpitch+4*x;}
+    void depth_setup() {
+        packet({0x80200,8u<<16,8u<<16,0x40208,0x148,0x40214,zeta,0x4022c,zpitch,0x40198,0xfeed0000,
+                0x808c0,8u<<16,8u<<16});
+    }
+    void depth_clear() {
+        depth_setup();
+        for(unsigned y=0;y<8;++y) for(unsigned x=0;x<10;++x) p.store(z(x,y),0x112233a5);
+        packet({0x808c0,(3u<<16)|2,(2u<<16)|1,0x41d8c,0xfedcba77,0x41d94,1});
+        for(unsigned y=0;y<8;++y) for(unsigned x=0;x<10;++x) {
+            auto want=x>=2 && x<5 && y>=1 && y<3?0xfedcbaa5u:0x112233a5u;
+            check(p.load(z(x,y))==want,"depth-only clear changed stencil, padding or scissor extent");
+        }
+        packet({0x41d94,2});
+        check(p.load(z(2,1))==0xfedcba77 && p.load(z(2,3))==0x112233a5,"stencil-only clear");
+        auto bad=[&](unsigned reg,unsigned value,const char* error) {
+            surface_method(p,*c,reg,value);
+            reject([&]{surface_method(p,*c,0x1d94,3);},error);
+            check(p.load(z(2,1))==0xfedcba77,"rejected clear changed guest memory");
+        };
+        bad(0x22c,12,"invalid GCM depth target");surface_method(p,*c,0x22c,zpitch);
+        bad(0x198,0xfeed0001,"unsupported GCM depth format");
+    }
+    void zdraw(float depth,unsigned rgb) {
+        for(unsigned i=1;i<4;++i) p.store(verts+16*i+8,std::bit_cast<unsigned>(depth));
+        for(unsigned i=0;i<3;++i)
+            p.store(Context::local+fp+16+4*i,((rgb>>(2-i))&1)?0x00003f80u:0u);
+        packet({0x41808,5,0x41814,0x02000001,0x41808,0,0x4e920,0});
+    }
+    void depth_draw() {
+        geometry();depth_setup();
+        packet({0x41d8c,0xffffffab,0x41d94,3,0xc0a6c,0x201,1,1});
+        zdraw(0.5f,4);
+        const auto first=p.load(z(3,4));
+        check(p.load(Context::local)==0xffff0000 && ((first>>8)==0x800000 || (first>>8)==0x7fffff) &&
+              (first&255)==0xab,"depth pass did not write z or preserve stencil");
+        zdraw(0.75f,2);
+        check(p.load(Context::local)==0xffff0000 && p.load(z(3,4))==first,"farther triangle passed LESS");
+        packet({0x40a70,0,0x808c0,(2u<<16)|3,(2u<<16)|4});
+        zdraw(0.25f,2);
+        check(p.load(Context::local)==0xffff0000 && p.load(Context::local+(4*8+3)*4)==0xff00ff00 &&
+              p.load(z(3,4))==first,"read-only depth or non-origin scissor failed");
+        packet({0x40a6c,0x204,0x40a70,1});
+        zdraw(0.75f,1);
+        check(p.load(Context::local+(4*8+3)*4)==0xff0000ff &&
+              (p.load(z(3,4))>>8)>(first>>8) && (p.load(z(3,4))&255)==0xab &&
+              p.load(z(2,4))==first,"GREATER, pipeline switch or scissored depth readback failed");
+        const auto after=p.load(z(3,4));
+        packet({0x40a74,0});
+        zdraw(0.25f,4);
+        check(p.load(Context::local+(4*8+3)*4)==0xffff0000 && p.load(z(3,4))==after,
+              "depth write without depth test or stale depth pipeline");
+    }
     void draws() {
         geometry();
         // Split a triangle across packets; no packet contains a whole one.
@@ -110,6 +164,10 @@ struct Scene {
 }
 int main(int argc,char**) try {
     Scene{}.index_tests();
-    if(argc>1) Scene{}.draws();
+    Scene{}.depth_clear();
+    if(argc>1) {
+        Scene{}.draws();
+        Scene{}.depth_draw();
+    }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

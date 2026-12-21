@@ -43,7 +43,7 @@ struct Context {
     // One primitive spans every FIFO packet between BEGIN and END.
     std::vector<uint32_t> vertex_indices;
     std::vector<InlineVertex> inline_vertices;
-    bool has_draw{};
+    bool has_draw{},draw_since_flip{};
     struct ImageTransfer {
         uint32_t dma{},format{},pitch{},offset{},point{},output{},input{},cursor{};
         uint32_t source_format=4,operation=3;
@@ -53,6 +53,12 @@ struct Context {
     uint64_t next_vblank{};
     std::optional<ThreadState> interrupted;
 };
+// Linear, single-sampled local Z24S8. Guest words have depth in the
+// high 24 bits; the stencil byte is preserved by depth-only operations.
+struct DepthSurface {
+    uint32_t offset,pitch;
+};
+DepthSurface depth_surface(const Context&,unsigned right,unsigned bottom);
 constexpr uint32_t callback_return=0xfffffff0;
 uint32_t enqueue_flip(Ppu&);
 void image_transfer(Ppu&,Context&,uint32_t method,uint32_t value);
