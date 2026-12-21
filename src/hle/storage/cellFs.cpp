@@ -223,7 +223,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
             if(!f.stream) return missing;
             auto size=f.stream.tellg();
             if(size<0) {f.stream.close(); return io;}
-            f.size=uint64_t(size); f.pos=0;
+            f.size=uint64_t(size); f.pos=0; f.stream_pos=f.size;
             p.store(c,i+3);
             return 0;
         }
@@ -297,9 +297,9 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         std::optional<GuestSpan<MemoryManager::Write>> dst;
         try {dst.emplace(p,b,n);}
         catch(const std::out_of_range&) {return fault;}
-        if(!f.buffer) {
+        if(!f.buffer && f.stream_pos!=f.pos) {
             f.stream.clear();
-            if(!f.stream.seekg(f.pos)) return io;
+            if(!f.stream.seekg(f.pos)) {f.stream_pos.reset();return io;}
         }
         auto pos=f.pos;
         if(!dst->write(p,[&](auto chunk) {
@@ -307,8 +307,12 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
             else if(!f.stream.read(reinterpret_cast<char*>(chunk.data()),chunk.size())) return false;
             pos+=chunk.size();
             return true;
-        })) return io;
+        })) {
+            if(!f.buffer) f.stream_pos.reset();
+            return io;
+        }
         f.pos+=n;
+        if(!f.buffer) f.stream_pos=f.pos;
     }
     result(n);
     return 0;
