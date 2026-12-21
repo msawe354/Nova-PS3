@@ -307,3 +307,15 @@ The partial-color-transfer path follows the Vulkan specification for
 The software tests compare packed/scissored draws, guest memory outside
 the scissor, and guest flips. Viewport and scissor are dynamic Vulkan
 pipeline state; a different rectangle alone does not need a new pipeline.
+
+## Linear Z24S8 on Vulkan
+
+The [PSL1GHT NV40 table](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
+identifies depth attachment and clear registers, comparison values and write
+enable. Depth-only transfers follow the
+[Vulkan depth/stencil copy representation](https://docs.vulkan.org/spec/latest/chapters/copies.html).
+TestRSXBatches submits original FIFO packets and checks depth ordering,
+read-only depth, render-state transitions, stencil preservation, scissor,
+row padding, and rejected formats. Only uncompressed, single-sampled local
+Z24S8 is supported; stencil testing, polygon offset, Z16, and non-local or
+compressed depth targets are outside the implemented path.

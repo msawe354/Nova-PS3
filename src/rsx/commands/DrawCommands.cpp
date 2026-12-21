@@ -78,12 +78,35 @@ void draw_vertices(Ppu& p,Context& ctx) {
        offset+uint64_t(f.height-1)*pitch+4*f.width>Context::bytes)
         throw std::runtime_error("invalid GCM render target");
     if(r(0x220)!=1 || (r(0x208)&0xff1f)!=0x108 || (r(0x194) && r(0x194)!=0xfeed0000) ||
-       r(0x183c) || r(0xa74) || r(0x328) || r(0x304))
+       r(0x183c) || r(0x328) || r(0x304) || r(0xa68))
         throw std::runtime_error("unsupported GCM draw state");
     f.x=r(0x8c0)&65535;f.y=r(0x8c4)&65535;
     if(f.x>=f.width || f.y>=f.height) return;
     f.w=std::min(f.width-f.x,r(0x8c0)>>16); f.h=std::min(f.height-f.y,r(0x8c4)>>16);
     if(!f.w || !f.h) return;
+    std::optional<DepthSurface> depth;
+    if(r(0xa74)) {
+        depth=depth_surface(ctx,f.width,f.height);
+        const auto end=[](unsigned start,unsigned stride,unsigned width,unsigned height) {
+            return start+uint64_t(height-1)*stride+width*4;
+        };
+        if(offset<end(depth->offset,depth->pitch,f.width,f.height) &&
+           depth->offset<end(offset,pitch,f.width,f.height))
+            throw std::runtime_error("unsupported GCM overlapping color and depth");
+        f.depth_func=r(0xa6c);
+        f.depth_write=r(0xa70)!=0;
+        f.depth.resize(size_t(f.w)*f.h);
+        for(unsigned y=f.y;y<f.y+f.h;y++) {
+            auto row=p.translate(Context::local+depth->offset+y*depth->pitch+4*f.x,4*f.w,MemoryManager::Read);
+            auto src=p.memory.data()+row;
+            for(unsigned x=0;x<f.w;++x) {
+                uint32_t bits;
+                std::memcpy(&bits,src+4*x,4);
+                if constexpr(std::endian::native==std::endian::little) bits=std::byteswap(bits);
+                f.depth[(y-f.y)*f.w+x]=bits>>8;
+            }
+        }
+    }
     auto mask=r(0x324);
     f.mask=((mask>>16)&1)|((mask>>7)&2)|((mask&1)<<2)|((mask>>21)&8);
     f.blend=r(0x310)!=0;f.src=r(0x314);f.dst=r(0x318);f.equation=r(0x320);
@@ -115,6 +138,17 @@ void draw_vertices(Ppu& p,Context& ctx) {
         auto dst=p.memory.data()+row;
         auto src=f.rgba.data()+4*f.w*(y-f.y);
         reorder<false>(dst,src,4*f.w);
+    }
+    if(depth && f.depth_write) for(unsigned y=f.y;y<f.y+f.h;y++) {
+        auto row=p.translate(Context::local+depth->offset+y*depth->pitch+4*f.x,4*f.w,MemoryManager::Write);
+        auto dst=p.memory.data()+row;
+        for(unsigned x=0;x<f.w;++x) {
+            uint32_t bits=f.depth[(y-f.y)*f.w+x]<<8;
+            auto* word=dst+4*x;
+            bits|=word[3];
+            if constexpr(std::endian::native==std::endian::little) bits=std::byteswap(bits);
+            std::memcpy(word,&bits,4);
+        }
     }
     ctx.has_draw=true;
     if(std::getenv("NOVA_TRACE_FIFO"))

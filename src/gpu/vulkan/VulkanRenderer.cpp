@@ -22,6 +22,10 @@ using Layout=vk::ImageLayout;
 using Usage=vk::ImageUsageFlagBits;
 constexpr auto pixel=vk::Format::eR8G8B8A8Unorm;
 constexpr auto color=vk::ImageAspectFlagBits::eColor;
+constexpr auto depth_format=vk::Format::eD24UnormS8Uint;
+constexpr auto depth_aspect=vk::ImageAspectFlagBits::eDepth;
+constexpr auto depth_stencil=depth_aspect|vk::ImageAspectFlagBits::eStencil;
+constexpr auto depth_tests=Stage::eEarlyFragmentTests|Stage::eLateFragmentTests;
 constexpr auto combined=vk::DescriptorType::eCombinedImageSampler;
 
 struct Device {
@@ -32,7 +36,7 @@ struct Device {
     vr::Queue queue{nullptr};
     vr::DescriptorSetLayout descriptors{nullptr};
     vr::PipelineLayout layout{nullptr};
-    vr::RenderPass pass{nullptr};
+    vr::RenderPass pass{nullptr},depth_pass{nullptr};
     vr::PipelineCache cache{nullptr};
     uint32_t family{};
     Device() {
@@ -68,15 +72,35 @@ struct Device {
         vk::DescriptorSetLayoutBinding binding(0,combined,1,vk::ShaderStageFlagBits::eFragment);
         descriptors=vr::DescriptorSetLayout(device,vk::DescriptorSetLayoutCreateInfo({},binding));
         layout=vr::PipelineLayout(device,vk::PipelineLayoutCreateInfo({},*descriptors));
-        vk::AttachmentDescription attachment({},pixel,vk::SampleCountFlagBits::e1,
-            vk::AttachmentLoadOp::eLoad,vk::AttachmentStoreOp::eStore,
-            vk::AttachmentLoadOp::eDontCare,vk::AttachmentStoreOp::eDontCare,
-            Layout::eColorAttachmentOptimal,Layout::eColorAttachmentOptimal);
-        vk::AttachmentReference ref(0,Layout::eColorAttachmentOptimal);
-        vk::SubpassDescription sub;
-        sub.setPipelineBindPoint(vk::PipelineBindPoint::eGraphics).setColorAttachments(ref);
-        pass=vr::RenderPass(device,vk::RenderPassCreateInfo({},attachment,sub));
+        pass=make_pass(false);
         cache=vr::PipelineCache(device,vk::PipelineCacheCreateInfo{});
+    }
+    vr::RenderPass make_pass(bool depth) {
+        auto attachment=[](vk::Format fmt,Layout layout) {
+            return vk::AttachmentDescription({},fmt,vk::SampleCountFlagBits::e1,
+                vk::AttachmentLoadOp::eLoad,vk::AttachmentStoreOp::eStore,
+                vk::AttachmentLoadOp::eDontCare,vk::AttachmentStoreOp::eDontCare,layout,layout);
+        };
+        const std::array attachments{attachment(pixel,Layout::eColorAttachmentOptimal),
+                                     attachment(depth_format,Layout::eDepthStencilAttachmentOptimal)};
+        vk::AttachmentReference color_ref(0,Layout::eColorAttachmentOptimal);
+        vk::AttachmentReference depth_ref(1,Layout::eDepthStencilAttachmentOptimal);
+        vk::SubpassDescription sub;
+        sub.setPipelineBindPoint(vk::PipelineBindPoint::eGraphics).setColorAttachments(color_ref);
+        if(depth) sub.setPDepthStencilAttachment(&depth_ref);
+        vk::RenderPassCreateInfo info;
+        info.setAttachmentCount(depth?2:1).setPAttachments(attachments.data()).setSubpasses(sub);
+        return vr::RenderPass(device,info);
+    }
+    vr::RenderPass& render_pass(bool depth) {
+        if(!depth) return pass;
+        if(!*depth_pass) {
+            const auto features=gpu.getFormatProperties(depth_format).optimalTilingFeatures;
+            if(!(features&vk::FormatFeatureFlagBits::eDepthStencilAttachment))
+                throw std::runtime_error("Vulkan device does not support Z24S8");
+            depth_pass=make_pass(true);
+        }
+        return depth_pass;
     }
     vr::DeviceMemory allocate(vk::MemoryRequirements req,vk::MemoryPropertyFlags flags) {
         auto props=gpu.getMemoryProperties();
@@ -98,21 +122,23 @@ struct Image {
     vr::Image image{nullptr};
     vr::ImageView view{nullptr};
     vk::Extent3D size;
-    Image(Device& d,unsigned w,unsigned h,vk::ImageUsageFlags flags):size(w,h,1) {
-        image=vr::Image(d.device,vk::ImageCreateInfo({},vk::ImageType::e2D,pixel,size,
+    vk::ImageAspectFlags aspects;
+    Image(Device& d,unsigned w,unsigned h,vk::ImageUsageFlags flags,vk::Format format=pixel,
+          vk::ImageAspectFlags view_aspects=color):size(w,h,1),aspects(view_aspects) {
+        image=vr::Image(d.device,vk::ImageCreateInfo({},vk::ImageType::e2D,format,size,
             1,1,vk::SampleCountFlagBits::e1,vk::ImageTiling::eOptimal,flags|Usage::eTransferDst));
         memory=d.allocate(image.getMemoryRequirements(),vk::MemoryPropertyFlagBits::eDeviceLocal);
         image.bindMemory(*memory,0);
         view=vr::ImageView(d.device,vk::ImageViewCreateInfo({},*image,vk::ImageViewType::e2D,
-            pixel,{},vk::ImageSubresourceRange(color,0,1,0,1)));
+            format,{},vk::ImageSubresourceRange(aspects,0,1,0,1)));
     }
     vk::BufferImageCopy region(size_t pos) const {
         return {pos,0,0,vk::ImageSubresourceLayers(color,0,0,1),{},size};
     }
-    void barrier(vr::CommandBuffer& cmd,Layout from,Layout to,Stage src,Stage dst,
+    void barrier(vr::CommandBuffer& cmd,Layout from,Layout to,vk::PipelineStageFlags src,vk::PipelineStageFlags dst,
                  vk::AccessFlags before,vk::AccessFlags after) {
         vk::ImageMemoryBarrier b(before,after,from,to,VK_QUEUE_FAMILY_IGNORED,VK_QUEUE_FAMILY_IGNORED,
-                                 *image,vk::ImageSubresourceRange(color,0,1,0,1));
+                                 *image,vk::ImageSubresourceRange(aspects,0,1,0,1));
         cmd.pipelineBarrier(src,dst,{},{},{},b);
     }
     void upload(vr::CommandBuffer& cmd,vk::Buffer buffer,size_t pos) {
@@ -161,9 +187,9 @@ struct DrawResources {
     vr::DeviceMemory memory{nullptr};
     vr::Buffer buffer{nullptr};
     size_t capacity{};
-    std::optional<Image> color_target,sampled;
+    std::optional<Image> color_target,sampled,depth_target;
     struct Compiled {
-        std::array<uint32_t,7> state;
+        std::array<uint32_t,10> state;
         std::vector<uint32_t> vs,fs;
         vr::Pipeline handle;
     };
@@ -178,6 +204,12 @@ struct DrawResources {
         buffer=std::move(next);
         memory=std::move(allocation);
         capacity=bytes;
+    }
+    Image& zeta(Device& d,unsigned width,unsigned height) {
+        if(!depth_target || depth_target->size.width!=width || depth_target->size.height!=height)
+            depth_target.emplace(d,width,height,Usage::eDepthStencilAttachment|Usage::eTransferSrc,
+                                 depth_format,depth_stencil);
+        return *depth_target;
     }
     Image& image(Device& d,unsigned width,unsigned height,bool texture) {
         auto& slot=texture?sampled:color_target;
@@ -208,9 +240,15 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
         else for(unsigned i=0;i<frame.h;++i)
             copy(frame.rgba.data()+4*((frame.y+i)*frame.width+frame.x),staging+rowBytes*i,rowBytes);
     };
+    const bool depth=!frame.depth.empty();
+    if(depth && (frame.depth.size()!=size_t(frame.w)*frame.h ||
+                 frame.depth_func<0x200 || frame.depth_func>0x207))
+        throw std::runtime_error("invalid GCM depth data or comparison");
     auto& d=backend();
+    auto& pass=d.render_pass(depth);
     auto& dev=d.device;
-    size_t texPos=vertices.size_bytes(),colorPos=texPos+tex.rgba.size(),size=colorPos+clipBytes;
+    const size_t texPos=vertices.size_bytes(),colorPos=texPos+tex.rgba.size();
+    const size_t depthPos=colorPos+clipBytes,size=depthPos+frame.depth.size()*sizeof(uint32_t);
     static thread_local DrawResources resources;
     resources.reserve(d,size);
     auto& buffer=resources.buffer;
@@ -219,12 +257,19 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     std::memcpy(data,vertices.data(),vertices.size_bytes());
     if(!tex.rgba.empty()) std::memcpy(data+texPos,tex.rgba.data(),tex.rgba.size());
     copyClip(data+colorPos,true);
+    if(depth) std::memcpy(data+depthPos,frame.depth.data(),clipBytes);
     memory.unmapMemory();
     auto& target=resources.image(d,frame.width,frame.height,false);
-    vr::Framebuffer fb(dev,vk::FramebufferCreateInfo({},*d.pass,*target.view,frame.width,frame.height,1));
+    auto* zeta=depth?&resources.zeta(d,frame.width,frame.height):nullptr;
+    std::array views{*target.view,zeta?*zeta->view:vk::ImageView{}};
+    vk::FramebufferCreateInfo fb_info;
+    fb_info.setRenderPass(*pass).setWidth(frame.width).setHeight(frame.height).setLayers(1)
+        .setAttachmentCount(depth?2:1).setPAttachments(views.data());
+    vr::Framebuffer fb(dev,fb_info);
     auto& pipelines=resources.compiled;
-    const std::array<uint32_t,7> key{frame.mode,frame.mask,frame.blend,frame.blend?frame.src:0,
-        frame.blend?frame.dst:0,frame.blend?frame.equation:0,shaders.vertex.inputs};
+    const std::array<uint32_t,10> key{frame.mode,frame.mask,frame.blend,frame.blend?frame.src:0,
+        frame.blend?frame.dst:0,frame.blend?frame.equation:0,shaders.vertex.inputs,
+        depth,depth?frame.depth_func:0u,depth&&frame.depth_write};
     auto hit=std::ranges::find_if(pipelines,[&](const auto& item) {
         return item.state==key && item.vs==shaders.vertex.words && item.fs==shaders.fragment.words;
     });
@@ -257,10 +302,19 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
         }
         vk::PipelineColorBlendStateCreateInfo blend;
         blend.setAttachments(state);
+        vk::PipelineDepthStencilStateCreateInfo zstate;
+        if(depth) {
+            constexpr std::array ops{vk::CompareOp::eNever,vk::CompareOp::eLess,vk::CompareOp::eEqual,
+                vk::CompareOp::eLessOrEqual,vk::CompareOp::eGreater,vk::CompareOp::eNotEqual,
+                vk::CompareOp::eGreaterOrEqual,vk::CompareOp::eAlways};
+            zstate.setDepthTestEnable(true).setDepthWriteEnable(frame.depth_write)
+                  .setDepthCompareOp(ops[frame.depth_func-0x200]);
+        }
         vk::GraphicsPipelineCreateInfo info;
         info.setStages(stages).setPVertexInputState(&input).setPInputAssemblyState(&assemble)
             .setPViewportState(&view).setPRasterizationState(&raster).setPMultisampleState(&samples)
-            .setPColorBlendState(&blend).setPDynamicState(&dynamic).setLayout(*d.layout).setRenderPass(*d.pass);
+            .setPColorBlendState(&blend).setPDynamicState(&dynamic).setLayout(*d.layout).setRenderPass(*pass);
+        if(depth) info.setPDepthStencilState(&zstate);
         pipelines.push_front({key,shaders.vertex.words,shaders.fragment.words,vr::Pipeline(dev,d.cache,info)});
         if(pipelines.size()>32) pipelines.pop_back();
     }
@@ -277,6 +331,16 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     cmd.copyBufferToImage(*buffer,*target.image,Layout::eTransferDstOptimal,copyRegion);
     target.barrier(cmd,Layout::eTransferDstOptimal,Layout::eColorAttachmentOptimal,Stage::eTransfer,
         Stage::eColorAttachmentOutput,Access::eTransferWrite,Access::eColorAttachmentRead|Access::eColorAttachmentWrite);
+    auto depthRegion=copyRegion;
+    depthRegion.setBufferOffset(depthPos).setImageSubresource(vk::ImageSubresourceLayers(depth_aspect,0,0,1));
+    if(zeta) {
+        zeta->barrier(cmd,Layout::eUndefined,Layout::eTransferDstOptimal,Stage::eTopOfPipe,
+            Stage::eTransfer,{},Access::eTransferWrite);
+        cmd.copyBufferToImage(*buffer,*zeta->image,Layout::eTransferDstOptimal,depthRegion);
+        zeta->barrier(cmd,Layout::eTransferDstOptimal,Layout::eDepthStencilAttachmentOptimal,
+            Stage::eTransfer,depth_tests,Access::eTransferWrite,
+            Access::eDepthStencilAttachmentRead|Access::eDepthStencilAttachmentWrite);
+    }
     vr::Sampler sampler(nullptr);
     vr::DescriptorPool pool(nullptr);
     vr::DescriptorSets sets(nullptr);
@@ -297,7 +361,7 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
         dev.updateDescriptorSets(write,{});
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,*d.layout,0,*sets[0],{});
     }
-    cmd.beginRenderPass(vk::RenderPassBeginInfo(*d.pass,*fb,clip),vk::SubpassContents::eInline);
+    cmd.beginRenderPass(vk::RenderPassBeginInfo(*pass,*fb,clip),vk::SubpassContents::eInline);
     cmd.setViewport(0,vk::Viewport(0,0,float(frame.width),float(frame.height),0,1));
     cmd.setScissor(0,clip);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,*pipeline);
@@ -308,6 +372,11 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
     target.barrier(cmd,Layout::eColorAttachmentOptimal,Layout::eTransferSrcOptimal,Stage::eColorAttachmentOutput,
         Stage::eTransfer,Access::eColorAttachmentWrite,Access::eTransferRead);
     cmd.copyImageToBuffer(*target.image,Layout::eTransferSrcOptimal,*buffer,copyRegion);
+    if(zeta && frame.depth_write) {
+        zeta->barrier(cmd,Layout::eDepthStencilAttachmentOptimal,Layout::eTransferSrcOptimal,
+            depth_tests,Stage::eTransfer,Access::eDepthStencilAttachmentWrite,Access::eTransferRead);
+        cmd.copyImageToBuffer(*zeta->image,Layout::eTransferSrcOptimal,*buffer,depthRegion);
+    }
     vk::MemoryBarrier visible(Access::eTransferWrite,Access::eHostRead);
     cmd.pipelineBarrier(Stage::eTransfer,Stage::eHost,{},visible,{},{});
     cmd.end();
@@ -319,6 +388,7 @@ void draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> 
         throw std::runtime_error("Vulkan draw did not complete");
     data=static_cast<uint8_t*>(memory.mapMemory(0,size));
     copyClip(data+colorPos,false);
+    if(depth && frame.depth_write) std::memcpy(frame.depth.data(),data+depthPos,clipBytes);
     memory.unmapMemory();
 }
 #ifdef _WIN32

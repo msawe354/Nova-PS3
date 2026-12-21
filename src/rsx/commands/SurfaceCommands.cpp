@@ -3,18 +3,35 @@
 #include "rsx/fifo/FIFOParser.hpp"
 #include <sstream>
 namespace nova::rsx {
+DepthSurface depth_surface(const Context& ctx,unsigned right,unsigned bottom) {
+    const auto format=ctx.registers[0x208/4],dma=ctx.registers[0x198/4];
+    const auto offset=ctx.registers[0x214/4],pitch=ctx.registers[0x22c/4];
+    if(!right || !bottom) throw std::runtime_error("invalid GCM depth target dimensions");
+    const uint64_t end=offset+uint64_t(bottom-1)*pitch+uint64_t(right)*4;
+    if((format&0xffe0)!=0x0140 || (dma && dma!=0xfeed0000))
+        throw std::runtime_error("unsupported GCM depth format or location");
+    if(((offset|pitch)&3) || pitch<right*4 || end>Context::bytes)
+        throw std::runtime_error("invalid GCM depth target");
+    for(const auto& tile:ctx.tiles)
+        if(tile && tile->bound && !tile->location && tile->compression &&
+           tile->offset<end && offset<uint64_t(tile->offset)+tile->size)
+            throw std::runtime_error("unsupported GCM compressed depth target");
+    return {offset,pitch};
+}
 namespace {
 // Linear 32-bit local color attachments. Reject unsupported targets before
-// touching memory, including out-of-bounds rectangles and depth clears.
+// touching memory, including out-of-bounds rectangles.
 void clear(Ppu& p,Context& ctx,uint32_t bits) {
     auto reg=[&](unsigned offset){return ctx.registers[offset/4];};
-    auto mask=color_mask(bits),enable=reg(0x220),color=reg(0x1d90);
+    if(!bits || (bits&~0xf3u)) throw std::runtime_error("unsupported RSX mask");
+    auto mask=(bits&0xf0)?color_mask(bits&0xf0):0u,enable=reg(0x220),color=reg(0x1d90);
     auto channels=reg(0x324);
     mask&=((channels&1)?0xffu:0)|((channels&0x100)?0xff00u:0)|
           ((channels&0x10000)?0xff0000u:0)|((channels&0x1000000)?0xff000000u:0);
-    if(!(enable&15) || !mask) return;
+    if(!mask) enable=0;
+    if(!(enable&15) && !(bits&3)) return;
     auto format=reg(0x208);
-    if((format&0xff00)!=0x100 || ((format&31)!=5 && (format&31)!=8))
+    if((enable&15) && ((format&0xff00)!=0x100 || ((format&31)!=5 && (format&31)!=8)))
         throw std::runtime_error("unsupported GCM color format");
     unsigned x=reg(0x200)&65535,y=reg(0x204)&65535,w=reg(0x200)>>16,h=reg(0x204)>>16;
     auto clip=[](unsigned& pos,unsigned& size,uint32_t scissor) {
@@ -33,6 +50,23 @@ void clear(Ppu& p,Context& ctx,uint32_t bits) {
         if((reg(dma[i]) && reg(dma[i])!=0xfeed0000) || ((offset|pitch)&3) ||
            pitch<(x+w)*4 || uint64_t(offset)+uint64_t(y+h-1)*pitch+4*(x+w)>Context::bytes)
             throw std::runtime_error("unsupported GCM clear target");
+    }
+    if(bits&3) {
+        auto z=depth_surface(ctx,x+w,y+h);
+        uint32_t zmask=((bits&1)?0xffffff00u:0u)|((bits&2)?0xffu:0u),zval=reg(0x1d8c);
+        if constexpr(std::endian::native==std::endian::little) {
+            zmask=std::byteswap(zmask); zval=std::byteswap(zval);
+        }
+        for(unsigned row=y;row<y+h;row++) {
+            auto addr=uint64_t(Context::local)+z.offset+row*z.pitch+x*4;
+            auto* dst=p.memory.data()+p.translate(addr,4*w,MemoryManager::Write);
+            for(unsigned i=0;i<w;++i,dst+=4) {
+                uint32_t old;
+                std::memcpy(&old,dst,4);
+                auto next=(old&~zmask)|(zval&zmask);
+                std::memcpy(dst,&next,4);
+            }
+        }
     }
     // Translate and invalidate reservations once per row. Keep the native
     // representation of both operands in guest byte order for masked clears.
