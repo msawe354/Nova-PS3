@@ -43,6 +43,7 @@ function frameMetrics(warmupSeconds, sampleSeconds) {
             return { status, warmupSeconds, sampleSeconds, flips, drawFlips,
                 guestFlipRateHz: this.covered() ? round(flips / sampleSeconds) : null,
                 drawFlipRateHz: this.covered() ? round(drawFlips / sampleSeconds) : null,
+                drawFlipIntervalCount: this.covered() ? intervals.length : null,
                 drawFlipIntervalP50Ms: this.covered() ? pct(.50) : null,
                 drawFlipIntervalP95Ms: this.covered() ? pct(.95) : null,
                 drawFlipIntervalP99Ms: this.covered() ? pct(.99) : null,

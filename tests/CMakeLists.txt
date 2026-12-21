@@ -92,6 +92,19 @@ nova_test(rsx_pipeline rendering/TestRSXPipeline.cpp)
 nova_test(rsx_batches rendering/TestRSXBatches.cpp)
 option(NOVA_VULKAN_TESTS "Run physical Vulkan device tests" OFF)
 if(NOVA_VULKAN_TESTS)
+    if(NOVA_NODE)
+        add_executable(rsx_guest_fixture rendering/MakeRSXGuestFixture.cpp)
+        target_link_libraries(rsx_guest_fixture PRIVATE nova_core)
+        add_test(NAME rsx_open_fixture COMMAND rsx_guest_fixture)
+        set_tests_properties(rsx_open_fixture PROPERTIES FIXTURES_SETUP open_rsx_guest
+            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+        add_test(NAME rsx_guest_pacing COMMAND "${NOVA_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rendering/TestRSXGuestPacing.cjs"
+            "$<TARGET_FILE:nova>" "${CMAKE_BINARY_DIR}/rsx-paced-fixture.elf"
+            "${CMAKE_BINARY_DIR}/rsx-immediate-fixture.elf" "${PROJECT_SOURCE_DIR}/scripts/measure_frames.cjs")
+        set_tests_properties(rsx_guest_pacing PROPERTIES FIXTURES_REQUIRED open_rsx_guest
+            TIMEOUT 45 RUN_SERIAL TRUE)
+    endif()
     add_test(NAME vulkan_batch_readback COMMAND rsx_batches_tests --gpu)
     set_tests_properties(vulkan_batch_readback PROPERTIES TIMEOUT 60
         ENVIRONMENT "NOVA_FRAME_STATS=1")

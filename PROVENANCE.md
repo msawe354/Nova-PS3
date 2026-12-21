@@ -52,6 +52,18 @@ Syscall tests cover only a single process and thread. FIFO tests exercise
 two method numbers with a synthetic packet, pending hardware validation.
 No existing emulator runtime or source files were used as build inputs.
 
+## Open frame pacing fixture
+
+MakeRSXGuestFixture generates a plain PPC64 ELF with an original 128×72
+triangle scene. It uses the public PSL1GHT
+[GCM declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h),
+[RSX methods](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
+and [FIFO conventions](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
+It reuses NOVA's minimal shader instruction shapes and authors its own
+vertices and colors. No game content, firmware, or other emulator is an input.
+The guest checks the pixels after flip callbacks. Precise flag alternation
+and pacing are tested separately from immediate submission and from game FPS.
+
 ## Native execution and module dispatch
 
 - The Windows x64 backend was implemented for this project. The differential
