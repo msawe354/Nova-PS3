@@ -1,5 +1,6 @@
 #include "hle/HLEModule.hpp"
 #include "filesystem/VFSFileTable.hpp"
+#include "memory/GuestSpan.hpp"
 #include "filesystem/devices/DevBDVD.hpp"
 #include <algorithm>
 #include <chrono>
@@ -271,12 +272,18 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         if(pos>limit || c>limit-pos) return 0x80010023;
         if(c) {
             if(!b) return fault;
-            auto src=p.translate(b,c,MemoryManager::Read);
+            std::optional<GuestSpan<MemoryManager::Read>> src;
+            try {src.emplace(p,b,c);}
+            catch(const std::out_of_range&) {return fault;}
             if(pos+c>f.size) {
                 if(pos+c-f.size>s.files->free_bytes()) return 0x80010023;
                 f.buffer->resize(pos+c);
             }
-            std::memcpy(f.buffer->data()+pos,p.memory.data()+src,c);
+            auto dst=f.buffer->data()+pos;
+            src->read(p,[&](auto chunk) {
+                std::memcpy(dst,chunk.data(),chunk.size());
+                dst+=chunk.size();
+            });
             f.buffer->modified=std::time(nullptr);
             f.pos=pos+c;
         }
@@ -287,14 +294,20 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
     auto n=std::min(c,f.size-std::min(f.size,f.pos));
     if(n) {
         if(!b) return fault;
-        uint64_t offset;
-        try {offset=p.translate(b,n,MemoryManager::Write);}
+        std::optional<GuestSpan<MemoryManager::Write>> dst;
+        try {dst.emplace(p,b,n);}
         catch(const std::out_of_range&) {return fault;}
-        if(f.buffer) std::memcpy(p.memory.data()+offset,f.buffer->data()+f.pos,n);
-        else {
+        if(!f.buffer) {
             f.stream.clear();
-            if(!f.stream.seekg(f.pos).read(reinterpret_cast<char*>(p.memory.data()+offset),n)) return io;
+            if(!f.stream.seekg(f.pos)) return io;
         }
+        auto pos=f.pos;
+        if(!dst->write(p,[&](auto chunk) {
+            if(f.buffer) std::memcpy(chunk.data(),f.buffer->data()+pos,chunk.size());
+            else if(!f.stream.read(reinterpret_cast<char*>(chunk.data()),chunk.size())) return false;
+            pos+=chunk.size();
+            return true;
+        })) return io;
         f.pos+=n;
     }
     result(n);

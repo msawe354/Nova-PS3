@@ -1,5 +1,6 @@
 #include "kernel/LV2Kernel.hpp"
 #include "hle/HLEModule.hpp"
+#include "filesystem/VFSFileTable.hpp"
 int main() {
     nova::Ppu cpu(3*65536);
     cpu.pages.clear();
@@ -101,4 +102,21 @@ int main() {
     s.ls[7295]=0x99;s.ls[7296]=0x88;
     s.transfer(nova::Spu::Dma::Put,guest,boundary-7296,0,16384);
     if(guest.load(boundary-4)!=0x12345699 || guest.load(boundary)!=0x88cdef01) return 32;
+    guest.sysutil.files=std::make_shared<nova::DiscFileTable>();
+    auto& file=guest.sysutil.files->slots[0];
+    file.flags=2;
+    file.buffer=std::make_shared<nova::DiscFileTable::Buffer>();
+    auto io=[&](unsigned nid) {
+        r[3]=3;r[4]=boundary-4;r[5]=8;r[6]=160;
+        nova::resolve_hle("cellFs",nid)(guest);
+        return r[3];
+    };
+    if(io(0xecdcf2ab) || file.pos!=8 || guest.load(164)!=8) return 33;
+    guest.store(boundary-4,0);guest.store(boundary,0);file.pos=0;
+    if(io(0x4d5ff8e2) || guest.load(boundary-4)!=0x12345699 ||
+       guest.load(boundary)!=0x88cdef01) return 34;
+    guest.store(boundary-4,0);file.pos=0;
+    if(invoke(0x4643ba6e,boundary,140) || io(0x4d5ff8e2)!=0x8001000d ||
+       file.pos || guest.load(boundary-4) || io(0xecdcf2ab)!=0x8001000d ||
+       file.pos || file.buffer->at(0)!=0x12) return 35;
 }

@@ -10,7 +10,7 @@
 namespace nova {
 void advance_audio(Ppu&,uint64_t now);
 void stop_motors(Ppu&);
-unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) {
+unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) try {
     struct StopFeedback {Ppu& p; ~StopFeedback(){stop_motors(p);}} feedback{cpu};
     Lv2 kernel;
     JITManager jit;
@@ -114,5 +114,25 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) {
     }
     if(exiting && cpu.pc==return_to_exit && cpu.exit_handlers.empty()) return *exiting;
     throw std::runtime_error("PPU instruction limit");
+} catch(const std::out_of_range& error) {
+    // Report guest execution context without copying guest code or data.
+    std::string detail=std::string(error.what())+" (PPU thread="+std::to_string(cpu.id)+
+        " pc="+std::to_string(cpu.pc);
+    if((cpu.pc&3) || !cpu.pages.allows(cpu.pc,4,MemoryManager::Execute)) detail+=" fetch";
+    else {
+        auto word=cpu.fetch(cpu.pc);
+        auto op=word>>26;
+        detail+=" opcode="+std::to_string(op);
+        auto a=(word>>16)&31;
+        auto base=a?cpu.gpr[a]:0;
+        if(op==31) detail+=" xo="+std::to_string((word>>1)&1023);
+        if((op>=32 && op<=55) || op==58 || op==62) {
+            auto disp=int16_t(op>=58?word&0xfffc:word);
+            auto target=base+disp;
+            detail+=(op==58 || op==46 || (op<56 && !(op&4)))?" read":" write";
+            detail+=" ea="+std::to_string(target);
+        }
+    }
+    throw std::out_of_range(detail+")");
 }
 }
