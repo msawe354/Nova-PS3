@@ -75,6 +75,13 @@ void dispatch(Ppu& p) {
     auto& ctx=p.sysutil;
     while(ctx.dispatch->event_count && !ctx.pending.empty()) {
         auto& event=ctx.pending.front();
+        if(event.direct) {
+            auto reply=event;
+            ctx.pending.pop_front();
+            --ctx.dispatch->event_count;
+            if(!callback(p,reply.direct,reply.status,reply.param)) finish(p,0x8002b102);
+            return;
+        }
         while(event.next<ctx.callbacks.size()) {
             auto cb=ctx.callbacks[event.next++];
             if(!cb.descriptor) continue;
@@ -91,12 +98,9 @@ void poll(Ppu& p) {
     // A nested CheckCallback cannot take ownership of the active guest frame.
     // The outer poll continues with its original event batch on guest return.
     if(ctx.dispatch) {p.gpr[3]=0;return;}
-    auto reply=take_dialog_reply(p);
+    poll_dialog_events(p);
+    if(ctx.process_exit) {p.gpr[3]=0;return;}
     ctx.dispatch.emplace(SysutilContext::CallbackDispatch{p.gpr[1],p.gpr[2],p.lr,p.id,ctx.pending.size()});
-    if(reply) {
-        if(!callback(p,reply->callback,reply->button,reply->data)) finish(p,0x8002b102);
-        return;
-    }
     dispatch(p);
 }
 }

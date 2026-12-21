@@ -12,6 +12,12 @@
 namespace nova {
 namespace {
 constexpr uint32_t invalid=0x8002b301,closed=0x8002b302,busy=0x8002b102;
+constexpr uint32_t draw_begin=0x121,draw_end=0x122;
+constexpr size_t max_events=128;
+void dismiss(Ppu& p,const Dialog& d) {
+    if(d.notified) p.sysutil.pending.push_back({draw_end,0});
+    p.sysutil.dialog.reset();
+}
 bool interactive() {
     auto mode=std::getenv("NOVA_WINDOW");
     return mode && std::string_view(mode)=="1";
@@ -52,11 +58,15 @@ LRESULT CALLBACK dispatch(HWND wnd,UINT msg,WPARAM wp,LPARAM lp) {
 #endif
 uint32_t post(Ppu& p,const std::shared_ptr<Dialog>& d,uint64_t cb,uint64_t data) {
     if(data>UINT32_MAX || (cb && !sysutil_descriptor(p,cb))) return invalid;
+    // Keep capacity for begin, an optional reply, and end before opening.
+    if(p.sysutil.pending.size()>max_events-3) return busy;
 #ifdef _WIN32
     if(!d->text.empty() && wide(d->text).empty()) return invalid;
 #endif
     d->callback=uint32_t(cb);d->data=uint32_t(data);
     if(interactive()) d->present();
+    p.sysutil.pending.push_back({draw_begin,0});
+    d->notified=true;
     p.sysutil.dialog=d;
     if(std::getenv("NOVA_TRACE_DIALOG"))
         std::fprintf(stderr,"dialog opened buttons=%u bars=%u callback=%d\n",d->flags&0x70,d->bars,!!cb);
@@ -90,7 +100,7 @@ uint32_t open_error(Ppu& p) {
 uint32_t control(Ppu& p,uint32_t id) {
     auto& d=p.sysutil.dialog;
     if(!d) return closed;
-    if(id==0x62b0f803) {d.reset();return 0;}
+    if(id==0x62b0f803) {dismiss(p,*d);return 0;}
     if(id==0x20543730) {
         double delay=p.fpr[1];
         if(!std::isfinite(delay) || delay<0 || delay>86400000) return invalid;
@@ -185,16 +195,15 @@ void Dialog::update() {
     }
 #endif
 }
-std::optional<DialogReply> take_dialog_reply(Ppu& p) {
+void poll_dialog_events(Ppu& p) {
     auto d=p.sysutil.dialog;
-    if(!d) return {};
+    if(!d) return;
     d->update();
     if(!d->answer && d->deadline && thread_clock()>=*d->deadline) d->answer=-1;
-    if(!d->answer) return {};
-    p.sysutil.dialog.reset();
+    if(!d->answer) return;
+    if(d->callback) p.sysutil.pending.push_back({uint32_t(*d->answer),d->data,0,d->callback});
+    dismiss(p,*d);
     if(d->exit_on_close) p.sysutil.process_exit=0;
-    if(!d->callback) return {};
-    return DialogReply{d->callback,uint32_t(*d->answer),d->data};
 }
 void content_error_dialog(Ppu& p) {
     auto type=p.gpr[3];
@@ -206,9 +215,7 @@ void content_error_dialog(Ppu& p) {
     bool ru=lang && std::string_view(lang)=="ru";
     d->text=type%100==2?(ru?"Недостаточно места. Требуется ":"Insufficient storage. Required ")+
         std::to_string(uint32_t(p.gpr[4]))+" KiB":(ru?"Повреждены данные игры.":"Game data is damaged.");
-    if(interactive()) d->present();
-    p.sysutil.dialog=d;
-    p.gpr[3]=0;
+    p.gpr[3]=post(p,d,0,0);
 }
 HostCall dialog_function(uint32_t id) {
     switch(id) {

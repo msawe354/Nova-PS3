@@ -390,3 +390,11 @@ including Down/Cross from a real PPU import call, analog axes, pressure
 mode, invalid buffers and lifecycle resets. Host XInput and foreground
 keyboard paths remain the production sources. The test does not read
 a physical controller or validate a commercial game's menu.
+
+The dialog now produces the draw lifecycle events declared in the public
+[sysutil header](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/sysutil.h).
+NOVA's bounded ordering policy is draw begin, optional dialog reply, and
+draw end. The guest integration test opens the dialog through its HLE
+export, rather than preparing the lifecycle notifications in the test.
+Abort pairs the events without delivering a reply. This observed NOVA
+ordering is not an independent comparison with PS3 hardware.
