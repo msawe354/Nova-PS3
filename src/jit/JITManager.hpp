@@ -10,7 +10,8 @@ public:
     JITManager();
     ~JITManager();
     // Returns the exact number of guest instructions executed, or zero for fallback.
-    unsigned run(Ppu& cpu,unsigned remaining);
+    unsigned run(Ppu& cpu,unsigned remaining,unsigned window=32);
     unsigned compiled() const;
+    static bool supported();
 };
 }

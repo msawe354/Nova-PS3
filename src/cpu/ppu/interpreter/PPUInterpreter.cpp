@@ -5,9 +5,8 @@
 #include <atomic>
 
 namespace nova {
-void Ppu::step() {
-        if (pc & 3) throw std::runtime_error("unaligned instruction");
-        const Word op = fetch(pc);
+void Ppu::step() {step_fetched(fetch(pc));}
+void Ppu::step_fetched(Word op) {
         const auto t = (op >> 21) & 31;
         const auto a = (op >> 16) & 31;
         const Address base = a ? gpr[a] : 0;

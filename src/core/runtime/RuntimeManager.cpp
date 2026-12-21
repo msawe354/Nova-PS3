@@ -6,15 +6,26 @@
 #include "storage/trophies/TrophyDatabase.hpp"
 #include "rsx/RSXContext.hpp"
 #include "scheduler/guest/SpursScheduler.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 namespace nova {
 void advance_audio(Ppu&,uint64_t now);
 void stop_motors(Ppu&);
-unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) try {
+unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,RuntimeStats* stats) try {
     struct StopFeedback {Ppu& p; ~StopFeedback(){stop_motors(p);}} feedback{cpu};
     Lv2 kernel;
     JITManager jit;
+    struct ProfileJit {
+        RuntimeStats collected;
+        bool enabled=std::getenv("NOVA_JIT_STATS")!=nullptr;
+        ~ProfileJit() {
+            if(enabled) std::fprintf(stderr,"PPU native instructions: %llu; display checks: %u\n",
+                static_cast<unsigned long long>(collected.compiled_steps),collected.display_polls);
+        }
+    } jit_profile;
+    const auto option=std::getenv("NOVA_JIT");
+    const bool native=JITManager::supported() && (!option || std::string_view(option)!="0");
     const bool trace=std::getenv("NOVA_TRACE")!=nullptr;
     const auto start_budget=budget;
     const bool profile=std::getenv("NOVA_HLE_PROFILE")!=nullptr;
@@ -73,7 +84,11 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) t
         if(cpu.pc==trophy_return_pc) { resume_trophy(cpu); --budget; continue; }
         if(!exiting && cpu.sysutil.gcm.context) {
             if(cpu.pc==rsx::callback_return) {rsx::service_display(cpu,0);--budget;continue;}
-            if(!(budget&511)) rsx::service_display(cpu,thread_clock());
+            if(!(budget&511)) {
+                if(stats) ++stats->display_polls;
+                if(jit_profile.enabled) ++jit_profile.collected.display_polls;
+                rsx::service_display(cpu,thread_clock());
+            }
         }
         if(exiting && cpu.pc==return_to_exit) {
             if(cpu.exit_handlers.empty()) return *exiting;
@@ -88,21 +103,33 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) t
         if(trace && start_budget-budget<180) std::fprintf(stderr,"%x %08x %x %x %x %x %x %x\n",
             unsigned(cpu.pc),cpu.fetch(cpu.pc),unsigned(cpu.gpr[1]),unsigned(cpu.gpr[2]),
             unsigned(cpu.gpr[3]),unsigned(cpu.gpr[4]),unsigned(cpu.gpr[9]),unsigned(cpu.gpr[31]));
-        if(modules && !modules->empty()) {
-            if(modules->invoke(cpu)) {
-                if(cpu.sysutil.process_exit) {
-                    exiting=cpu.sysutil.process_exit;
-                    cpu.sysutil.process_exit.reset();
-                    cpu.pc=return_to_exit;
-                }
-                --budget;
+        if(modules && modules->invoke(cpu)) {
+            if(cpu.sysutil.process_exit) {
+                exiting=cpu.sysutil.process_exit;
+                cpu.sysutil.process_exit.reset();
+                cpu.pc=return_to_exit;
+            }
+            --budget;
+            continue;
+        }
+        if(native && !kernel.raw_limit && cpu.threads.other.empty() && !cpu.sysutil.scheduler &&
+           (!trace || start_budget-budget>=180)) {
+            // Observe audio/video/profile service checkpoints even when a
+            // counted guest loop can run thousands of instructions at once.
+            const unsigned ticks=budget%512?budget%512:512;
+            const bool services=profile || cpu.sysutil.audio.initialized || bool(cpu.sysutil.gcm.context);
+            const auto run_budget=services?std::min(budget,ticks):budget;
+            const auto window=modules?modules->instructions_before_import(cpu.pc,32):32;
+            if(auto n=jit.run(cpu,run_budget,window)) {
+                if(stats) stats->compiled_steps+=n;
+                if(jit_profile.enabled) jit_profile.collected.compiled_steps+=n;
+                budget-=n;
                 continue;
             }
-        } else if(!kernel.raw_limit && cpu.threads.other.empty()) {
-            if(auto n=jit.run(cpu,budget)) { budget-=n; continue; }
         }
         --budget;
-        if(cpu.fetch(cpu.pc)==0x44000002) {
+        const auto instruction=cpu.fetch(cpu.pc);
+        if(instruction==0x44000002) {
             auto status=kernel.dispatch(cpu);
             cpu.pc+=4;
             if(status) {
@@ -112,7 +139,7 @@ unsigned execute(Ppu& cpu,unsigned budget, const HybridModuleManager* modules) t
             }
             continue;
         }
-        cpu.step();
+        cpu.step_fetched(instruction);
     }
     if(exiting && cpu.pc==return_to_exit && cpu.exit_handlers.empty()) return *exiting;
     throw std::runtime_error("PPU instruction limit");
