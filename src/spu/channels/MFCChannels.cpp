@@ -5,8 +5,11 @@
 #include <cstdio>
 namespace nova {
 namespace {
-constexpr unsigned list_event=2;
+constexpr unsigned list_event=2,queue_available_event=8;
 constexpr unsigned queue_slots=16;
+unsigned free_queue_slots(const Spu::Mfc& mfc) {
+    return queue_slots-std::min(queue_slots,unsigned(std::popcount(mfc.stalled_tags)));
+}
 void publish_tag_status(Spu& spu) {
     auto& mfc=spu.mfc;
     if(!mfc.query) return;
@@ -74,7 +77,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         case 21: {
             if(!cpu || mfc.high) throw std::runtime_error("unavailable MFC address space");
             unsigned cmd=value&255;
-            if(std::popcount(mfc.stalled_tags)>=queue_slots) return false;
+            if(!free_queue_slots(mfc)) return false;
             static const bool trace=std::getenv("NOVA_SPU_TRACE")!=nullptr;
             static thread_local unsigned records=0;
             if(trace && records<96) {
@@ -134,9 +137,13 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
             if(value>=32) throw std::runtime_error("invalid MFC list acknowledgment");
             if(!mfc.lists[value]) return true;
             if(!cpu) throw std::runtime_error("unavailable MFC list address space");
+            const bool was_full=!free_queue_slots(mfc);
             if(transfer_list(*this,*cpu,*mfc.lists[value])) {
                 mfc.lists[value].reset();
                 mfc.stalled_tags&=~(1u<<value);
+                // CBEA §9.12.3: latch Qv only on a full -> not-full edge.
+                // Another stall within this list keeps its slot occupied.
+                if(was_full) events|=queue_available_event;
                 publish_tag_status(*this);
             } else notify_list(*this,value);
             return true;
@@ -166,7 +173,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         switch(channel) {
         case 0: data={U32((events&event_mask)!=0)};return true;
         case 8:case 11:case 12:case 13:case 14:case 15: data={1};return true;
-        case 21: data={queue_slots-unsigned(std::popcount(mfc.stalled_tags))};return true;
+        case 21: data={free_queue_slots(mfc)};return true;
         case 23: data={U32(!mfc.status)};return true;
         case 24: data={U32(mfc.status.has_value())};return true;
         case 25: data={U32(mfc.list_status!=0)};return true;

@@ -408,6 +408,13 @@ masked stall event, and reservation invalidation on PUTL.
 NOVA still completes runnable transfers synchronously. It supports up to
 one suspended list per tag, with up to 16 suspended commands overall.
 Conflicting fenced commands behind a stalled list are explicitly rejected.
+The MFC queue-available event follows IBM CBEA
+[§9.12.3](https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf#page=165)
+and the [event masks in the Cell C/C++ extensions](https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/Language_Extensions_for_CBEA_2.5.pdf#page=96).
+TestSpursMfcQueueWake generates an original ELF32 SPU task and submits it via
+[SPURS CreateTask2/JoinTask2](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libspurs/exports.h).
+It checks Qv only when the modeled list queue crosses
+from full to available, together with the tag result and ordered DMA data.
 This does not model host parallel execution, class scheduling, or full MFC
 queue arbitration.
 
