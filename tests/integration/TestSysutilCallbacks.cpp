@@ -51,18 +51,17 @@ int main() try {
     p.gpr[3]=2;p.gpr[4]=UINT32_MAX;reg(p);
     check(p.gpr[3]!=0 && p.sysutil.callbacks[2].descriptor==152,"invalid registration replaced slot");
     p.store(160,cb);p.store(164,300);
-    auto d=std::make_shared<nova::Dialog>();
-    d->callback=160;d->data=30;d->answer=2;
-    p.sysutil.dialog=std::move(d);
-    p.sysutil.pending.push_back({0x121,11});
-    p.sysutil.pending.push_back({0x122,22});
+    std::memcpy(p.memory.data()+175,"Synthetic dialog",17);
+    p.gpr[3]=16;p.gpr[4]=175;p.gpr[5]=160;p.gpr[6]=30;p.gpr[7]=0;
+    nova::resolve_hle("cellSysutil",0x7603d3db)(p);
+    check(!p.gpr[3] && p.sysutil.dialog && p.sysutil.dialog->choose(2),"dialog open or response failed");
     p.pc=64;
     check(nova::execute(p,180,&modules)==42,"guest did not return through callback chain");
     check(!p.sysutil.dialog && p.sysutil.pending.empty() && !p.sysutil.dispatch,
           "completed callback batch was not drained");
     check(p.load(count)==5,"callback duplicated or omitted");
-    const std::array<std::array<unsigned,4>,5> expected={{{2,30,0,300},{0x121,11,10,100},
-      {0x121,11,20,200},{0x122,22,10,100},{0x122,22,20,200}}};
+    const std::array<std::array<unsigned,4>,5> expected={{{0x121,0,10,100},{0x121,0,20,200},
+      {2,30,0,300},{0x122,0,10,100},{0x122,0,20,200}}};
     for(unsigned i=0;i<expected.size();++i) for(unsigned j=0;j<4;++j)
         check(p.load(marks+i*16+4*j)==expected[i][j],"out-of-order callback or wrong guest arguments");
     check(p.load(720)==0 && p.load(724)==0x70001234 && p.gpr[1]==0xf000,

@@ -42,6 +42,16 @@ int main() {
     error(cpu);
     if(r[3] || !d || !d->text.ends_with("0x80010002") || !d->choose(1) ||
        call(poll)!=1 || r[4]!=42 || !finish()) return 11;
+    // Aborting a dialog emits the paired draw event, never its button callback.
+    if(call(open,32,128,256) || cpu.sysutil.pending.size()!=1 ||
+       cpu.sysutil.pending.front().status!=0x121 || call(abort) ||
+       cpu.sysutil.pending.size()!=2 || cpu.sysutil.pending.back().status!=0x122 ||
+       cpu.sysutil.pending.back().direct || call(poll) || !cpu.sysutil.pending.empty()) return 12;
+    // A guest that neglects to poll cannot grow this producer without bound.
+    for(unsigned i=0;i<63;++i)
+        if(call(open,32,128) || call(abort)) return 13;
+    if(!call(open,32,128) || d || cpu.sysutil.pending.size()!=126 || call(poll) ||
+       !cpu.sysutil.pending.empty()) return 14;
     r[3]=102;r[4]=123;
     nova::resolve_hle("cellGame",0xb0a1f8c6)(cpu);
     if(!d || !d->choose(1) || call(poll) || !cpu.sysutil.process_exit) return 9;

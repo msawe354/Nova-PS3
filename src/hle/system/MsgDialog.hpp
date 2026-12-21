@@ -10,7 +10,7 @@ struct Dialog {
     std::string text;
     std::optional<int> answer;
     std::optional<uint64_t> deadline;
-    bool exit_on_close{};
+    bool exit_on_close{},notified{};
     unsigned bars{};
     std::array<unsigned,2> progress{};
     std::array<std::string,2> labels{};
@@ -20,6 +20,5 @@ struct Dialog {
     void present();
     void update();
 };
-struct DialogReply {uint32_t callback,button,data;};
-std::optional<DialogReply> take_dialog_reply(Ppu&);
+void poll_dialog_events(Ppu&);
 }

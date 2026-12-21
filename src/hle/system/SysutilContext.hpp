@@ -66,7 +66,12 @@ struct SysutilContext {
     bool io=false;
     unsigned ports=0;
     struct Slot { uint32_t descriptor{},data{}; };
-    struct Event { uint64_t status,param; unsigned next=0; };
+    struct Event {
+        uint64_t status,param;
+        unsigned next=0;
+        // Nonzero only for one-shot callbacks addressed to a descriptor.
+        uint32_t direct=0;
+    };
     std::array<Slot,4> callbacks{};
     std::deque<Event> pending;
     struct CallbackDispatch {
