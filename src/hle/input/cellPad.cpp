@@ -1,14 +1,25 @@
 #include "hle/HLEModule.hpp"
+#include "hle/input/PadInput.hpp"
+#include <algorithm>
+#include <utility>
 #include <cstdlib>
 #ifdef _WIN32
 #include <windows.h>
 #include <xinput.h>
 #endif
 namespace nova {
+uint8_t pad_axis(int16_t value,bool inverted) {
+    return uint8_t(std::min(255,(32768+(inverted?-int(value):int(value)))>>8));
+}
+void set_pad_sampler(Ppu& p,PadSampler provider) {
+    p.sysutil.pad_sampler=std::move(provider);
+    p.sysutil.pad_connections={};
+    p.sysutil.pad_samples={};
+}
 namespace {
 constexpr uint32_t rumbling=1u<<31;
-struct Pad { unsigned d1=0,d2=0,rx=128,ry=128,lx=128,ly=128,lt=0,rt=0; bool keyboard{}; };
-bool sample(unsigned port,Pad& out) {
+constexpr uint32_t invalid=0x80121102,not_initialized=0x80121104,no_device=0x80121107;
+bool sample_host(unsigned port,PadSample& out) {
 #ifdef _WIN32
     XINPUT_STATE state{};
     if(port>=4 || XInputGetState(port,&state)!=ERROR_SUCCESS) {
@@ -32,41 +43,81 @@ bool sample(unsigned port,Pad& out) {
         return true;
     }
     auto& g=state.Gamepad;
+    out.actuator=true;
     out.lt=g.bLeftTrigger;out.rt=g.bRightTrigger;
     unsigned b=g.wButtons;
     out.d1=((b>>5)&1)|((b>>5)&6)|((b>>1)&8)|((b&1)<<4)|((b&8)<<2)|((b&2)<<5)|((b&4)<<5);
     out.d2=(g.bLeftTrigger>30?1:0)|(g.bRightTrigger>30?2:0)|((b>>6)&12)|
            ((b&0x8000)>>11)|((b&0x2000)>>8)|((b&0x1000)>>6)|((b&0x4000)>>7);
-    out.rx=(g.sThumbRX+32768)>>8; out.ry=(32767-g.sThumbRY)>>8;
-    out.lx=(g.sThumbLX+32768)>>8; out.ly=(32767-g.sThumbLY)>>8;
+    out.rx=pad_axis(g.sThumbRX,false);out.ry=pad_axis(g.sThumbRY,true);
+    out.lx=pad_axis(g.sThumbLX,false);out.ly=pad_axis(g.sThumbLY,true);
     return true;
 #else
     return false;
 #endif
 }
+bool sample(Ppu& p,unsigned port,PadSample& out) {
+    const auto& input=p.sysutil.pad_sampler;
+    const auto connected=input?input(port,out):sample_host(port,out);
+    auto& state=p.sysutil.pad_connections[port];
+    if(connected!=state.connected || (connected && out.keyboard!=state.keyboard)) {
+        state={connected,out.keyboard,true};
+        p.sysutil.pad_samples[port]={};
+    }
+    return connected;
+}
+std::optional<uint64_t> output(Ppu& p,uint64_t ptr,unsigned size) {
+    if(!ptr || (ptr&3)) return {};
+    try {
+        auto phys=p.translate(ptr,size,MemoryManager::Write);
+        if(phys>p.memory.size() || size>p.memory.size()-phys) return {};
+        return phys;
+    } catch(const std::out_of_range&) {return {};}
+}
+unsigned capabilities(const PadSample& pad) {
+    return 0x03|(pad.actuator?0x10:0);
+}
 void info(Ppu& p) {
     auto ptr=p.gpr[3];
     if(!p.sysutil.ports) {p.gpr[3]=0x80121104;return;}
-    auto phys=p.translate(ptr,124,MemoryManager::Write);
-    std::fill_n(p.memory.data()+phys,124,0);
+    auto phys=output(p,ptr,124);
+    if(!phys) {p.gpr[3]=invalid;return;}
+    std::fill_n(p.memory.data()+*phys,124,0);
     unsigned connected=0;
-    Pad pad;
-    for(unsigned i=0;i<p.sysutil.ports;++i) if(sample(i,pad)) {
-        p.store(ptr+12+4*i,1);
-        p.store(ptr+40+4*i,p.sysutil.pad_settings[i]&2);
-        p.store(ptr+68+4*i,pad.keyboard?0x03:0x13);
-        ++connected;
+    for(unsigned i=0;i<p.sysutil.ports;++i) {
+        PadSample pad;
+        const bool present=sample(p,i,pad);
+        auto& state=p.sysutil.pad_connections[i];
+        p.store(ptr+12+4*i,unsigned(present)|(state.changed?2u:0u));
+        state.changed=false;
+        if(present) {
+            p.store(ptr+40+4*i,p.sysutil.pad_settings[i]&2);
+            p.store(ptr+68+4*i,capabilities(pad));
+            ++connected;
+        }
     }
     p.store(ptr,p.sysutil.ports);
     p.store(ptr+4,connected);
     p.gpr[3]=0;
 }
+void capability(Ppu& p) {
+    const auto port=p.gpr[3],dst=p.gpr[4];
+    if(!p.sysutil.ports) {p.gpr[3]=not_initialized;return;}
+    if(port>=p.sysutil.ports) {p.gpr[3]=invalid;return;}
+    PadSample pad;
+    if(!sample(p,port,pad)) {p.gpr[3]=no_device;return;}
+    auto address=output(p,dst,128);
+    if(!address) {p.gpr[3]=invalid;return;}
+    std::fill_n(p.memory.data()+*address,128,0);
+    p.store(dst,capabilities(pad));
+    p.gpr[3]=0;
+}
 void data(Ppu& p) {
     auto port=p.gpr[3],dst=p.gpr[4];
-    if(!p.sysutil.ports) {p.gpr[3]=0x80121104;return;}
-    Pad pad;
-    if(port>=p.sysutil.ports || !sample(port,pad)) {p.gpr[3]=0x80121107;return;}
-    bool pressure=p.sysutil.pad_settings[port]&2;
+    if(!p.sysutil.ports) {p.gpr[3]=not_initialized;return;}
+    PadSample pad;
+    if(port>=p.sysutil.ports || !sample(p,port,pad)) {p.gpr[3]=no_device;return;}
+    const bool pressure=(p.sysutil.pad_settings[port]&2)!=0;
     auto pair=[](unsigned high,unsigned low){return (high<<16)|low;};
     auto buttons=[&](unsigned mask,unsigned a,unsigned b){return pair(mask&a?255:0,mask&b?255:0);};
     std::array<uint32_t,10> values{pressure?0x7au:0x74u,pair(pad.d1,pad.d2),
@@ -76,9 +127,8 @@ void data(Ppu& p) {
         values[6]=buttons(pad.d2,16,32);values[7]=buttons(pad.d2,64,128);
         values[8]=buttons(pad.d2,4,8);values[9]=pair(pad.lt,pad.rt);
     }
-    if(!dst) {p.gpr[3]=0x80121102;return;}
     auto count=pressure?10u:4u;
-    p.translate(dst,4+4*count,MemoryManager::Write);
+    if(!output(p,dst,4+4*count)) {p.gpr[3]=invalid;return;}
     auto& previous=p.sysutil.pad_samples[port];
     if(previous==values) p.store(dst,0);
     else {
@@ -91,16 +141,16 @@ void data(Ppu& p) {
 template<unsigned Id> void configure(Ppu& p) {
     auto port=p.gpr[3],arg=p.gpr[4];
     if(!p.sysutil.ports) {p.gpr[3]=0x80121104;return;}
-    if(port>=p.sysutil.ports || (Id==1 && arg!=0 && arg!=2) || (Id==2 && !arg)) {
+    if(port>=p.sysutil.ports || (Id==1 && arg!=0 && arg!=2) || (Id==2 && !arg) || (Id==3 && arg>1)) {
         p.gpr[3]=0x80121102;return;
     }
-    Pad pad;
-    if(!sample(port,pad)) {p.gpr[3]=0x80121107;return;}
+    PadSample pad;
+    if(!sample(p,port,pad)) {p.gpr[3]=no_device;return;}
     auto& settings=p.sysutil.pad_settings[port];
-    if constexpr(Id==1) settings=(settings&rumbling)|uint32_t(arg);
+    if constexpr(Id==1 || Id==3) settings=(settings&rumbling)|uint32_t(Id==3?arg*2:arg);
     if constexpr(Id==2) {
+        if(!pad.actuator || p.sysutil.pad_sampler) {p.gpr[3]=0x80121108;return;}
 #ifdef _WIN32
-        if(pad.keyboard) {p.gpr[3]=0x80121108;return;}
         auto ptr=p.translate(arg,2,MemoryManager::Read);
         auto small=p.memory[ptr],large=p.memory[ptr+1];
         if(small>1) {p.gpr[3]=0x80121102;return;}
@@ -124,6 +174,7 @@ void stop_motors(Ppu& p) {
 HostCall pad_function(uint32_t id) {
     if(id==0x0d5f2c14) return configure<0>;
     if(id==0x578e3c98) return configure<1>;
+    if(id==0xf83f8182) return configure<3>;
     if(id==0xf65544ee) return configure<2>;
     if(id==0x1cf98800) return [](Ppu& p){
         if(p.sysutil.ports) {p.gpr[3]=0x80121103;return;}
@@ -132,11 +183,12 @@ HostCall pad_function(uint32_t id) {
     };
     if(id==0x4d9b75d5) return [](Ppu& p){
         stop_motors(p);
-        p.sysutil.pad_samples={};p.sysutil.pad_settings={};
+        p.sysutil.pad_samples={};p.sysutil.pad_settings={};p.sysutil.pad_connections={};
         p.gpr[3]=p.sysutil.ports?0:0x80121104;
         p.sysutil.ports=0;
     };
     if(id==0xa703a51d) return info;
+    if(id==0xdbf4c59c) return capability;
     if(id==0x8b72cda1) return data;
     return nullptr;
 }
