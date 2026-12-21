@@ -45,16 +45,36 @@ struct Spu {
     void transfer(Dma cmd, Ppu& cpu, U32 ea, U32 local, U32 size) {
         bool small=size==1 || size==2 || size==4 || size==8;
         if(small && (((ea^local)&15) || (ea&(size-1)))) throw std::out_of_range("invalid short DMA");
-        ea=cpu.translate(ea,size,cmd==Dma::Get?MemoryManager::Read:MemoryManager::Write);
         std::span<std::uint8_t> ram(cpu.memory);
         if (!size || size>16384 || (!small && ((ea|local|size)&15)) ||
-            ea>ram.size() || size>ram.size()-ea ||
+            uint64_t(ea)+size>0x100000000ull ||
             local>ls.size() || size>ls.size()-local)
             throw std::out_of_range("invalid MFC transfer");
-        auto host=ram.subspan(ea,size);
-        auto block=std::span(ls).subspan(local,size);
-        if(cmd==Dma::Get) std::ranges::copy(host,block.begin());
-        else std::ranges::copy(block,host.begin());
+        // LV2 mapper objects start on 64 KiB or 1 MiB boundaries. A
+        // single MFC command may span two unrelated backing allocations.
+        // Validate both before touching LS, RAM or any reservation.
+        auto resolve=[&](U32 address,U32 length) {
+            auto physical=address;
+            if(address>=0x30000000) physical=cpu.vm.physical(address,length,cmd==Dma::Put);
+            else cpu.pages.require(address,length,cmd==Dma::Get?MemoryManager::Read:MemoryManager::Write);
+            if(physical>ram.size() || length>ram.size()-physical)
+                throw std::out_of_range("invalid MFC backing");
+            return physical;
+        };
+        auto copy=[&](U32 physical,U32 offset,U32 length) {
+            auto host=ram.subspan(physical,length);
+            auto block=std::span(ls).subspan(local+offset,length);
+            if(cmd==Dma::Get) std::ranges::copy(host,block.begin());
+            else {
+                cpu.reservations.invalidate(physical,length);
+                std::ranges::copy(block,host.begin());
+            }
+        };
+        auto first=std::min(size,65536u-(ea&65535u));
+        auto head=resolve(ea,first);
+        auto tail=first<size?resolve(ea+first,size-first):0;
+        copy(head,0,first);
+        if(first<size) copy(tail,first,size-first);
     }
 
     U32 word(U32 addr) const {

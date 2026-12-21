@@ -80,4 +80,25 @@ int main() {
     try {guest.store(base+(1<<20),0);return 24;} catch(const std::out_of_range&) {}
     if(invoke(0x4643ba6e,base+(1<<20),136) || invoke(0x409ad939,id) ||
        guest.pages.available()!=before) return 23;
+
+    // Adjacent virtual ranges, reversed physical order. A failed PUT
+    // into the second mapping must leave the first mapping unchanged.
+    auto boundary=base+(1<<20);
+    if(invoke(0xb257540b,1<<20,0x400,132) || invoke(0xb257540b,1<<20,0x400,136)) return 25;
+    auto upper=guest.load(132),lower=guest.load(136);
+    if(invoke(0xdc578057,base,lower,0x40000) || invoke(0xdc578057,boundary,upper,0x80000)) return 26;
+    guest.store(boundary-4,0x12345678);
+    std::fill_n(s.ls.begin(),16384,0x55);
+    try {s.transfer(nova::Spu::Dma::Put,guest,boundary-7296,0,16384);return 27;}
+    catch(const std::out_of_range&) {}
+    if(guest.load(boundary-4)!=0x12345678 || invoke(0x4643ba6e,boundary,140)) return 28;
+    try {s.transfer(nova::Spu::Dma::Get,guest,boundary-7296,0,16384);return 29;}
+    catch(const std::out_of_range&) {}
+    if(s.ls[0]!=0x55 || invoke(0xdc578057,boundary,upper,0x40000)) return 30;
+    guest.store(boundary,0xabcdef01);
+    s.transfer(nova::Spu::Dma::Get,guest,boundary-7296,0,16384);
+    if(s.word(7292)!=0x12345678 || s.word(7296)!=0xabcdef01) return 31;
+    s.ls[7295]=0x99;s.ls[7296]=0x88;
+    s.transfer(nova::Spu::Dma::Put,guest,boundary-7296,0,16384);
+    if(guest.load(boundary-4)!=0x12345699 || guest.load(boundary)!=0x88cdef01) return 32;
 }

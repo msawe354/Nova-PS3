@@ -278,3 +278,9 @@ reached the copyright notice. The test observed 938 completed graphics
   used to change flag modes or implement the scheduling policy.
   The policy is a Nova scheduling heuristic tested with synthetic tasks.
   The mutex checks follow Nova's own thread IDs and object layout.
+- The [public import table](https://www.psdevwiki.com/ps3/VSH_Imports)
+  identifies cellSpursBarrierInitialize. Its shared header is experimental.
+  TestSpursExecution checks visibility through MFC, alignment, bounds and
+  invalid ownership. This does not establish full barrier ABI compatibility.
+  TestVirtualMemory exercises split DMA with synthetic reversed mappings,
+  gaps and a read-only second mapping.

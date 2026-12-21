@@ -3,6 +3,31 @@
 namespace nova {
 namespace {
 constexpr uint32_t invalid=0x80410902,alignment=0x80410910,nullptr_error=0x80410911;
+uint32_t initialize_barrier(Ppu& p) {
+    const auto set=p.gpr[3],barrier=p.gpr[4],count=p.gpr[5];
+    if(!set || !barrier) return nullptr_error;
+    if((set|barrier)&127) return alignment;
+    if(set>UINT32_MAX || barrier>UINT32_MAX || !count || count>128) return invalid;
+    auto& scheduler=p.sysutil.scheduler;
+    if(!scheduler) return 0x8041090f;
+    bool found=false;
+    for(auto& [base,group]:scheduler->groups) {
+        if((barrier>=base && barrier<base+4096ull) || group.tasksets.contains(barrier) ||
+           group.queues.contains(barrier) || group.events.contains(barrier)) return invalid;
+        if(auto owner=group.tasksets.find(set);owner!=group.tasksets.end()) {
+            if(owner->second.shutdown) return 0x8041090f;
+            found=true;
+        }
+    }
+    if(!found) return invalid;
+    // Experimental shared BE header. SPU atomic DMA must see the same
+    // counters as the PPU. Keep waiter bitmaps in the reservation line.
+    auto dst=p.translate(barrier,128,MemoryManager::Write);
+    std::fill_n(p.memory.data()+dst,128,0);
+    p.store(barrier,(count<<16)|count);
+    p.store(barrier+12,set);
+    return 0;
+}
 // Experimental prefix for revision zero. Keep guest pointers and counters big endian.
 uint32_t init_attr(Ppu& p) {
     auto addr=p.gpr[3];
@@ -79,6 +104,7 @@ uint32_t create(Ppu& p,uint32_t revision) {
 }
 }
 HostCall taskset_function(uint32_t nid) {
+    if(nid==0x7fdf4fef) return [](Ppu& p){p.gpr[3]=initialize_barrier(p);};
     extern HostCall task_execution_function(uint32_t);
     if(auto fn=task_execution_function(nid)) return fn;
     if(nid==0x1ebcf459) return [](Ppu& p){

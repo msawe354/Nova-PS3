@@ -18,6 +18,16 @@ int main() {
         return p.gpr[3];
     };
     constexpr unsigned elf=16384,ts=8192,create=0xe14ca62d,join=0xa7a94892,poll=0x838fa4f0;
+    constexpr unsigned init=0x7fdf4fef,barrier=12288;
+    p.store(barrier,0x12345678);
+    if(call(init,ts,0,2)!=0x80410911 || call(init,ts,barrier+1,2)!=0x80410910 ||
+       !call(init,ts,barrier,0) || !call(init,ts,barrier,129) || !call(init,ts,ts,2) ||
+       !call(init,ts+128,barrier,2) || p.load(barrier)!=0x12345678) return 19;
+    p.store(barrier+124,0xffffffff);p.store(barrier+128,7);
+    if(call(init,ts,barrier,2)) return 20;
+    auto& spu=group.workers.front().spu;
+    spu.transfer(nova::Spu::Dma::Get,p,barrier,0,128);
+    if(spu.word(0)!=0x20002 || spu.word(12)!=ts || spu.word(124) || p.load(barrier+128)!=7) return 21;
     p.store(elf,0x7f454c46);p.store(elf+4,0x01020100);p.store(elf+16,0x00020017);
     p.store(elf+20,1);p.store(elf+24,0x3000);p.store(elf+28,52);
     p.store(elf+40,0x00340020);p.store(elf+44,0x10000);
