@@ -52,6 +52,17 @@ Syscall tests cover only a single process and thread. FIFO tests exercise
 two method numbers with a synthetic packet, pending hardware validation.
 No existing emulator runtime or source files were used as build inputs.
 
+## Exact linear texture reuse
+
+The texture method fields follow PSL1GHT's [NV40 declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h).
+NOVA compares visible guest bytes after translating the current mappings;
+there is no page-generation heuristic or hash. Sampled images are reused
+only for the same immutable decoded snapshot after the previous Vulkan
+[submission has finished](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForFences.html).
+The memo holds one linear texture per context, up to 16 MiB of texels.
+The original synthetic test checks CPU writes, RSX clear, inline writes,
+render-to-texture, remap, and changed IO backing before the next draw.
+
 ## Open frame pacing fixture
 
 MakeRSXGuestFixture generates a plain PPC64 ELF with an original 128×72

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "scheduler/guest/GuestThread.hpp"
 #include "rsx/shaders/vertex/VertexProgram.hpp"
+#include "rsx/TextureData.hpp"
 #include <optional>
 #include <vector>
 namespace nova::rsx {
@@ -38,6 +39,10 @@ struct Context {
     std::vector<uint8_t> scanout;
     std::array<uint32_t,2048> registers{};
     VertexProgram vertex;
+    // One bounded, exactly revalidated texture per guest context.
+    std::optional<TextureMemo> texture_memo;
+    TextureWork texture_work;
+    bool texture_reuse=true; // The synthetic baseline can bypass reuse.
     using InlineVertex=std::array<std::array<float,4>,16>;
     std::vector<uint32_t> inline_words;
     // One primitive spans every FIFO packet between BEGIN and END.

@@ -132,8 +132,8 @@ void surface_method(Ppu& p,Context& ctx,uint32_t method,uint32_t value) {
         append_vertex_batch(p,ctx,method,value);
         return;
     case 0x1710:case 0x1714:case 0x1718:case 0x1fd8:
-        // Vertex and image reads go directly to guest memory. There is
-        // no retained host copy or asynchronous work to invalidate.
+        // The synchronous renderer revalidates image inputs against guest
+        // memory before drawing; these hints need not carry coherence.
         return;
     case 0x181c:case 0x1820:case 0x1828:case 0x182c:case 0x1830:
     case 0x1fc0:case 0x1ff8:
