@@ -32,7 +32,8 @@ struct GuestScheduler {
     std::map<uint32_t,ThreadState> other;
     uint32_t serial=1,slice{};
     bool reschedule{};
-    void schedule(Ppu&,unsigned* budget=nullptr);
+    // True when host blocking or an expired guest timer made device time observable.
+    bool schedule(Ppu&,unsigned* budget=nullptr);
     void finish(Ppu&);
     void create(Ppu&);
     void join(Ppu&);

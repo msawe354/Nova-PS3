@@ -61,8 +61,12 @@ triangle scene. It uses the public PSL1GHT
 and [FIFO conventions](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
 It reuses NOVA's minimal shader instruction shapes and authors its own
 vertices and colors. No game content, firmware, or other emulator is an input.
-The guest checks the pixels after flip callbacks. Precise flag alternation
-and pacing are tested separately from immediate submission and from game FPS.
+The guest checks pixels and callback counts after flips. Its cooperative
+variant waits through the [PSL1GHT timer ABI](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/include/sys/systime.h)
+without an instruction-counted spin. The padded control uses the same
+scene and a spin; the immediate control does not model VSYNC pacing.
+TestRSXSleepPoll checks VBlank boundaries and callback delivery separately
+from host timing or game FPS.
 
 ## Native execution and module dispatch
 

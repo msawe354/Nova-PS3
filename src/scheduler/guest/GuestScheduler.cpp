@@ -57,8 +57,9 @@ void GuestScheduler::join(Ppu& p) {
     it->second.joinable=false;
     reschedule=true;
 }
-void GuestScheduler::schedule(Ppu& p,unsigned* budget) {
+bool GuestScheduler::schedule(Ppu& p,unsigned* budget) {
     reschedule=false;slice=0;
+    bool elapsed_wait=false;
     auto last=p.id;
     if(!p.ended || p.joinable || std::ranges::any_of(other,[&](auto& x){return x.second.joining==last;}))
         other[last]=static_cast<ThreadState&>(p);
@@ -93,6 +94,7 @@ void GuestScheduler::schedule(Ppu& p,unsigned* budget) {
             if(t.deadline && !t.condition && !t.mutex) {
                 if(now<t.deadline) {wake=std::min(wake,t.deadline);continue;}
                 t.deadline=0;
+                elapsed_wait=true;
             }
             if(t.deadline && now>=t.deadline) {
                 if(!t.condition) t.mutex=0;
@@ -126,7 +128,7 @@ void GuestScheduler::schedule(Ppu& p,unsigned* budget) {
                 p.store(p.mutex,p.id);p.store(p.mutex+12,p.depth);
                 p.mutex=p.depth=0;p.deadline=0;
             }
-            return;
+            return elapsed_wait;
         }
         if(waiting_for_spu && p.sysutil.scheduler->active && budget) {
             if(*budget<=1) throw std::runtime_error("SPURS event wait exhausted instruction budget");
@@ -138,6 +140,7 @@ void GuestScheduler::schedule(Ppu& p,unsigned* budget) {
         if(wake<=now) continue;
         if(wake-now>1000000) throw std::runtime_error("guest wait exceeds scheduler time slice");
         std::this_thread::sleep_for(std::chrono::microseconds(wake-now));
+        elapsed_wait=true;
     }
 }
 }

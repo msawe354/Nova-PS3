@@ -34,11 +34,12 @@ unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,Run
     std::optional<unsigned> exiting;
     constexpr uint64_t return_to_exit=0xfffffffc;
     while(budget) {
+        bool elapsed_wait=false;
         if(!exiting) {
             if(cpu.pc==ThreadState::return_pc && !cpu.ended) cpu.threads.finish(cpu);
             if(cpu.ended && cpu.threads.other.empty()) return unsigned(cpu.exit_code);
             if(cpu.threads.reschedule || (!cpu.threads.other.empty() && ++cpu.threads.slice>=256))
-                cpu.threads.schedule(cpu,&budget);
+                elapsed_wait=cpu.threads.schedule(cpu,&budget);
         }
         if(cpu.sysutil.scheduler) cpu.sysutil.scheduler->tick(&cpu,32);
         if(profile && !(budget&1023)) {
@@ -84,7 +85,9 @@ unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,Run
         if(cpu.pc==trophy_return_pc) { resume_trophy(cpu); --budget; continue; }
         if(!exiting && cpu.sysutil.gcm.context) {
             if(cpu.pc==rsx::callback_return) {rsx::service_display(cpu,0);--budget;continue;}
-            if(!(budget&511)) {
+            // Guest time can advance while the PPU is asleep without retiring
+            // instructions. Coalesce with the ordinary instruction checkpoint.
+            if(elapsed_wait || !(budget&511)) {
                 if(stats) ++stats->display_polls;
                 if(jit_profile.enabled) ++jit_profile.collected.display_polls;
                 rsx::service_display(cpu,thread_clock());

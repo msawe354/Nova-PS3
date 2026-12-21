@@ -12,7 +12,10 @@ constexpr unsigned color_background=0xff102030,red=0xffff0000,green=0xff00ff00;
 constexpr unsigned entry=0x100,fail=0x700,callback=0x800,done=0x900,desc=0x904,
     config=0x910,fp_seed=0x940,callback_desc=0x980,put_table=0x2000;
 
-void make_guest(const char* file,bool paced) {
+enum class Cadence { Cooperative, Padded, Immediate };
+
+void make_guest(const char* file,Cadence cadence) {
+    const bool paced=cadence!=Cadence::Immediate;
     constexpr unsigned proc=0xb00,imports=0xb40,module_stub=0xd00,gcm_stubs=0xd10;
     constexpr std::array gcm_ids={0x15bae46bu,0x4ae8d215u,0xa53d12aeu,0xa547addeu,
                                   0xa41ef7e8u,0xe315a0b2u};
@@ -89,6 +92,7 @@ void make_guest(const char* file,bool paced) {
     const auto andi=[&](unsigned s,unsigned d,unsigned mask) {emit(0x70000000|(s<<21)|(d<<16)|mask);};
     const auto cmpi=[&](unsigned a,unsigned value) {emit(0x2c000000|(a<<16)|value);};
     const auto cmp=[&](unsigned a,unsigned b) {emit(0x7c000000|(a<<16)|(b<<11));};
+    const auto mftb=[&](unsigned reg) {emit(0x7c0002e6|(reg<<21)|(12<<16)|(8<<11));};
     const auto jump=[&](unsigned dest,bool link=false) {emit(0x48000000|((dest-pc)&0x03fffffc)|link);};
     const auto branch=[&](uint32_t opcode,unsigned dest) {emit(opcode|((dest-pc)&0xfffc));};
     const auto hole=[&](uint32_t opcode) {auto at=pc;emit(opcode);return at;};
@@ -108,6 +112,7 @@ void make_guest(const char* file,bool paced) {
     for(unsigned i=0;i<fp.size();++i) {lwz(8,0,fp_seed+4*i);stw(8,24,4*i);}
 
     li(25,0);li(22,put_table);u32(27,color_background);
+    if(paced) u32(17,318800); // 4 ms at 79.8 MHz, with 5 us clock-quantization tolerance.
     const auto frame=pc;
     andi(25,8,1);
     const auto no_draw=hole(0x40820000);
@@ -124,11 +129,19 @@ void make_guest(const char* file,bool paced) {
     const auto wait=pc;
     lwz(9,0,done);cmpi(9,0);
     const auto finished=hole(0x40820000);
-    if(paced) {li(3,4000);syscall(141);}
-    li(8,512);emit(0x7d0903a6); // mtctr r8
-    branch(0x42000000,pc);       // bdnz self: one full runtime poll interval
+    if(paced) {
+        li(30,19);mftb(14);li(3,4000);syscall(141);ok();mftb(15);
+        emit(0x7dee7850); // subf r15,r14,r15
+        emit(0x7c2f8800); // cmpd r15,r17
+        branch(0x41800000,fail); // blt: the timer returned early or time moved backwards
+    }
+    if(cadence!=Cadence::Cooperative) {
+        li(8,512);emit(0x7d0903a6); // mtctr r8
+        branch(0x42000000,pc);       // bdnz self: one full runtime poll interval
+    }
     jump(wait);
     patch(finished,pc);
+    li(30,20);lwz(9,0,done);cmpi(9,1);branch(0x40820000,fail);
     // Distinct pixels prove the RSX draw reached memory; a flip-only round
     // must retain the previous color and the clear color outside the triangle.
     li(30,17);lwz(8,23,(height/2)*pitch+4*(width/2));cmp(8,26);branch(0x40820000,fail);
@@ -137,7 +150,7 @@ void make_guest(const char* file,bool paced) {
     li(3,42);syscall(3);
     if(pc>=fail) throw std::runtime_error("guest code overlaps its failure handler");
     pc=fail;emit(0x7fc3f378);syscall(3); // mr r3,r30
-    pc=callback;li(8,1);stw(8,0,done);emit(0x4e800020);
+    pc=callback;lwz(8,0,done);addi(8,8,1);stw(8,0,done);emit(0x4e800020);
     image.store(callback_desc,callback);
 
     std::ofstream out(file,std::ios::binary);
@@ -146,7 +159,8 @@ void make_guest(const char* file,bool paced) {
 }
 }
 int main() try {
-    make_guest("rsx-paced-fixture.elf",true);
-    make_guest("rsx-immediate-fixture.elf",false);
+    make_guest("rsx-paced-fixture.elf",Cadence::Cooperative);
+    make_guest("rsx-padded-fixture.elf",Cadence::Padded);
+    make_guest("rsx-immediate-fixture.elf",Cadence::Immediate);
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
