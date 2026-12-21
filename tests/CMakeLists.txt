@@ -60,6 +60,7 @@ set_tests_properties(check_missing PROPERTIES FIXTURES_REQUIRED module_images
 nova_test(import_checks integration/TestImportChecks.cpp)
 nova_test(virtual_memory unit/memory/TestVirtualMemory.cpp)
 nova_test(startup unit/kernel/TestStartup.cpp)
+nova_test(pad unit/input/TestPad.cpp)
 nova_test(audio unit/audio/TestPorts.cpp)
 nova_test(savedata integration/TestSaveData.cpp)
 nova_test(spu_channels unit/spu/TestSPUChannels.cpp)

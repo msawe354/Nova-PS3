@@ -376,3 +376,17 @@ commands and reads back color plus the two guest Z24S8 fields after
 masked replacement, stencil fail, depth fail and an odd-size scissor.
 Only single-sided testing is implemented; two-sided stencil, MSAA and
 compressed depth surfaces remain unsupported.
+
+## Controller reconnect reporting
+
+Controller bit fields and packet layout follow the
+[PSL1GHT pad header](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/io/pad.h)
+and [function export table](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libio/exports.h).
+NOVA reports one assignment-change notification per observed connection
+transition. An observed reconnect invalidates the previous packet, even
+when the connected sample matches the pre-disconnect state. TestPad feeds
+its own controller states through the normal guest reporting code,
+including Down/Cross from a real PPU import call, analog axes, pressure
+mode, invalid buffers and lifecycle resets. Host XInput and foreground
+keyboard paths remain the production sources. The test does not read
+a physical controller or validate a commercial game's menu.

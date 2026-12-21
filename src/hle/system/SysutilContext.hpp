@@ -1,6 +1,7 @@
 #pragma once
 #include "rsx/RSXMemory.hpp"
 #include "loader/sfo/SFOMetadata.hpp"
+#include "hle/input/PadInput.hpp"
 #include <array>
 #include <cstdint>
 #include <cstddef>
@@ -33,6 +34,9 @@ struct SysutilContext {
     std::shared_ptr<SaveSession> saves;
     std::optional<unsigned> process_exit;
     struct Display { uint8_t resolution=2,format=0,aspect=2; uint32_t pitch=5120; } display;
+    PadSampler pad_sampler;
+    struct PadConnection {bool connected{},keyboard{},changed{};};
+    std::array<PadConnection,7> pad_connections{};
     std::array<uint32_t,7> pad_settings{};
     std::array<std::array<uint32_t,10>,7> pad_samples{};
     bool modules_initialized{};
