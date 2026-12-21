@@ -13,6 +13,12 @@ template<MemoryManager::Access access> class GuestSpan {
     struct Part { uint32_t physical,size; };
     std::vector<Part> parts;
 public:
+    static bool valid(const Ppu& p,uint64_t addr,uint64_t bytes) {
+        if(!addr || !bytes) return false;
+        if(addr<0x30000000) return p.pages.allows(addr,bytes,access);
+        try { GuestSpan checked(p,addr,bytes); return true; }
+        catch(const std::out_of_range&) { return false; }
+    }
     GuestSpan(const Ppu& p,uint64_t addr,uint64_t bytes) {
         if(!addr || addr>UINT32_MAX || bytes>0x100000000ull-addr)
             throw std::out_of_range("invalid guest buffer");

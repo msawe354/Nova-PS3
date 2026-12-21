@@ -115,8 +115,17 @@ int main() {
     guest.store(boundary-4,0);guest.store(boundary,0);file.pos=0;
     if(io(0x4d5ff8e2) || guest.load(boundary-4)!=0x12345699 ||
        guest.load(boundary)!=0x88cdef01) return 34;
+    guest.sysutil.np.loaded=true;
+    auto np=[&](unsigned nid,uint32_t a,uint32_t b=0){
+        r[3]=a;r[4]=b;
+        nova::resolve_hle("sceNp",nid)(guest);
+        return r[3];
+    };
+    if(np(0xbd28fdbf,16384,boundary-8192) || np(0xa7bff757,boundary+16) ||
+       guest.load(boundary+16)!=UINT32_MAX || np(0x4885aa18,0)) return 36;
     guest.store(boundary-4,0);file.pos=0;
     if(invoke(0x4643ba6e,boundary,140) || io(0x4d5ff8e2)!=0x8001000d ||
        file.pos || guest.load(boundary-4) || io(0xecdcf2ab)!=0x8001000d ||
        file.pos || file.buffer->at(0)!=0x12) return 35;
+    if(np(0xbd28fdbf,16384,boundary-8192)!=0x8002aa03 || guest.sysutil.np.pool) return 37;
 }

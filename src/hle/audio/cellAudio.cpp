@@ -1,4 +1,5 @@
 #include "hle/HLEModule.hpp"
+#include "memory/GuestSpan.hpp"
 #include <algorithm>
 #include "audio/AudioSink.hpp"
 #include <cmath>
@@ -69,8 +70,8 @@ constexpr uint32_t already=0x80310701, failed=0x80310702, invalid=0x80310703,
 
 uint32_t open_port(Ppu& p) {
     const auto param=p.gpr[3],out=p.gpr[4];
-    if(!param || !out || !p.pages.allows(param,28,MemoryManager::Read) ||
-       !p.pages.allows(out,4,MemoryManager::Write)) return invalid;
+    if(((param|out)&3) || !GuestSpan<MemoryManager::Read>::valid(p,param,28) ||
+       !GuestSpan<MemoryManager::Write>::valid(p,out,4)) return invalid;
     auto read64=[&](unsigned offset) {
         return (uint64_t(p.load(param+offset))<<32)|p.load(param+offset+4);
     };
@@ -131,7 +132,7 @@ uint32_t dispatch(Ppu& p,uint32_t id) {
         return 0;
     }
     auto dst=p.gpr[4];
-    if(!dst || !p.pages.allows(dst,32,MemoryManager::Write)) return invalid;
+    if((dst&3) || !GuestSpan<MemoryManager::Write>::valid(p,dst,32)) return invalid;
     p.store(dst,port.base);
     p.store(dst+4,port.started?2:1);
     p.store(dst+8,0); p.store(dst+12,port.channels);

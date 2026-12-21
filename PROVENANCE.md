@@ -284,3 +284,7 @@ reached the copyright notice. The test observed 938 completed graphics
   invalid ownership. This does not establish full barrier ABI compatibility.
   TestVirtualMemory exercises split DMA with synthetic reversed mappings,
   gaps and a read-only second mapping.
+- Save list and fixed callbacks follow the public [PSL1GHT save interface](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysutil/save.h)
+  and the [export list](https://www.psdevwiki.com/ps3/Ps3.xml).
+  The list tests supply a deterministic host picker with synthetic slots.
+  The Windows picker asks the user before deleting any session record.
