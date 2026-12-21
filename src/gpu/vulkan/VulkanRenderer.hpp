@@ -16,6 +16,11 @@ struct Frame {
     std::vector<uint32_t> depth;
     uint32_t depth_func{};
     bool depth_write{};
+    struct Stencil {
+        uint32_t func,ref,read_mask,write_mask,fail,depth_fail,pass;
+    };
+    std::optional<Stencil> stencil;
+    std::vector<uint8_t> stencil_values;
 };
 void draw_vulkan(const Pipeline&,std::span<const Context::InlineVertex>,const Texture&,Frame&);
 #ifdef _WIN32

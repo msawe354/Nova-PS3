@@ -133,6 +133,35 @@ struct Scene {
         check(p.load(Context::local+(4*8+3)*4)==0xffff0000 && p.load(z(3,4))==after,
               "depth write without depth test or stale depth pipeline");
     }
+    void stencil_draw() {
+        geometry();depth_setup();
+        packet({0x41d8c,0xcccccca0,0x41d94,3,
+                0x40328,1,0x4032c,0x0f,0xc0330,0x207,0xa5,0xff,0xc033c,0x1e00,0x1e00,0x1e01});
+        zdraw(0.5f,4);
+        check(p.load(Context::local)==0xffff0000 && p.load(z(3,4))==0xcccccca5,
+              "masked stencil replacement or disabled depth test failed");
+        packet({0x4032c,0,0xc0330,0x202,0xb5,0x0f});
+        zdraw(0.75f,2);
+        check(p.load(Context::local)==0xff00ff00 && p.load(z(3,4))==0xcccccca5,
+              "compare mask or read-only stencil changed guest memory");
+        packet({0x4032c,0x0f,0x40334,0x06,0x4033c,0x1e02});
+        zdraw(0.25f,1);
+        check(p.load(Context::local)==0xff00ff00 && p.load(z(3,4))==0xcccccca6,
+              "stencil fail did not block color and apply increment");
+        packet({0xc0a6c,0x201,1,1,0x40330,0x207,0x40340,0x150a});
+        zdraw(0.875f,1);
+        check(p.load(Context::local)==0xff00ff00 && p.load(z(3,4))==0xcccccca9,
+              "depth fail did not trigger stencil operation or preserved color");
+        // Odd-sized scissor makes the stencil transfer 6 bytes, while the
+        // depth plane holds six independent four-byte values.
+        packet({0x808c0,(3u<<16)|2,(2u<<16)|3,0x4032c,0xff,0x40334,0x70});
+        zdraw(0.25f,1);
+        auto inside=p.load(z(2,3));
+        check(p.load(Context::local+(3*8+2)*4)==0xff0000ff &&
+              ((inside>>8)==0x400000 || (inside>>8)==0x3fffff) && (inside&255)==0x70 &&
+              p.load(z(1,3))==0xcccccca9 && p.load(Context::local)==0xff00ff00,
+              "scissored color/depth/stencil readback failed");
+    }
     void draws() {
         geometry();
         // Split a triangle across packets; no packet contains a whole one.
@@ -168,6 +197,7 @@ int main(int argc,char**) try {
     if(argc>1) {
         Scene{}.draws();
         Scene{}.depth_draw();
+        Scene{}.stencil_draw();
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
