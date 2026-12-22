@@ -9,6 +9,14 @@ using U32=Spu::U32;
 uint8_t byte(const Quad& q,unsigned index) {
     return uint8_t(q[index/4]>>(24-8*(index%4)));
 }
+// IBM SPU ISA 9.1: exponent zero denotes zero regardless of sign and
+// fraction; exponent 255 denotes a finite extended-range normal. Order
+// the encodings without passing them through an IEEE host float.
+U32 float_order_key(U32 raw,bool magnitude_only) {
+    const U32 mag=raw&0x7fffffffu;
+    if(mag<0x00800000u) return 0x80000000u;
+    return !magnitude_only && (raw>>31)?~raw:mag|0x80000000u;
+}
 template<class F> Quad bytes(F fn) {
     Quad q{};
     for(unsigned i=0;i<16;++i) q[i/4]=(q[i/4]<<8)|uint8_t(fn(i));
@@ -201,6 +209,13 @@ void Spu::step(Ppu* cpu) {
                     result|=U32(uint16_t(out))<<shift;
                 }
                 dst[i]=result;
+            }
+        } else if(code==0x3c2 || code==0x3ca || code==0x2c2 || code==0x2ca) {
+            // fceq, fcmeq, fcgt, fcmgt. Comparisons raise no FPSCR flags.
+            bool magnitude=code&8, equal=code&0x100;
+            for(unsigned i=0;i<4;++i) {
+                auto a=float_order_key(src[i],magnitude),b=float_order_key(rhs[i],magnitude);
+                dst[i]=(equal?a==b:a>b)?UINT32_MAX:0;
             }
         } else if(code==0x1f0) {
             dst={src[0]|src[1]|src[2]|src[3],0,0,0};
