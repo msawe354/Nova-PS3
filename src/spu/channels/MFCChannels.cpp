@@ -7,16 +7,19 @@
 namespace nova {
 namespace {
 constexpr unsigned tag_event=1,list_event=2,queue_available_event=8;
-constexpr unsigned queue_slots=16;
+constexpr unsigned queue_slots=16, global_barrier=0xc0;
+bool tag_sync(unsigned cmd) {return cmd==0xc8 || cmd==0xcc;} // MFCEIEIO / MFCSYNC
 bool signal_command(unsigned cmd) {return cmd>=0xa0 && cmd<=0xa2;}
 unsigned free_queue_slots(const Spu::Mfc& mfc) {
-    return queue_slots-std::min(queue_slots,unsigned(std::popcount(mfc.stalled_tags)+mfc.deferred.size()));
+    return queue_slots-std::min(queue_slots,unsigned(std::popcount(mfc.stalled_tags)+mfc.deferred.size()+mfc.barrier_queue.size()));
 }
 void publish_tag_status(Spu& spu) {
     auto& mfc=spu.mfc;
     if(!mfc.query) return;
     auto [mask,condition]=*mfc.query;
-    const auto ready=mask&~mfc.stalled_tags;
+    auto pending=mfc.stalled_tags; // tag-local deferrals always have an active list
+    for(auto& d:mfc.barrier_queue) pending|=1u<<d.tag;
+    const auto ready=mask&~pending;
     if(condition==1 && !ready) return;
     if(condition==2 && ready!=mask) return;
     mfc.status=ready;
@@ -50,6 +53,7 @@ bool transfer_list(Spu& spu,Ppu& p,Spu::Mfc::List& list) {
 // Start one captured data descriptor. The command registers are free for
 // subsequent guest writes as soon as WrCmd accepts the descriptor.
 void start_dma(Spu& spu,Ppu& p,const Spu::Mfc::Descriptor& d) {
+    if(tag_sync(d.cmd)) return; // older operations are visible in our synchronous memory model
     if(signal_command(d.cmd)) {
         // PSL1GHT's managed SPE aperture is relative to the issuer's group,
         // never a process-global worker index. Only SNR1/SNR2 are writable.
@@ -75,6 +79,36 @@ void start_dma(Spu& spu,Ppu& p,const Spu::Mfc::Descriptor& d) {
         spu.mfc.lists[d.tag]=list;
         spu.mfc.stalled_tags|=1u<<d.tag;
         notify_list(spu,d.tag);
+    }
+}
+void run_tagged(Spu& spu,Ppu& p,const Spu::Mfc::Descriptor& d) {
+    auto& mfc=spu.mfc;
+    if(auto& active=mfc.lists[d.tag]) {
+        // F orders its own command; B orders younger same-tag commands too.
+        const bool ordered=tag_sync(d.cmd) || d.cmd==0xb8 || (d.cmd&3) || active->barrier ||
+            std::ranges::any_of(mfc.deferred,[&](const auto& prev){return prev.tag==d.tag && ((prev.cmd&1) || tag_sync(prev.cmd));});
+        if(ordered) {mfc.deferred.push_back(d);return;}
+        if(d.cmd&4) throw std::runtime_error("unsupported unordered concurrent MFC lists with one tag");
+    }
+    start_dma(spu,p,d);
+}
+void submit(Spu& spu,Ppu& p,const Spu::Mfc::Descriptor& d) {
+    auto& m=spu.mfc;
+    if(!m.barrier_queue.empty() || (d.cmd==global_barrier && m.stalled_tags))
+        m.barrier_queue.push_back(d);
+    else if(d.cmd!=global_barrier) run_tagged(spu,p,d);
+    // A barrier on an otherwise idle queue completes immediately.
+}
+void drain_barriers(Spu& spu,Ppu& p) {
+    auto& m=spu.mfc;
+    // No younger command can have started while the head barrier is blocked.
+    // After retiring it, dispatch old-to-new until the next blocked barrier.
+    while(!m.barrier_queue.empty()) {
+        const auto d=m.barrier_queue.front();
+        if(d.cmd==global_barrier) {
+            if(m.stalled_tags) break;
+        } else run_tagged(spu,p,d);
+        m.barrier_queue.erase(m.barrier_queue.begin()); // at most 16 slots
     }
 }
 void resume_ordered(Spu& spu,Ppu& p,unsigned tag) {
@@ -142,8 +176,8 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
             mfc.tag=value;
             return true;
         case 21: {
-            if(!cpu || mfc.high) throw std::runtime_error("unavailable MFC address space");
-            unsigned cmd=value&255;
+            const unsigned cmd=value&255;
+            if(!cpu || (mfc.high && cmd!=global_barrier && !tag_sync(cmd))) throw std::runtime_error("unavailable MFC address space");
             if(!free_queue_slots(mfc)) return false;
             static const bool trace=std::getenv("NOVA_SPU_TRACE")!=nullptr;
             static thread_local unsigned records=0;
@@ -151,6 +185,10 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
                 std::fprintf(stderr,"DMA pc=%x cmd=%x ea=%x local=%x size=%x tag=%x\n",
                     pc,cmd,mfc.ea,mfc.local,mfc.size,mfc.tag);
                 ++records;
+            }
+            if(cmd==global_barrier || tag_sync(cmd)) {
+                submit(*this,*cpu,{cmd,mfc.tag,0,0,0});
+                return true;
             }
             if(cmd==0xd0 || cmd==0xb4 || cmd==0xb0 || cmd==0xb8) {
                 // Atomic storage commands always transfer a reservation line.
@@ -161,7 +199,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
                     // Unlike the three immediate forms, the queued lock-line
                     // store has an implicit same-tag fence (CBEA 7.8.4).
                     Mfc::Descriptor d{cmd,mfc.tag,mfc.local,mfc.ea,128};
-                    if(mfc.lists[d.tag]) mfc.deferred.push_back(d); else start_dma(*this,*cpu,d);
+                    submit(*this,*cpu,d);
                     return true;
                 }
                 auto phys=cpu->translate(mfc.ea,128,MemoryManager::Read);
@@ -190,18 +228,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
                    mfc.size>ls.size()-mfc.ea || mfc.local>=ls.size()))
                     throw std::runtime_error("invalid MFC list range");
                 Mfc::Descriptor d{cmd,mfc.tag,mfc.local,mfc.ea,mfc.size};
-                const auto& active=mfc.lists[d.tag];
-                if(active) {
-                    // F orders this command after older same-tag work; B also
-                    // prevents later same-tag commands from passing it.
-                    bool ordered=(cmd&3) || active->barrier ||
-                        std::ranges::any_of(mfc.deferred,[&](const auto& prev) {
-                            return prev.tag==d.tag && (prev.cmd&1);
-                        });
-                    if(ordered) {mfc.deferred.push_back(d);return true;}
-                    if(list) throw std::runtime_error("unsupported unordered concurrent MFC lists with one tag");
-                }
-                start_dma(*this,*cpu,d);
+                submit(*this,*cpu,d);
                 return true;
             }
             throw std::runtime_error("unsupported MFC command "+std::to_string(cmd));
@@ -222,6 +249,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
                 mfc.lists[value].reset();
                 mfc.stalled_tags&=~(1u<<value);
                 resume_ordered(*this,*cpu,value);
+                drain_barriers(*this,*cpu);
                 // A slot freed even if the next ordered list now stalls.
                 if(was_full && free_queue_slots(mfc)) events|=queue_available_event;
                 publish_tag_status(*this);

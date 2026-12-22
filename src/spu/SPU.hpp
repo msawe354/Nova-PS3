@@ -50,7 +50,8 @@ struct Spu {
         std::optional<U32> atomic_status;
         struct List {U32 next,end,local; bool get,barrier;};
         struct Descriptor {U32 cmd,tag,local,ea,size;};
-        std::vector<Descriptor> deferred; // outstanding ordered DMA, shares 16 slots with lists
+        std::vector<Descriptor> deferred; // ordered by tag behind a stalled list
+        std::vector<Descriptor> barrier_queue; // oldest global BARRIER and every younger descriptor
         struct Query {U32 mask,condition;};
         std::array<std::optional<List>,32> lists;
         U32 stalled_tags{},list_status{};
