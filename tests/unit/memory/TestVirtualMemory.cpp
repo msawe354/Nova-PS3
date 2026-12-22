@@ -115,6 +115,23 @@ int main() {
     guest.store(boundary-4,0);guest.store(boundary,0);file.pos=0;
     if(io(0x4d5ff8e2) || guest.load(boundary-4)!=0x12345699 ||
        guest.load(boundary)!=0x88cdef01) return 34;
+    // A directory record and its byte count are ordinary guest output buffers,
+    // even when their virtual neighbours are separate physical allocations.
+    auto& directory=guest.sysutil.files->slots[1];
+    directory.entries.emplace(nova::DiscFileTable::File::Entries{{"open",false},{"dir",true}});
+    auto readdir=[&](uint32_t out,uint32_t count) {
+        r[3]=4;r[4]=out;r[5]=count;
+        nova::resolve_hle("cellFs",0x5c74903d)(guest);
+        return r[3];
+    };
+    if(readdir(boundary-4,448) || directory.pos!=1 || guest.load(448) || guest.load(452)!=258 ||
+       guest.load(boundary-4)!=0x02046f70 || guest.load(boundary)!=0x656e0000) return 38;
+    if(readdir(512,boundary-4) || directory.pos!=2 || guest.load(boundary-4) ||
+       guest.load(boundary)!=258 || guest.load(512)!=0x01036469 || guest.load(516)!=0x72000000) return 39;
+    guest.store(512,0xa1b2c3d4);
+    if(readdir(512,boundary-4) || directory.pos!=2 || guest.load(boundary-4) || guest.load(boundary) ||
+       guest.load(512)!=0xa1b2c3d4) return 40;
+
     guest.sysutil.np.loaded=true;
     auto np=[&](unsigned nid,uint32_t a,uint32_t b=0){
         r[3]=a;r[4]=b;
@@ -128,4 +145,8 @@ int main() {
        file.pos || guest.load(boundary-4) || io(0xecdcf2ab)!=0x8001000d ||
        file.pos || file.buffer->at(0)!=0x12) return 35;
     if(np(0xbd28fdbf,16384,boundary-8192)!=0x8002aa03 || guest.sysutil.np.pool) return 37;
+    directory.pos=0;guest.store(512,0x10203040);guest.store(448,0x11223344);guest.store(452,0x55667788);
+    if(readdir(512,boundary-4)!=0x8001000d || directory.pos || guest.load(512)!=0x10203040) return 41;
+    if(readdir(boundary-4,448)!=0x8001000d || directory.pos || guest.load(448)!=0x11223344 ||
+       guest.load(452)!=0x55667788) return 42;
 }
