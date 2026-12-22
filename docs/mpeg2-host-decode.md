@@ -103,8 +103,8 @@ ordinary video PES stream (MPEG-2 or Annex B AVC) and an optional 16-bit,
 bounded nested and entry-table extents. It identifies the codec/stream ID from
 the header and exposes only the declared program-stream payload. AVC is
 reassembled across PES boundaries before decoding. This diagnostic returns
-pixels, not synchronized playback: it does not implement AVC PES timing,
-seeking, alternate audio formats or guest cellPamf/cellDmux imports.
+pixels, not synchronized playback: it does not implement a presentation clock,
+seeking, alternate audio formats or guest cellDmux imports.
 
 The external [PAMFtool](https://github.com/ravenDS/PAMFtool/releases/tag/v1.6.0)
 (GPLv3, not a Nova dependency) is used **only** as an optional independent muxer
@@ -127,3 +127,93 @@ reference test, independently muxed AVC and 720 ms of distinct synthetic
 left/right tones share one file. The 18 video frames are compared with the
 original video reference, and all 34,560 PCM stereo frames with the original
 WAV sample data (no encoding loss, no extra padding).
+
+## Guest metadata queries (not guest decoding)
+
+The HLE resolver exposes three size-query `cellPamf` imports for version
+0041: `cellPamfGetHeaderSize` (0xca8181c1),
+`cellPamfGetStreamOffsetAndSize` (0x44f5c9e3) and `cellPamfGetHeaderSize2`
+(0x90fc9a59). Guests can explicitly load/query/unload the limited HLE module through
+`cellSysmodule` (ID 0x12); this does not make unimplemented imports resolvable.
+The first two size queries read just the 16-byte
+container prefix. HeaderSize2 can return the minimum header through the end
+of the declared sequence metadata, excluding entry tables and trailing sector
+padding; only then is an additional size word read. Sizes in guest memory are 64-bit big-endian byte counts,
+not sector counts. A supplied nonzero file size must match the full extent;
+an omitted output is not touched. All requested writable ranges are checked
+before either is changed. A malformed prefix, unsupported version or bad
+guest pointer is rejected. These prefix queries do not validate nested tracks
+or claim the entire movie is valid. Full verification, timestamp seeking, demux
+and decode imports are not registered by this implementation.
+
+`ctest -R pamf_metadata` runs an original guest ELF through Nova's normal
+import loader in interpreter and JIT modes. With the external muxer enabled,
+`pamf_generated_reference` also passes the generated A/V file's actual prefix
+and size through the same ELF. Direct tests cover out-of-range memory and
+64-bit results larger than 4 GiB without allocating or reading those extents.
+
+The mounted test runs another original PPU ELF that uses LV2 file calls on a
+temporary test-only `/dev_bdvd`: open the generated file, get its length, read
+the prefix and sequence size, call the three HLE imports, seek to the actual
+returned data offset, recognize the first MPEG pack and close the file. The
+host does not supply a decoded header or a prefilled input buffer. A generated
+empty pack exercises this without external dependencies; with the optional
+muxer it also runs against the independent two-track A/V fixture. This is a
+guest read and metadata/seek check, not guest video or audio playback.
+
+The guest can also call `cellPamfStreamTypeToEsFilterId` (0x01067e22) for
+AVC, MPEG-2 or LPCM and channels 0–15. It writes the complete four-word
+big-endian filter, including the AVC discriminator used with shared video PES
+IDs. Other types are outside this subset. In the external two-track test, the
+native program-stream reader checks the guest-produced filters against the
+actual multiplexed packets, including all 138,240 bytes of stereo payload;
+this is not a guest `cellDmux` decoder.
+
+### Guest discovery of tracks
+
+A guest no longer needs to know the type or channel in advance. The supported
+0041 subset implements `cellPamfReaderInitialize` (0xb8436ee5),
+`cellPamfReaderGetNumberOfStreams` (0x37f723f7),
+`cellPamfReaderSetStreamWithIndex` (0x461534b4),
+`cellPamfReaderGetStreamIndex` (0x041cc708), and
+`cellPamfReaderGetStreamTypeAndChannel` (0x9ab20793). The 128-byte guest
+reader holds the selection and pointers into its still-live guest header;
+copying it creates an independent selection, without a host address registry.
+Index zero initially means the first track in file order, not necessarily the
+video. The directory parser is shared with the host diagnostic and stops
+after the last track descriptor. It does not consume a payload, entry table,
+or unreadable bytes beyond the declared minimum header.
+Only normal/minimal-header initialization (attributes 0/2) is supported.
+Verification requests fail explicitly; this is not a firmware-level verifier.
+The mounted PPC test gets the minimum size, reads that many bytes through
+LV2, enumerates both tracks and uses the types/channels it actually discovered
+to obtain the filters checked against real packets. A reversed directory with
+nonzero channel numbers and two copied guest readers is tested separately.
+
+### AVC timestamps from a program stream
+
+`AvcPesUnits` keeps the original 33-bit 90 kHz clocks of the selected video
+PES. Per [ITU-T H.222.0](https://www.itu.int/rec/T-REC-H.222.0), a clock applies
+only to the first AVC access unit starting inside that PES, not necessarily
+to the first bytes of an AU returned by the next read. The parser tracks stream
+byte ranges, including split delimiters and multiple AUs sharing a packet.
+Raw Annex B has no PES clocks. Missing timestamps remain absent; no rate is
+assumed. The standalone decoder prints a count of output pictures that actually
+had a PTS; this is not a playback schedule or an FPS measurement.
+
+The external reference test compares each AVC AU size, original PTS and DTS,
+and each decoded frame's PTS in display order against separate FFprobe reads of
+the generated multiplexed input. An independent stress fixture covers a zero
+PTS, a 33-bit timestamp, a clocked AU whose start code crosses packet boundaries,
+and irrelevant second-stream clocks. Malformed/dense timestamp input is rejected.
+
+`cellPamfReaderGetStreamInfo` (0x67fd273b) now returns the selected track's
+guest-format record: 32 bytes for AVC, 24 for MPEG-2, and 8 for the supported
+stereo LPCM. Codec enum values are not Hz or literal sample widths. Coded
+macroblock dimensions must not be treated as display dimensions; the generated
+AVC fixture is 128×80 coded and 128×72 after cropping. The generated MPEG-2
+fixture is 112×80 coded but 98×66 samples. Tests compare both to FFprobe of the
+original elementary streams, exercise extended aspect ratios and color fields,
+preserve ABI padding, and reject a too-small or unwritable result buffer before
+any field changes. `cellPamfReaderGetEsFilterId` (0x71df326a) returns the filter
+for that same selection, without requiring a separate type/channel call.

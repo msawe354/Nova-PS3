@@ -58,3 +58,40 @@ if(no_audio EQUAL 0)
     message(FATAL_ERROR "accepted video-only input as audio")
 endif()
 message(STATUS "two-track PAMF: 18 complete pictures and 34560 exact stereo sample pairs")
+
+# Load our ordinary ELF into Nova. It calls both guest imports, comparing their
+# outputs with the actual muxed file size and one-sector header of this fixture.
+execute_process(COMMAND "${GUESTMETA}" --fixture "${dir}/guest.elf" "${dir}/av.pam" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${NOVA}" --elf "${dir}/guest.elf" OUTPUT_VARIABLE guest_stdout
+    ERROR_VARIABLE guest_stderr RESULT_VARIABLE guest_rc)
+if(NOT "${guest_stdout}${guest_stderr}" MATCHES "PPU exit: 42" OR guest_rc)
+    message(FATAL_ERROR "PAMF guest metadata check failed: ${guest_rc}: ${guest_stdout} ${guest_stderr}")
+endif()
+
+execute_process(COMMAND "${GUESTMETA}" --mounted "${dir}/av.pam" OUTPUT_VARIABLE mounted
+    COMMAND_ERROR_IS_FATAL ANY)
+if(NOT mounted MATCHES "PPU exit: 42; guest filesystem read header and first program-stream pack")
+    message(FATAL_ERROR "guest mounted I/O did not complete")
+endif()
+
+# FFprobe sees the original muxed PS directly, not the Nova parser's output.
+execute_process(COMMAND "${FFPROBE}" -v error -skip_initial_bytes 2048 -f mpeg -select_streams v
+    -show_packets -show_entries packet=pts,dts,size -of csv=p=0 "${dir}/av.pam"
+    OUTPUT_FILE "${dir}/video-clocks.csv" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${FFPROBE}" -v error -skip_initial_bytes 2048 -f mpeg -select_streams v
+    -show_frames -show_entries frame=pts -of default=nw=1 "${dir}/av.pam"
+    OUTPUT_FILE "${dir}/frame-clocks.txt" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CLOCKS}" --pamf "${dir}/av.pam" "${dir}/video-clocks.csv" "${dir}/frame-clocks.txt"
+    COMMAND_ERROR_IS_FATAL ANY)
+
+foreach(codec IN ITEMS avc mpeg)
+    if(codec STREQUAL avc)
+        set(es "${dir}/avc/own.s00_avc.264")
+    else()
+        set(es "${dir}/mpeg/own.s00_m2v.m2v")
+    endif()
+    execute_process(COMMAND "${FFPROBE}" -v error -select_streams v:0 -show_entries stream=profile,level,width,height
+        -of default=nw=1 "${es}" OUTPUT_FILE "${dir}/${codec}.format" COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND "${GUESTMETA}" --format "${dir}/${codec}-with-ep.pam" "${dir}/${codec}.format" "${codec}"
+        COMMAND_ERROR_IS_FATAL ANY)
+endforeach()

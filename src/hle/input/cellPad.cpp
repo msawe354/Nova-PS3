@@ -49,8 +49,8 @@ bool sample_host(unsigned port,PadSample& out) {
     out.d1=((b>>5)&1)|((b>>5)&6)|((b>>1)&8)|((b&1)<<4)|((b&8)<<2)|((b&2)<<5)|((b&4)<<5);
     out.d2=(g.bLeftTrigger>30?1:0)|(g.bRightTrigger>30?2:0)|((b>>6)&12)|
            ((b&0x8000)>>11)|((b&0x2000)>>8)|((b&0x1000)>>6)|((b&0x4000)>>7);
-    out.rx=pad_axis(g.sThumbRX,false);out.ry=pad_axis(g.sThumbRY,true);
-    out.lx=pad_axis(g.sThumbLX,false);out.ly=pad_axis(g.sThumbLY,true);
+    static const auto deadzone=xinput_deadzone(std::getenv("NOVA_PAD_DEADZONE"));
+    xinput_sticks(out,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY,deadzone);
     return true;
 #else
     return false;
@@ -147,8 +147,12 @@ template<unsigned Id> void configure(Ppu& p) {
     PadSample pad;
     if(!sample(p,port,pad)) {p.gpr[3]=no_device;return;}
     auto& settings=p.sysutil.pad_settings[port];
-    if constexpr(Id==1 || Id==3) settings=(settings&rumbling)|uint32_t(Id==3?arg*2:arg);
-    if constexpr(Id==2) {
+    if constexpr(Id==1 || Id==3) {
+        const auto next=(settings&rumbling)|uint32_t(Id==3?arg*2:arg);
+        // Do not turn repeated guest configuration into a new input sample.
+        if(settings!=next) p.sysutil.pad_samples[port]={};
+        settings=next;
+    } else if constexpr(Id==2) {
         if(!pad.actuator || p.sysutil.pad_sampler) {p.gpr[3]=0x80121108;return;}
 #ifdef _WIN32
         auto ptr=p.translate(arg,2,MemoryManager::Read);

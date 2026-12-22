@@ -1,5 +1,6 @@
 #include "gpu/vulkan/VulkanRenderer.hpp"
 #include "cpu/ppu/PPU.hpp"
+#include "rsx/commands/MappedColorTarget.hpp"
 #include "rsx/texture/SwizzledRows.hpp"
 #include <algorithm>
 #include <bit>
@@ -239,28 +240,54 @@ Texture load_texture(Ppu& p,Context& ctx,unsigned unit,unsigned slot) {
 
 void draw_vertices(Ppu& p,Context& ctx) {
     auto r=[&](int m){return ctx.registers[m/4];};
-    if(!ctx.vertex.valid.test(ctx.vertex.start)) throw std::runtime_error("invalid GCM vertex program entry");
     Frame f;
+    if(!ctx.restart_positions.empty()) {
+        unsigned first=0;
+        const auto size=static_cast<unsigned>(ctx.vertex_indices.size());
+        for(auto stop:ctx.restart_positions) {
+            if(stop<first || stop>=size) throw std::runtime_error("invalid GCM primitive restart range");
+            if(stop-first>=3) f.restarted.push_back({first,stop-first});
+            first=stop+1;
+        }
+        if(size-first>=3) f.restarted.push_back({first,size-first});
+        if(f.restarted.empty()) return;
+    }
+    if(!ctx.vertex.valid.test(ctx.vertex.start)) throw std::runtime_error("invalid GCM vertex program entry");
     f.width=r(0x200)>>16;f.height=r(0x204)>>16;
-    auto pitch=r(0x20c),offset=r(0x210);
+    auto pitch=r(0x20c),offset=r(0x210),dma=r(0x194);
+    const bool host=dma==0xfeed0001;
     if(!f.width || !f.height || f.width>4096 || f.height>4096 || pitch<4*f.width || ((pitch|offset)&3) ||
        (r(0x200)&65535) || (r(0x204)&65535) ||
-       offset+uint64_t(f.height-1)*pitch+4*f.width>Context::bytes)
+       offset+uint64_t(f.height-1)*pitch+4*f.width>(host?IoMap::limit:Context::bytes))
         throw std::runtime_error("invalid GCM render target");
-    if(r(0x220)!=1 || (r(0x208)&0xff1f)!=0x108 || (r(0x194) && r(0x194)!=0xfeed0000) ||
-       r(0x183c) || r(0xa68))
+    if(r(0x220)!=1 || (r(0x208)&0xff1f)!=0x108 || (dma && dma!=0xfeed0000 && !host) ||
+       r(0xa68))
         throw std::runtime_error("unsupported GCM draw state");
     f.x=r(0x8c0)&65535;f.y=r(0x8c4)&65535;
     if(f.x>=f.width || f.y>=f.height) return;
     f.w=std::min(f.width-f.x,r(0x8c0)>>16); f.h=std::min(f.height-f.y,r(0x8c4)>>16);
     if(!f.w || !f.h) return;
+    if(r(0x183c) || (r(0x328) && r(0x348))) {
+        const auto winding=r(0x1834);
+        if(winding!=0x900 && winding!=0x901)
+            throw std::runtime_error("unsupported GCM unspecified or invalid face winding");
+        f.clockwise_front=winding==0x900;
+    }
+    if(r(0x183c)) switch(r(0x1830)) {
+    case 0x404:f.cull=Frame::Cull::Front;break;
+    case 0x405:f.cull=Frame::Cull::Back;break;
+    case 0x408:f.cull=Frame::Cull::Both;break;
+    default:throw std::runtime_error("invalid GCM cull face");
+    }
+    std::optional<MappedColorTarget> mapped;
+    if(host) mapped.emplace(p,ctx,offset,pitch,f.x,f.y,f.w,f.h);
     std::optional<DepthSurface> depth;
     if(r(0xa74) || r(0x328)) {
         depth=depth_surface(ctx,f.width,f.height);
         const auto end=[](unsigned start,unsigned stride,unsigned width,unsigned height) {
             return start+uint64_t(height-1)*stride+width*4;
         };
-        if(offset<end(depth->offset,depth->pitch,f.width,f.height) &&
+        if(!mapped && offset<end(depth->offset,depth->pitch,f.width,f.height) &&
            depth->offset<end(offset,pitch,f.width,f.height))
             throw std::runtime_error("unsupported GCM overlapping color and depth");
         if(r(0xa74)) {
@@ -275,15 +302,10 @@ void draw_vertices(Ppu& p,Context& ctx) {
                                       r(bank+16),r(bank+20),r(bank+24)};
             };
             f.stencil=state(0x32c);
-            if(r(0x348)) {
-                const auto winding=r(0x1834);
-                if(winding!=0x900 && winding!=0x901)
-                    throw std::runtime_error("unsupported GCM unspecified or invalid face winding");
-                f.clockwise_front=winding==0x900;
-                f.back_stencil=state(0x34c);
-            }
+            if(r(0x348)) f.back_stencil=state(0x34c);
             f.stencil_values.resize(size_t(f.w)*f.h);
         }
+        if(mapped) mapped->check_depth(p,*depth,f.x,f.y,f.w,f.h,f.depth_write || f.writes_stencil());
         f.depth.resize(size_t(f.w)*f.h);
         for(unsigned y=f.y;y<f.y+f.h;y++) {
             auto row=p.translate(Context::local+depth->offset+y*depth->pitch+4*f.x,4*f.w,MemoryManager::Read);
@@ -300,7 +322,7 @@ void draw_vertices(Ppu& p,Context& ctx) {
     }
     auto mask=r(0x324);
     f.mask=((mask>>16)&1)|((mask>>7)&2)|((mask&1)<<2)|((mask>>21)&8);
-    f.blend=r(0x310)!=0;f.src=r(0x314);f.dst=r(0x318);f.equation=r(0x320);
+    f.blend=r(0x310)!=0;f.src=r(0x314);f.dst=r(0x318);f.equation=r(0x320);f.blend_constant=r(0x31c);
     if(r(0x304)) {
         f.alpha_reference=r(0x30c);
         if(f.alpha_reference>255) throw std::runtime_error("unsupported GCM ARGB8 alpha reference");
@@ -314,8 +336,12 @@ void draw_vertices(Ppu& p,Context& ctx) {
         for(unsigned slot=0;slot<16;slot++) if(shaders.vertex.inputs&(1u<<slot)) {
             if(ctx.registers[0x1fc0/4]&(1u<<slot))
                 throw std::runtime_error("unsupported GCM vertex frequency mode");
-            for(size_t i=0;i<ctx.vertex_indices.size();i++)
-                ctx.inline_vertices[i][slot]=vertex_attribute(p,ctx,slot,ctx.vertex_indices[i]);
+            auto fetch=[&](size_t first,size_t n) {
+                for(size_t i=first;i<first+n;++i)
+                    ctx.inline_vertices[i][slot]=vertex_attribute(p,ctx,slot,ctx.vertex_indices[i]);
+            };
+            if(f.restarted.empty()) fetch(0,ctx.vertex_indices.size());
+            else for(const auto& strip:f.restarted) fetch(strip.first,strip.count);
         }
     }
     std::array<Texture,Context::max_draw_textures> textures;
@@ -323,17 +349,23 @@ void draw_vertices(Ppu& p,Context& ctx) {
     for(unsigned slot=0;slot<texture_count;++slot)
         textures[slot]=load_texture(p,ctx,shaders.fragment.texture_units[slot],slot);
     f.rgba.resize(f.w*f.h*4);
-    for(unsigned y=f.y;y<f.y+f.h;y++) {
+    if(mapped) mapped->read(p,[&](const uint8_t* src,unsigned pos,unsigned n){reorder<true>(f.rgba.data()+pos,src,n);});
+    else for(unsigned y=f.y;y<f.y+f.h;y++) {
         auto row=p.translate(Context::local+offset+y*pitch+4*f.x,4*f.w,MemoryManager::Read);
         auto src=p.memory.data()+row;
         auto dst=f.rgba.data()+4*f.w*(y-f.y);
         reorder<true>(dst,src,4*f.w);
     }
     const auto work=draw_vulkan_textures(shaders,ctx.inline_vertices,std::span(textures).first(texture_count),f);
+    ctx.command_setups+=work.command_setups;
     ctx.texture_work.uploads+=work.count;
     ctx.texture_work.partial_uploads+=work.partial;
     ctx.texture_work.uploaded_bytes+=work.bytes;
-    for(unsigned y=f.y;y<f.y+f.h;y++) {
+    ctx.texture_work.descriptor_sets+=work.sets;
+    ctx.texture_work.descriptor_writes+=work.writes;
+    ctx.texture_work.sampler_creations+=work.samplers;
+    if(mapped) mapped->write(p,[&](uint8_t* dst,unsigned pos,unsigned n){reorder<false>(dst,f.rgba.data()+pos,n);});
+    else for(unsigned y=f.y;y<f.y+f.h;y++) {
         auto row=p.translate(Context::local+offset+y*pitch+4*f.x,4*f.w,MemoryManager::Write);
         auto dst=p.memory.data()+row;
         auto src=f.rgba.data()+4*f.w*(y-f.y);

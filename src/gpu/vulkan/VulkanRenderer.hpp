@@ -14,7 +14,7 @@ struct Texture {
 struct Frame {
     uint32_t width{},height{},x{},y{},w{},h{},mode{},mask{};
     bool blend{};
-    uint32_t src{},dst{},equation{};
+    uint32_t src{},dst{},equation{},blend_constant{};
     // A whole target or just the tightly packed scissor rectangle. Both
     // contain input color for blending and receive the completed draw.
     std::vector<uint8_t> rgba;
@@ -27,15 +27,19 @@ struct Frame {
         bool operator==(const Stencil&) const=default;
     };
     std::optional<Stencil> stencil,back_stencil;
+    enum class Cull {None,Front,Back,Both};
+    Cull cull{};
     bool clockwise_front{};
     bool writes_stencil() const {
         return (stencil && stencil->write_mask) || (back_stencil && back_stencil->write_mask);
     }
     std::vector<uint8_t> stencil_values;
     uint32_t alpha_reference{};
+    struct Range {unsigned first,count;};
+    std::vector<Range> restarted;
 };
-struct TextureTransfers {size_t bytes{};unsigned count{},partial{};};
-TextureTransfers draw_vulkan_textures(PipelineView,std::span<const Context::InlineVertex>,
+struct DrawWork {size_t bytes{};unsigned count{},partial{},sets{},writes{},samplers{},command_setups{};};
+DrawWork draw_vulkan_textures(PipelineView,std::span<const Context::InlineVertex>,
                                       std::span<const Texture>,Frame&);
 inline size_t draw_vulkan(PipelineView p,std::span<const Context::InlineVertex> v,const Texture& t,Frame& f) {
     return draw_vulkan_textures(p,v,std::span(&t,p.fragment.textures?1u:0u),f).bytes;

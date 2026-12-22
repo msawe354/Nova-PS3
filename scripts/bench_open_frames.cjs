@@ -3,6 +3,7 @@
 const {spawnSync}=require('node:child_process');
 const fs=require('node:fs'), os=require('node:os'), path=require('node:path');
 const {createHash}=require('node:crypto');
+const {parseFrameTick}=require('./frame_metrics.cjs');
 const digest=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const fields=['drawFlipRateHz','drawFlipIntervalP50Ms','drawFlipIntervalP95Ms','drawFlipIntervalP99Ms'];
 const round=n=>Math.round(n*1000)/1000;
@@ -22,10 +23,19 @@ function normalize(r) {
     return Object.fromEntries(['flips','drawFlips','drawFlipIntervalCount',...fields].map(k=>[k,r[k]]));
 }
 function preflight(out,err) {
-    if(!/^PPU exit: 42\r?$/m.test(out)||/Validation Error/i.test(err)) throw Error('Guest oracle failed');
-    const ticks=err.split(/\r?\n/).filter(s=>s.startsWith('NOVA_FRAME_TICK '));
-    if(ticks.length!==360||!ticks.every((s,i)=>new RegExp('^NOVA_FRAME_TICK [0-9]+ '+(1-i%2)+'$').test(s)))
-        throw Error('Guest draw/flip oracle failed');
+    const exits=out.split(/\r?\n/).filter(line=>/^PPU exit:/.test(line));
+    if(exits.length!==1||exits[0]!=='PPU exit: 42'||/Validation Error/i.test(err))
+        throw Error('Guest oracle failed');
+    let count=0,last;
+    for(const line of err.split(/\r?\n/)) {
+        const tick=parseFrameTick(line);
+        if(tick===undefined) continue;
+        if(tick===null||(last!==undefined&&tick.us<last)||tick.draw!==(count%2===0))
+            throw Error('Guest draw/flip oracle failed');
+        last=tick.us;
+        ++count;
+    }
+    if(count!==360) throw Error('Guest draw/flip oracle failed');
 }
 const order=i=>i%2?['B','A']:['A','B'];
 function summarize(pairs) {

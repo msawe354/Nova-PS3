@@ -20,3 +20,14 @@ const ticks=Array.from({length:360},(_,i)=>'NOVA_FRAME_TICK '+i+' '+(1-i%2)).joi
 preflight('PPU exit: 42\r\n',ticks);
 for(const [out,err] of [['PPU exit: 0',ticks],['PPU exit: 42',ticks.replace('0 1','0 0')],
     ['PPU exit: 42',ticks+'\nValidation Error'],['PPU exit: 42','']]) assert.throws(()=>preflight(out,err));
+// A good number of alternating rows is not enough to attest to a complete valid stream.
+for(const damaged of [
+    ticks.replace('NOVA_FRAME_TICK 13 0','NOVA_FRAME_TICK 11 0'),
+    ticks.replace('NOVA_FRAME_TICK 359 0','NOVA_FRAME_TICK 9007199254740992 0'),
+    ticks+'\nNOVA_FRAME_TICK',
+    'NOVA_FRAME_TICK\t321 0\n'+ticks,
+]) assert.throws(()=>preflight('PPU exit: 42',damaged),/oracle/);
+assert.throws(()=>preflight('PPU exit: 13\nPPU exit: 42',ticks),/oracle/);
+assert.throws(()=>preflight('PPU exit: 42\nPPU exit: 42',ticks),/oracle/);
+// Equal microsecond stamps are legal. Unrelated channels remain ignored.
+preflight('boot line\r\nPPU exit: 42\r\n',ticks.replace('NOVA_FRAME_TICK 13 0','NOVA_FRAME_TICK 12 0')+'\r\nNOVA_FRAME_OTHER 0');

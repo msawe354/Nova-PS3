@@ -455,6 +455,102 @@ void alpha_cutout() {
         if(std::string_view(e.what())!="unsupported GCM ARGB8 alpha reference") throw;
     }
 }
+void mapped_color_target() {
+    // First three texels are on one IO page; the rest start 12 MiB away.
+    Scene s(8,4,true);
+    constexpr unsigned offset=page-12,pitch=44,seed=0xa456789c,paint=0xff52143c;
+    auto ea=[](unsigned x,unsigned y) {
+        const auto io=offset+y*pitch+x*4;
+        return io<page?io:13*page+(io-page);
+    };
+    std::array<std::array<uint32_t,pitch/4>,4> expected{};
+    for(unsigned y=0;y<4;++y) for(unsigned x=0;x<pitch/4;++x) {
+        s.p.store(ea(x,y),seed);expected[y][x]=seed;
+        if(x<8) s.cpu_write(x,y,paint+16*y+x);
+    }
+    auto verify=[&] {
+        for(unsigned y=0;y<4;++y) for(unsigned x=0;x<pitch/4;++x)
+            check(s.p.load(ea(x,y))==expected[y][x],"mapped target color or row padding differs");
+    };
+    const auto a=s.p.reservations.reserve(ea(0,0),s.p.memory);
+    const auto b=s.p.reservations.reserve(ea(5,0),s.p.memory);
+    const auto untouched=s.p.reservations.reserve(12*page,s.p.memory);
+    // Clear R only, across the first row's noncontiguous boundary.
+    s.packet({0x40194,0xfeed0001,0x8020c,pitch,offset,0x808c0,5u<<16|1,2u<<16,
+              0x41d90,0xff7e82ab,0x41d94,0x10});
+    for(unsigned y=0;y<2;++y) for(unsigned x=1;x<6;++x) expected[y][x]=0xa47e789c;
+    verify();
+    check(!a->valid && !b->valid && untouched->valid,"mapped clear did not invalidate exactly the backing lines");
+    s.packet({0x808c0,3u<<16|2,3u<<16});s.draw();
+    for(unsigned y=0;y<3;++y) for(unsigned x=2;x<5;++x) expected[y][x]=paint+16*y+x;
+    verify();
+    // Feed the exact mapped attachment back through an ordinary texture draw.
+    s.packet({0x40194,0xfeed0000,0x8020c,s.row,0,0x808c0,8u<<16,4u<<16});
+    s.set_texture(offset,2);s.packet({0x41840,pitch});s.draw();
+    for(unsigned y=0;y<4;++y) for(unsigned x=0;x<8;++x)
+        check(s.pixel(x,y)==expected[y][x],"sampling mapped render target returned stale data");
+    // No first-page write on a missing second mapping, or on a read-only one.
+    for(bool missing:{false,true}) for(bool clear:{false,true}) {
+        Scene t(8,4,true);t.p.store(offset,seed);t.p.store(offset+4,seed);t.p.store(offset+8,seed);
+        if(missing) t.p.sysutil.gcm.regions.pop_back();
+        else t.p.pages.protect(13*page,4096,MemoryManager::Read);
+        const auto reservation=t.p.reservations.reserve(offset,t.p.memory);
+        try {
+            t.packet({0x40194,0xfeed0001,0x8020c,pitch,offset});
+            if(clear) t.packet({0x41d90,0x88ac3210,0x41d94,0xf0});
+            else t.draw();
+            throw std::runtime_error("accepted invalid mapped target");
+        } catch(const std::runtime_error& e) {
+            if(!std::string_view(e.what()).starts_with("invalid mapped GCM color")) throw;
+        }
+        for(unsigned i=0;i<3;++i) check(t.p.load(offset+i*4)==seed,"invalid render target changed first page");
+        check(reservation->valid,"failed preflight invalidated a reservation");
+    }
+}
+void mapped_color_with_local_depth() {
+    constexpr unsigned zoff=page+0x8000,pitch=128,seed=0x800000a2,bg=0xff17456a;
+    for(bool interleaved:{false,true}) {
+        Scene s(8,4,true);
+        // Equal numeric offsets in different DMA spaces do not imply aliasing.
+        // Conversely, rows separated by 64 bytes in the SAME physical page
+        // interleave within each other's pitch gaps but never share a pixel.
+        const auto coff=zoff+(interleaved?64:0);
+        if(interleaved) s.p.sysutil.gcm.regions[1].ea=3*page;
+        auto color=[&](unsigned x,unsigned y){return *s.p.sysutil.gcm.translate(coff+y*pitch+x*4,true);};
+        auto depth=[&](unsigned x,unsigned y){return s.c.local+zoff+y*pitch+x*4;};
+        s.packet({0x40194,0xfeed0001,0x40198,0xfeed0000,0x40208,0x148,0xc020c,pitch,coff,zoff,
+                  0x4022c,pitch,0x41d8c,seed,0x41d90,bg,0x41d94,0xf3});
+        for(unsigned y=0;y<4;++y) for(unsigned x=0;x<8;++x)
+            check(s.p.load(color(x,y))==bg && s.p.load(depth(x,y))==seed,"mapped+local paired clear failed");
+        s.packet({0x808c0,3u<<16|2,2u<<16|1,0xc0a6c,0x200,1,1});
+        s.draw();
+        for(unsigned y=0;y<4;++y) for(unsigned x=0;x<8;++x)
+            check(s.p.load(color(x,y))==bg && s.p.load(depth(x,y))==seed,"depth NEVER changed either target");
+        s.packet({0x40a6c,0x201,0x40328,1,0x4032c,0x0f,0xc0330,0x207,0x0b,0xff,
+                  0xc033c,0x1e00,0x1e00,0x1e01});s.draw();
+        for(unsigned y=0;y<4;++y) for(unsigned x=0;x<8;++x) {
+            const bool visible=x>=2 && x<5 && y>=1 && y<3;
+            check(s.p.load(color(x,y))==(visible?base_color:bg) && s.p.load(depth(x,y))==(visible?0xabu:seed),
+                  "wrong scissored mapped color or local depth/stencil");
+        }
+    }
+    for(bool clear:{false,true}) {
+        Scene t(8,4,true);
+        t.p.sysutil.gcm.regions[1].ea=3*page; // Alias local Z even with a different DMA object.
+        const auto physical=3*page+0x8000;
+        t.p.store(physical,seed);
+        const auto reservation=t.p.reservations.reserve(physical,t.p.memory);
+        t.packet({0x40194,0xfeed0001,0x40198,0xfeed0000,0x40208,0x148,0xc020c,pitch,zoff,zoff,
+                  0x4022c,pitch,0xc0a6c,0x207,1,1});
+        try {
+            if(clear) t.packet({0x41d8c,0,0x41d90,0xabcdef01,0x41d94,0xf3});else t.draw();
+            throw std::runtime_error("accepted physical color/depth alias");
+        } catch(const std::runtime_error& e) {
+            if(std::string_view(e.what())!="unsupported GCM physically overlapping color and depth") throw;
+        }
+        check(t.p.load(physical)==seed && reservation->valid,"rejected alias changed shared backing");
+    }
+}
 void pick_texture_unit() {
     Scene s(8,4,true);
     constexpr unsigned a=texture+0x8000,io=page+0x4000,ea=13*page+0x4000;
@@ -528,6 +624,72 @@ void pick_texture_unit() {
         if(std::string_view(e.what())!="unsupported GCM simultaneous texture units") throw;
     }
 }
+void binding_reuse() {
+    Scene s(8,4,true);
+    for(unsigned y=0;y<4;++y) for(unsigned x=0;x<8;++x) s.cpu_write(x,y,cpu_color+x+y*16);
+    for(unsigned i=0;i<3;++i)
+        s.p.store(vertices+32*i+16,std::bit_cast<uint32_t>(i==1?3.f:1.f));
+    bool changed=false;
+    auto verify=[&](bool repeat) {
+        for(unsigned y=0;y<4;++y) for(unsigned x=0;x<8;++x) {
+            const auto source_x=repeat?x:7;
+            const auto want=changed && y==1 && source_x==7?0x19e4ae46u:cpu_color+source_x+16*y;
+            check(s.pixel(x,y)==want,"stale sampler after addressing-mode or pixel change");
+        }
+    };
+    s.packet({0x41a08,0x301});s.draw();verify(true);
+    const auto warm=s.c.texture_work;
+    for(unsigned i=0;i<12;++i) {s.draw();verify(true);}
+    auto delta=[&] {
+        const auto& t=s.c.texture_work;
+        return std::array<uint64_t,3>{t.descriptor_sets-warm.descriptor_sets,
+                                      t.descriptor_writes-warm.descriptor_writes,t.sampler_creations-warm.sampler_creations};
+    };
+    check(delta()==std::array<uint64_t,3>{0,0,0},"stable draws recreated Vulkan descriptor sets or samplers");
+    s.packet({0x41a08,0x303});s.draw();verify(false);
+    check(delta()==std::array<uint64_t,3>{0,2,1},"sampler change did not refresh bound descriptors");
+    changed=true;s.cpu_write(7,1,0x19e4ae46);s.draw();verify(false);
+    check(delta()==std::array<uint64_t,3>{0,2,1},"image pixels forced descriptor recreation");
+    Scene other(4,2,true);other.draw();other.verify_all();
+    check(other.c.texture_work.descriptor_sets==0 && other.c.texture_work.descriptor_writes==2 &&
+          other.c.texture_work.sampler_creations==0,"replaced view ignored or rebuilt unchanged sampler");
+    s.draw();verify(false);
+    check(delta()==std::array<uint64_t,3>{0,4,1},"failed to rebind after another guest replaced the view");
+}
+void command_reuse() {
+    Scene s(8,4,true);s.draw();s.verify_all();
+    const auto ready=s.c.command_setups;
+    for(unsigned i=0;i<12;++i) {s.draw();s.verify_all();}
+    check(s.c.command_setups==ready,"completed draws recreated command pool/buffer/fence");
+    // Fail after command recording starts, including a pending texture change.
+    // The next valid draw must discard, not execute/reuse, the failed recording.
+    s.cpu_write(2,1,cpu_color);
+    s.packet({0x41a14,0x01030000,0x41808,5,0x41814,0x02000000});
+    try {
+        surface_method(s.p,s.c,0x1808,0);throw std::runtime_error("accepted invalid texture filter");
+    } catch(const std::runtime_error& e) {
+        if(std::string_view(e.what())!="unsupported GCM texture filter") throw;
+    }
+    check(s.pixel(2,1)==base_color,"failed command recording wrote guest target");
+    surface_method(s.p,s.c,0x1a14,0x01010000);surface_method(s.p,s.c,0x1808,0);
+    s.verify_all();
+    check(s.pixel(2,1)==cpu_color && s.c.command_setups==ready,"command pool did not recover after a recording error");
+}
+void bench_bindings() {
+    Scene s(32,16,true);
+    s.draw();s.verify_all();
+    const auto before=s.c.texture_work;
+    const auto previous_commands=s.c.command_setups;
+    const auto start=std::chrono::steady_clock::now();
+    for(unsigned i=0;i<160;++i) s.draw();
+    const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    s.verify_all();
+    const auto& after=s.c.texture_work;
+    std::cout<<"stable_draws=160 sets="<<after.descriptor_sets-before.descriptor_sets
+             <<" writes="<<after.descriptor_writes-before.descriptor_writes
+             <<" samplers="<<after.sampler_creations-before.sampler_creations<<" command_setups="<<s.c.command_setups-previous_commands
+             <<" series_ms="<<ms<<'\n';
+}
 void bench(bool partial,bool dense) {
     Scene s(1280,720,true);
     s.c.texture_partial=partial;
@@ -567,6 +729,7 @@ void bench(bool partial,bool dense) {
 }
 }
 int main(int argc,char** argv) try {
+    if(argc==2 && std::string_view(argv[1])=="--bench-bindings") {bench_bindings();return 0;}
     if(argc==2 && std::string_view(argv[1])=="--bc1-reference") block_texture(true);
     else if(argc==2 && std::string_view(argv[1])=="--bc2-reference") block_alpha(false,true);
     else if(argc==2 && std::string_view(argv[1])=="--bc3-reference") block_alpha(true,true);
@@ -580,7 +743,7 @@ int main(int argc,char** argv) try {
         replace_mapping();
         packed_textures();
         block_texture();
-        block_alpha(false);block_alpha(true);swizzled_argb();textured_quad();alpha_cutout();pick_texture_unit();
+        block_alpha(false);block_alpha(true);swizzled_argb();textured_quad();alpha_cutout();mapped_color_target();mapped_color_with_local_depth();pick_texture_unit();binding_reuse();command_reuse();
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

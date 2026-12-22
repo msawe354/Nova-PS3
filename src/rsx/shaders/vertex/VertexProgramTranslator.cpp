@@ -11,23 +11,10 @@ Shader translate_vertex(const Context& ctx) {
         if(pc>=program.capacity || !program.valid.test(pc))
             throw std::runtime_error("invalid GCM unterminated vertex shader");
         auto [a,c,d,e]=program.code[pc];
-        if((c>>27) || (a&0x28006000u) || (e&2))
+        const unsigned opcode=(c>>22)&31,scalar=c>>27;
+        if((opcode && scalar) || (a&0x28006000u) || (e&2))
             throw std::runtime_error("unsupported GCM vertex predicate, pairing or indexing");
-        unsigned opcode=(c>>22)&31;
-        if(opcode) {
-            unsigned op;
-            switch(opcode) {
-            case 1:case 2:case 3:case 4:case 5:op=opcode;break;
-            case 6:op=5;break; // DPH: shares DP3 operands, then adds src1.w.
-            case 7:case 8:case 9:case 10:op=opcode-1;break;
-            case 11:case 12:op=opcode-1;break; // SLT, SGE
-            case 14:case 15:op=opcode+2;break;
-            case 16:op=15;break; // SEQ
-            case 18:op=13;break; // SGT
-            case 19:op=12;break; // SLE
-            case 20:op=14;break; // SNE
-            default:throw std::runtime_error("unsupported GCM vertex opcode "+std::to_string(opcode));
-            }
+        if(opcode || scalar) {
             auto src=[&](unsigned slot) {
                 unsigned bits=slot==0?((c&255)<<9)|(d>>23):
                               slot==1?(d>>6)&0x1ffff:((d&63)<<11)|(e>>21);
@@ -42,15 +29,39 @@ Shader translate_vertex(const Context& ctx) {
                 for(unsigned i=0;i<4;i++) sw|=((bits>>(14-2*i))&3)<<(i*2);
                 return b.source(id,sw,bits&65536,a&(1u<<(21+slot)));
             };
-            Id x=src(0),y=0,z=0;
-            if(op>=2 && op<=15) y=src(op==3?2:1);
-            if(op==4) z=src(2);
-            Id v=opcode==6?b.homogeneous_dot(x,y):b.arithmetic(op,x,y,z);
+            Id v;
+            if(scalar) {
+                if(scalar!=2 && scalar!=3) throw std::runtime_error("unsupported GCM vertex scalar opcode "+std::to_string(scalar));
+                v=b.reciprocal(src(2),scalar==3);
+            } else {
+                unsigned op;
+                switch(opcode) {
+                case 1:case 2:case 3:case 4:case 5:op=opcode;break;
+                case 6:op=5;break; // DPH: shares DP3 operands, then adds src1.w.
+                case 7:case 8:case 9:case 10:op=opcode-1;break;
+                case 11:case 12:op=opcode-1;break; // SLT, SGE
+                case 14:case 15:op=opcode+2;break;
+                case 16:op=15;break; // SEQ
+                case 18:op=13;break; // SGT
+                case 19:op=12;break; // SLE
+                case 20:op=14;break; // SNE
+                default:throw std::runtime_error("unsupported GCM vertex opcode "+std::to_string(opcode));
+                }
+                Id x=src(0),y=0,z=0;
+                if(op>=2 && op<=15) y=src(op==3?2:1);
+                if(op==4) z=src(2);
+                v=opcode==6?b.homogeneous_dot(x,y):b.arithmetic(op,x,y,z);
+            }
             if(a&(1<<26)) v=b.clamp(v);
             unsigned mask=0;
-            for(unsigned i=0;i<4;i++) mask|=((e>>(16-i))&1)<<i;
-            auto dest=(e>>2)&31,temp=(a>>15)&63;
-            if((a>>30)&1) {
+            const unsigned top=scalar?20:16;
+            for(unsigned i=0;i<4;++i) mask|=((e>>(top-i))&1)<<i;
+            const auto dest=(e>>2)&31,temp=scalar?(e>>7)&63:(a>>15)&63;
+            // PSL1GHT scalar encodings use all six temp bits for the no-temp
+            // sentinel; upper-bank temps also set bit 12 but have no result.
+            if(scalar && dest!=31 && temp!=63) throw std::runtime_error("unsupported GCM scalar dual destination");
+            const bool result=scalar?(dest!=31 && temp==63):((a>>30)&1)!=0;
+            if(result) {
                 if(dest==0) position_mask|=mask;
                 results[dest]=b.merge(results[dest],v,mask);
             }

@@ -78,18 +78,31 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         catch(const std::out_of_range&) {return false;}
     };
     auto result=[&](uint64_t n){ if(d) {p.store(d,n>>32); p.store(d+4,n);} };
-    if((op==808 || op==809) && !writable(b,52)) return fault;
-    if(op==801 || op==805 || op==808 || op==811 || op==813 || op==814 || op==831 || op==840) {
-        if(!a || (op==801 && !writable(c,4))) return fault;
-        std::string path;
-        for(;;++a) {
+    const auto guest_path=[&](uint64_t addr,std::string& path)->uint32_t {
+        if(!addr) return fault;
+        for(;;++addr) {
             uint64_t offset;
-            try { offset=p.translate(a,1,MemoryManager::Read); }
+            try { offset=p.translate(addr,1,MemoryManager::Read); }
             catch(const std::out_of_range&) { return fault; }
             if(!p.memory[offset]) break;
             if(path.size()>=1024) return invalid;
             path+=char(p.memory[offset]);
         }
+        return 0;
+    };
+    if(op==812) {
+        std::string from,to;
+        if(auto rc=guest_path(a,from)) return rc;
+        if(auto rc=guest_path(b,to)) return rc;
+        if(!s.files && (from=="/dev_bdvd" || from.starts_with("/dev_bdvd/") ||
+                        to=="/dev_bdvd" || to.starts_with("/dev_bdvd/"))) return 0x80010026;
+        return s.files?s.files->rename_virtual(from,to):missing;
+    }
+    if((op==808 || op==809) && !writable(b,52)) return fault;
+    if(op==801 || op==805 || op==808 || op==811 || op==813 || op==814 || op==831 || op==840) {
+        if(op==801 && !writable(c,4)) return fault;
+        std::string path;
+        if(auto rc=guest_path(a,path)) return rc;
         if(op!=801 && op!=831 && path.ends_with('/')) path.pop_back();
         if((path==cache_root || path.starts_with(DiscFileTable::cache_prefix)) &&
            (!s.files || !s.files->cache_mounted)) return missing;

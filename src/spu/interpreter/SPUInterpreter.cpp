@@ -1,5 +1,7 @@
 #include "spu/SPU.hpp"
 #include "ExtendedSingle.hpp"
+#include "ExtendedArithmetic.hpp"
+#include "ShuffleBytes.hpp"
 #include <atomic>
 
 
@@ -101,11 +103,12 @@ void Spu::step(Ppu* cpu) {
                         i16*4+((ri16&0x18)?pc:0))&0x3fff0;
             if(code&0x80) dst=load_quad(local); else store_quad(local,dst);
         } else if((code&~127u)==0x580) { // shufb, RT is the control register
-            reg[(op>>21)&127]=bytes([&](unsigned i)->unsigned {
-                auto sel=byte(dst,i);
-                if(sel&128) return sel<192?0:sel<224?255:128;
-                return byte(sel&16?rhs:src,sel&15);
-            });
+            reg[(op>>21)&127]=spu_shuffle::execute(src,rhs,dst);
+        } else if((op>>28)>=13) { // FNMS, FMA, FMS: RT in bits 4:10, RC in low 7 bits
+            Quad result;
+            for(unsigned i=0;i<4;++i)
+                result[i]=spu_single::fused(src[i],rhs[i],dst[i],op>>28,fpscr[i]);
+            reg[code&127]=result;
         } else if((code&~127u)==0x400) {
             Quad result;
             for(unsigned i=0;i<4;i++) result[i]=(src[i]&~dst[i])|(rhs[i]&dst[i]);
@@ -203,6 +206,19 @@ void Spu::step(Ppu* cpu) {
                 }
                 dst[i]=result;
             }
+        } else if(code>=0x2c4 && code<=0x2c6) { // FA, FS, FM
+            for(unsigned i=0;i<4;++i)
+                dst[i]=code==0x2c6?spu_single::multiply(src[i],rhs[i],fpscr[i]):
+                                   spu_single::add_sub(src[i],rhs[i],code==0x2c5,fpscr[i]);
+        } else if(code==0x398) { // FSCRRD, reserved bits are kept zero
+            dst=fpscr;
+        } else if(code==0x3ba) { // FSCRWR, RT is a false target and is not changed
+            constexpr Quad used{0x00000f07,0x00003f07,0x00003f07,0x00000f07};
+            for(unsigned i=0;i<4;++i) fpscr[i]=src[i]&used[i];
+        } else if((op>>22)==0x1da || (op>>22)==0x1db) { // CSFLT, CUFLT
+            const unsigned scale=155u-((op>>14)&255);
+            for(unsigned i=0;i<4;++i)
+                dst[i]=scale<=127?spu_single::from_fixed(src[i],scale,(op>>22)&1,fpscr[i]):0;
         } else if((op>>22)==0x1d8 || (op>>22)==0x1d9) { // CFLTS, CFLTU (RI8)
             const unsigned i8=(op>>14)&255,scale=173u-i8;
             // Outside 0..127 the result is architecturally undefined:

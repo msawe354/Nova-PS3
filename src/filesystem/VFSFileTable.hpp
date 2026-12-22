@@ -13,9 +13,7 @@ namespace nova {
 struct DiscFileTable {
     static constexpr std::string_view cache_root="/dev_hdd1/cache";
     static constexpr std::string_view cache_prefix="/dev_hdd1/cache/";
-    static bool cache_path(std::string_view path) {
-        if(!path.starts_with(cache_prefix) || path.size()>1024) return false;
-        path.remove_prefix(cache_prefix.size());
+    static bool valid_components(std::string_view path) {
         for(;;) {
             auto slash=path.find('/');
             auto leaf=path.substr(0,slash);
@@ -24,6 +22,9 @@ struct DiscFileTable {
             if(slash==path.npos) return true;
             path.remove_prefix(slash+1);
         }
+    }
+    static bool cache_path(std::string_view path) {
+        return path.starts_with(cache_prefix) && path.size()<=1024 && valid_components(path.substr(cache_prefix.size()));
     }
     struct Buffer : std::vector<uint8_t> {
         bool cache{};
@@ -48,6 +49,7 @@ struct DiscFileTable {
     std::string pending_game;
     std::map<std::string,SFOMetadata> game_data;
     static constexpr uint64_t capacity=64ull<<20;
+    uint32_t rename_virtual(const std::string& from,const std::string& to);
     uint64_t free_bytes() const {
         uint64_t used=0;
         for(auto& [name,file]:files) used+=file->size();

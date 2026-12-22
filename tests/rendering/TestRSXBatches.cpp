@@ -177,8 +177,8 @@ struct Scene {
               p.load(z(1,3))==0xcccccca9 && p.load(Context::local)==0xff00ff00,
               "scissored color/depth/stencil readback failed");
     }
-    void two_sided_stencil() {
-        geometry();depth_setup();
+    void opposite_windings() {
+        geometry();
         // With the positive Y viewport in geometry(), each left triangle
         // winds clockwise in framebuffer coordinates; the right half reverses.
         constexpr std::array<std::array<float,2>,12> xy{{
@@ -189,6 +189,9 @@ struct Scene {
             for(unsigned k=0;k<2;++k) p.store(verts+16*i+4*k,std::bit_cast<unsigned>(xy[i][k]));
             p.store(verts+16*i+8,0);p.store(verts+16*i+12,0x3f800000);
         }
+    }
+    void two_sided_stencil() {
+        opposite_windings();depth_setup();
         constexpr auto seed=0x123456a0u,background=0xff012345u,red=0xffff0000u;
         auto reset=[&] {
             for(unsigned y=0;y<8;++y) for(unsigned x=0;x<10;++x) {
@@ -227,6 +230,57 @@ struct Scene {
         for(unsigned y=0;y<8;++y) for(unsigned x=0;x<8;++x)
             check(p.load(z(x,y))==0x12345670 && p.load(Context::local+4*(8*y+x))==red,
                   "stale two-sided stencil after disabling back face state");
+    }
+    void cull_faces() {
+        opposite_windings();depth_setup();
+        constexpr unsigned bg=0xff013579,red=0xffff0000,initial=0x65432170;
+        // All surviving fragments replace the low nibble of stencil.
+        packet({0x40328,1,0x4032c,0x0f,0xc0330,0x207,6,0xff,0xc033c,0x1e00,0x1e00,0x1e01});
+        auto run=[&](unsigned enabled,unsigned face,unsigned winding,bool reflect,unsigned visible) {
+            for(unsigned y=0;y<8;++y) for(unsigned x=0;x<10;++x) {
+                p.store(z(x,y),initial);
+                if(x<8) p.store(Context::local+4*(8*y+x),bg);
+            }
+            packet({0x4183c,enabled,0x81830,face,winding,0x40a34,reflect?0xc0800000u:0x40800000u,
+                    0x41808,5,0x41814,0x0b000000,0x41808,0});
+            for(unsigned y=0;y<8;++y) for(unsigned x=0;x<10;++x) {
+                const bool pass=x<8 && (visible&(x<4?1:2));
+                if(x<8) check(p.load(Context::local+4*(8*y+x))==(pass?red:bg),"incorrect face culling color");
+                check(p.load(z(x,y))==(pass?(initial|6):initial),"culled face wrote depth/stencil/padding");
+            }
+        };
+        run(1,0x404,0x900,false,2);run(1,0x405,0x900,false,1);
+        run(1,0x405,0x901,false,2);run(1,0x405,0x901,true,1);
+        run(1,0x408,0x901,true,0);run(0,0x408,0x901,true,3);
+        run(1,0x404,0x900,false,2); // return to an earlier pipeline
+    }
+    void blend_factors() {
+        geometry();packet({0x40310,1,0x40320,0x80068006,0x808c0,4u<<16|2,3u<<16|1});
+        auto run=[&](unsigned src_factor,unsigned dst_factor,unsigned constant,unsigned background,
+                     unsigned source_alpha,unsigned expected) {
+            for(unsigned i=0;i<4;++i) {
+                const auto value=i==3?source_alpha/255.f:1.f;
+                p.store(Context::local+fp+16+4*i,std::rotl(std::bit_cast<unsigned>(value),16));
+            }
+            for(unsigned i=0;i<64;++i) p.store(Context::local+4*i,background);
+            // PSL1GHT emits both blend colors. COLOR2 does not supply ARGB8.
+            packet({0x80314,src_factor,dst_factor,0x4031c,constant,0x4037c,0x1cde9f06,
+                    0x41808,5,0x41814,0x02000001,0x41808,0});
+            for(unsigned y=0;y<8;++y) for(unsigned x=0;x<8;++x)
+                check(p.load(Context::local+4*(8*y+x))==(x>=2 && x<6 && y>=1 && y<4?expected:background),
+                      "incorrect constant/destination/saturate blend factor");
+        };
+        constexpr unsigned bg=0x703050a8,c=0x2080bf39;
+        run(0x80018001,0,c,bg,255,c);
+        run(0x80018001,0,0xd040173f,bg,255,0xd040173f);
+        run(0x80028002,0,c,bg,255,~c);
+        run(0x80048003,0,c,bg,255,0xdf202020);
+        run(0,0x80018001,c,0xffffffff,255,c);
+        run(0x03060306,0,0,bg,255,bg);
+        run(0x03070307,0,0,bg,255,~bg);
+        run(0x03080308,0,0,0x60324468,0x40,0x40404040);
+        run(0x03080308,0,0,0x60324468,0xc0,0xc09f9f9f);
+        run(0x03080308,0,0,0xff324468,0xc0,0xc0000000);
     }
     void blend_equations() {
         geometry();
@@ -302,6 +356,63 @@ struct Scene {
         packet({0x41808,9,0x41814,0x02000000,0x41808,0,0x4e920,0});
         verify([](unsigned,unsigned){return false;});
     }
+    void restart_decode() {
+        packet({0x41808,6,0x41dac,1,0x41db0,0x123,0x41814,0x02000122,0x4180c,0x01230124,
+                0x41dac,0,0x41810,0x123,0x41dac,1,0x41db0,0x22,0x41810,0x22,
+                0x41db0,0xffff0123u,0x4180c,0x01230123});
+        check(c->restart_positions==std::vector<uint32_t>{4,6},
+              "DRAW_ARRAYS restarted, marker truncated, or old restart state reused");
+        const auto saved=c->vertex_indices;
+        p.store(page-4,0x00000123);
+        packet({0x41db0,0x123,0x8181c,page-2,0x11});
+        reject([&]{surface_method(p,*c,0x1824,0x01000000);},"unmapped GCM index array");
+        check(c->vertex_indices==saved && c->restart_positions==std::vector<uint32_t>{4,6},
+              "failed index fetch partially appended restart boundaries");
+    }
+    void restart_draws() {
+        geometry();
+        p.store(Context::local+fp+16,std::rotl(std::bit_cast<unsigned>(0.25f),16));
+        packet({0x40310,1,0x80314,0x10001,0x10001,0x40320,0x80068006,0x41dac,1,0x4183c,1,0x81830,0x405,0x900});
+        for(unsigned mode:{6u,7u}) {
+            for(unsigned island=0;island<2;++island) {
+                const unsigned left=island?5:0,top=island?4:1;
+                for(unsigned n=0;n<4;++n) {
+                    const unsigned x=left+3*(mode==6?(n&1):(n==1 || n==2));
+                    const unsigned y=top+3*(n>=2);
+                    const auto i=island*4+n;
+                    p.store(verts+16*i,std::bit_cast<unsigned>(x/4.f-1));
+                    p.store(verts+16*i+4,std::bit_cast<unsigned>(y/4.f-1));
+                    p.store(verts+16*i+8,0);p.store(verts+16*i+12,0x3f800000);
+                }
+            }
+            for(bool short_index:{false,true}) {
+                for(unsigned i=0;i<64;++i) p.store(Context::local+i*4,0);
+                const auto marker=short_index?0xfecau:0xfff12345u;
+                packet({0x41db0,marker,0x41808,mode,0x41810,marker}); // Leading restart.
+                // The first island has an odd number of indices, ending in a
+                // degenerate. Back-face culling would expose leaked strip parity.
+                const unsigned order[]={0,1,2,3,3,marker,marker,4,5,6,7,marker};
+                if(short_index) {
+                    for(unsigned i=0;i<12;i+=2) p.store(indices+2*i,(order[i]<<16)|order[i+1]);
+                    packet({0x8181c,indices,0x11,0x41824,0x05000000,0x41824,0x05000006});
+                } else {
+                    for(auto v:order) packet({0x41810,v});
+                }
+                packet({0x41810,marker,0x41808,0});
+                for(unsigned y=0;y<8;++y) for(unsigned x=0;x<8;++x) {
+                    const bool visible=(x<3 && y>=1 && y<4) || (x>=5 && y>=4 && y<7);
+                    check(p.load(Context::local+4*(8*y+x))==(visible?0xff400000u:0),
+                          "primitive restart bridged islands, lost triangles or double blended");
+                }
+            }
+        }
+        // An all-restart or too-short stream does not fetch any vertex or
+        // claim a draw-backed frame.
+        c->draw_since_flip=false;
+        packet({0x41db0,0xf1234567,0x41808,6,0x41810,0xf1234567,0x41810,0xeeeeeeee,
+                0x41810,0xf1234567,0x41808,0});
+        check(!c->draw_since_flip,"empty restarted strip reported a draw");
+    }
     void shader_vector_math() {
         geometry();
         using Quad=VertexProgram::Quad;
@@ -360,6 +471,74 @@ struct Scene {
         packet({0x41efc,0,0x101f00,nan_b[0],nan_b[1],nan_b[2],nan_b[3]});
         program({Quad{(14u<<24)|(1u<<13)|dst|1,always|id|1,id|1,0}});
         for(auto rel:relations) vertex(rel.vp,0x00ffff00);
+    }
+    void scalar_reciprocal() {
+        geometry();
+        constexpr unsigned mov=1u<<22,va=(0x1bu<<8)|2,k=(0x1bu<<8)|3;
+        constexpr unsigned r37=(0x1bu<<8)|(37u<<2)|1,all=15u<<13;
+        auto vp=[&](Quad q){packet({0x100b80,q[0],q[1],q[2],q[3]});};
+        const Quad position={(1u<<30)|(63u<<15),mov|(va>>9),(va&511)<<23,all};
+        auto scalar=[&](unsigned src,unsigned cn,unsigned dest,unsigned temp,unsigned mask,bool end,unsigned op=2) {
+            return Quad{63u<<15,(op<<27)|(cn<<12),src>>11,((src&2047)<<21)|(mask<<17)|(temp<<7)|(dest<<2)|unsigned(end)};
+        };
+        auto constants=[&](Quad a,Quad b) {
+            packet({0x41efc,0,0x201f00,a[0],a[1],a[2],a[3],b[0],b[1],b[2],b[3]});
+        };
+        auto verify=[&](unsigned expected) {
+            for(unsigned i=0;i<64;++i) p.store(Context::local+i*4,0x43218765);
+            packet({0x41808,5,0x41814,0x02000001,0x41808,0});
+            for(unsigned i=0;i<64;++i) check(p.load(Context::local+i*4)==expected,"incorrect vertex scalar reciprocal");
+        };
+        const Quad frag={(1u<<24)|(1u<<13)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|1u,0,0};
+        for(unsigned i=0;i<4;++i) p.store(Context::local+fp+4*i,std::rotl(frag[i],16));
+        // RCP(8)=1/8, whose UNORM8 result is unambiguously 32. An exact
+        // 1/2 may produce either 127 or 128; test that value in the VP below.
+        constants({0,0x41000000,0x40800000,0x40000000},{0x3f800000,0,0,0x3f800000});
+        const unsigned yyyy=(0x55u<<8)|3,zzzz=(0xaau<<8)|3;
+        packet({0x41e9c,0});vp(position);vp(scalar(yyyy,0,1,63,15,true));verify(0x20202020);
+        packet({0x41e9c,0});vp(position);
+        vp({(1u<<30)|(63u<<15),mov|(1u<<12)|(k>>9),(k&511)<<23,all|4});
+        vp(scalar(yyyy,0,1,63,5,true));verify(0x20ff2000); // Only G/W overwritten.
+        packet({0x41e9c,0});vp(position);vp(scalar(zzzz,0,31,37,15,false));
+        vp({(1u<<30)|(63u<<15),mov|(r37>>9),(r37&511)<<23,all|5});verify(0x40404040);
+        // Keep the exact RCP(2)=0.5 regression without quantizing 0.5 itself.
+        constexpr unsigned wwww=(0xffu<<8)|3,half=0x3f000000;
+        constants({0,0x41000000,0x40800000,0x40000000},{half,half,half,half});
+        packet({0x41e9c,0});vp(position);vp(scalar(wwww,0,31,37,15,false));
+        vp({(1u<<30)|(63u<<15),(16u<<22)|(1u<<12)|(r37>>9),((r37&511)<<23)|(k<<6),all|5});
+        verify(0xffffffff); // SEQ r37, c1, replicated to all four channels.
+        // Classify inside the VP so infinity and signed zero are not lost by interpolation.
+        auto sign=[&](unsigned bits,unsigned count,unsigned want) {
+            constants({bits,0,0,0},{0,0,0,0});packet({0x41e9c,0});vp(position);
+            vp(scalar(3,0,31,37,15,false));
+            for(unsigned i=1;i<count;++i) vp(scalar((37u<<2)|1,0,31,37,15,false));
+            vp({(1u<<30)|(63u<<15),(11u<<22)|(1u<<12)|(r37>>9),((r37&511)<<23)|(k<<6),all|5});
+            verify(want); // SLT r37, zero
+        };
+        sign(0x80000000,1,0xffffffff);sign(0,1,0);
+        sign(0xff800000,2,0xffffffff);sign(0x7f800000,2,0);
+        // RCC compares in the VP against exact IEEE bit-pattern limits from
+        // NV_vertex_program1_1; UNORM conversion alone cannot see these bounds.
+        for(auto [input,expected]:{std::pair{0u,0x5f800000u},std::pair{0x7f800000u,0x1f800000u},
+             std::pair{0x1f000000u,0x5f800000u},std::pair{0x60000000u,0x1f800000u},
+             std::pair{0x1f800000u,0x5f800000u},std::pair{0x5f800000u,0x1f800000u},
+             std::pair{0x20000000u,0x5f000000u},std::pair{0x5f000000u,0x20000000u},
+             std::pair{0x40800000u,0x3e800000u}}) for(unsigned sign:{0u,0x80000000u}) {
+            const auto want=expected|sign;
+            constants({input|sign,0,0,0},{want,want,want,want});
+            packet({0x41e9c,0});vp(position);vp(scalar(3,0,31,37,15,false,3));
+            vp({(1u<<30)|(63u<<15),(16u<<22)|(1u<<12)|(r37>>9),((r37&511)<<23)|(k<<6),all|5});
+            verify(0xffffffff);
+        }
+        // FP unordered-not-equal observes the VP NaN before UNORM conversion.
+        const Quad neq={(14u<<24)|(1u<<13)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|1u,(0xe4u<<9)|1u,0};
+        for(unsigned i=0;i<4;++i) p.store(Context::local+fp+4*i,std::rotl(neq[i],16));
+        constants({0x7fc00001,0,0,0},{0,0,0,0});packet({0x41e9c,0});vp(position);
+        vp(scalar(3,0,1,63,15,true));verify(0xffffffff);
+        packet({0x41e9c,0});vp(position);vp(scalar(3,0,1,63,15,true,3));verify(0xffffffff);
+        // Co-issued instructions remain explicitly rejected (no made-up ordering).
+        packet({0x41e9c,0});vp(position);auto pair=scalar(yyyy,0,1,63,15,true);pair[1]|=mov;vp(pair);
+        reject([&]{(void)shaders_for_draw(p,*c);},"unsupported GCM vertex predicate, pairing or indexing");
     }
     void shader_reuse() {
         geometry();
@@ -550,6 +729,7 @@ struct Scene {
 int main(int argc,char** argv) try {
     if(argc==2 && std::string_view(argv[1])=="--bench-shader-cache") {Scene{}.shader_benchmark();return 0;}
     Scene{}.index_tests();
+    Scene{}.restart_decode();
     Scene{}.depth_clear();
     Scene{}.half_array_values();
     Scene{}.half_split_mapping();
@@ -558,9 +738,13 @@ int main(int argc,char** argv) try {
         Scene{}.depth_draw();
         Scene{}.stencil_draw();
         Scene{}.two_sided_stencil();
+        Scene{}.cull_faces();
         Scene{}.blend_equations();
+        Scene{}.blend_factors();
         Scene{}.quad_draws();
+        Scene{}.restart_draws();
         Scene{}.shader_vector_math();
+        Scene{}.scalar_reciprocal();
         Scene{}.shader_reuse();
         Scene{}.half_array_draw();
     }

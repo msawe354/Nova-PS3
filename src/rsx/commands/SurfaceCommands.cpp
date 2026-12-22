@@ -1,4 +1,5 @@
 #include "rsx/RSXContext.hpp"
+#include "rsx/commands/MappedColorTarget.hpp"
 #include "rsx/shaders/ShaderProgram.hpp"
 #include "rsx/fifo/FIFOParser.hpp"
 #include <sstream>
@@ -19,7 +20,7 @@ DepthSurface depth_surface(const Context& ctx,unsigned right,unsigned bottom) {
     return {offset,pitch};
 }
 namespace {
-// Linear 32-bit local color attachments. Reject unsupported targets before
+// Linear 32-bit color attachments. Reject unsupported targets before
 // touching memory, including out-of-bounds rectangles.
 void clear(Ppu& p,Context& ctx,uint32_t bits) {
     auto reg=[&](unsigned offset){return ctx.registers[offset/4];};
@@ -45,14 +46,22 @@ void clear(Ppu& p,Context& ctx,uint32_t bits) {
     constexpr unsigned address[]={0x210,0x218,0x288,0x28c};
     constexpr unsigned stride[]={0x20c,0x21c,0x280,0x284};
     constexpr unsigned dma[]={0x194,0x18c,0x1b4,0x1b8};
+    std::optional<MappedColorTarget> mapped;
     for(unsigned i=0;i<4;i++) if(enable&(1u<<i)) {
         auto offset=reg(address[i]),pitch=reg(stride[i]);
+        if(reg(dma[i])==0xfeed0001) {
+            if((enable&15)!=(1u<<i))
+                throw std::runtime_error("unsupported mapped GCM clear with other attachments");
+            mapped.emplace(p,ctx,offset,pitch,x,y,w,h);
+            continue;
+        }
         if((reg(dma[i]) && reg(dma[i])!=0xfeed0000) || ((offset|pitch)&3) ||
            pitch<(x+w)*4 || uint64_t(offset)+uint64_t(y+h-1)*pitch+4*(x+w)>Context::bytes)
             throw std::runtime_error("unsupported GCM clear target");
     }
     if(bits&3) {
         auto z=depth_surface(ctx,x+w,y+h);
+        if(mapped) mapped->check_depth(p,z,x,y,w,h,true);
         uint32_t zmask=((bits&1)?0xffffff00u:0u)|((bits&2)?0xffu:0u),zval=reg(0x1d8c);
         if constexpr(std::endian::native==std::endian::little) {
             zmask=std::byteswap(zmask); zval=std::byteswap(zval);
@@ -76,20 +85,20 @@ void clear(Ppu& p,Context& ctx,uint32_t bits) {
     }
     std::array<uint32_t,4096> solid;
     if(mask==UINT32_MAX) std::fill_n(solid.begin(),w,color);
+    auto fill=[&](uint8_t* dst,unsigned /*packed*/,unsigned n) {
+        if(mask==UINT32_MAX) std::memcpy(dst,solid.data(),n);
+        else for(unsigned j=0;j<n;j+=4) {
+            uint32_t value;
+            std::memcpy(&value,dst+j,4);
+            value=(value&~mask)|(color&mask);
+            std::memcpy(dst+j,&value,4);
+        }
+    };
+    if(mapped) {mapped->write(p,fill);return;}
     for(unsigned i=0;i<4;i++) if(enable&(1u<<i)) {
         for(unsigned row=y;row<y+h;row++) {
             auto addr=uint64_t(Context::local)+reg(address[i])+row*reg(stride[i])+x*4;
-            auto dst=p.memory.data()+p.translate(addr,4*w,MemoryManager::Write);
-            if(mask==UINT32_MAX) {
-                std::memcpy(dst,solid.data(),4*w);
-                continue;
-            }
-            for(unsigned j=0;j<w;++j,dst+=4) {
-                uint32_t value;
-                std::memcpy(&value,dst,4);
-                value=(value&~mask)|(color&mask);
-                std::memcpy(dst,&value,4);
-            }
+            fill(p.memory.data()+p.translate(addr,4*w,MemoryManager::Write),0,4*w);
         }
     }
 }
@@ -112,7 +121,7 @@ void surface_method(Ppu& p,Context& ctx,uint32_t method,uint32_t value) {
             throw std::runtime_error("invalid GCM begin/end sequence");
         if(value) {
             ctx.inline_words.clear();
-            ctx.vertex_indices.clear();
+            ctx.vertex_indices.clear();ctx.restart_positions.clear();
             ctx.inline_vertices.clear();
         } else if(!ctx.inline_words.empty() || !ctx.vertex_indices.empty()) {
             if(!ctx.inline_words.empty()) decode_inline(ctx);

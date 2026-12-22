@@ -52,6 +52,21 @@ Syscall tests cover only a single process and thread. FIFO tests exercise
 two method numbers with a synthetic packet, pending hardware validation.
 No existing emulator runtime or source files were used as build inputs.
 
+## Virtual profile string HLE
+
+The independent black-box `sysutil_profile` test binds the import, executes
+original guest PPU instructions, and checks termination and buffer guards.
+The implementation used only the
+[public PSL1GHT system parameter declarations](https://github.com/ps3dev/PSL1GHT/blob/8dbf1bf917e7/ppu/include/sysutil/sysutil.h)
+and [export table](https://github.com/ps3dev/PSL1GHT/blob/8dbf1bf917e7/ppu/sprx/libsysutil/exports.h),
+not a third-party emulator implementation. For the console nickname (0x113)
+and current username (0x131), NOVA supplies fixed offline names in the
+declared 128- and 64-byte buffers respectively. No host account or computer
+name is consulted. Only these exact documented capacities are supported.
+Rejecting other sizes/IDs and inaccessible pointers without partial writes
+uses NOVA's existing sysutil validation status; it is not evidence of
+firmware behavior for undocumented sizes or exact error-code precedence.
+
 ## Exact linear texture reuse
 
 The texture method fields follow PSL1GHT's [NV40 declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h).
@@ -736,3 +751,156 @@ setting use the standard sleep path instead. Neither path changes the system
 timer resolution. The normal and fallback tests check that a guest delay
 does not finish early or duplicate a pending display callback.
 The handle-lifetime test retires 48 separate host scheduling threads.
+
+### Guest PAMF extent queries
+The module ID 0x12 is documented by [PSL1GHT](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysmodule/sysmodule.h).
+The metadata-query names and NIDs are also recorded in the open
+[ps3ida module catalog](https://github.com/kakaroto/ps3ida/blob/master/ps3.xml).
+The public [RPCS3 cellPamf module](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellPamf.cpp)
+and its [error declarations](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellPamf.h)
+were consulted for call signatures, optional outputs and return values. The
+0041 prefix reader, guest memory scatter-write preflight, and guest ELF tests
+are independently implemented; no third-party implementation is bundled.
+
+The PAMF filter descriptor layout and type/channel mapping use the same public
+module declarations and ps3ida NID catalog above. The descriptor is tested on
+independently generated video and LPCM PES, with no third-party source copied.
+
+Guest track-reader signatures and the 128-byte guest object layout are based
+on the published RPCS3 declarations and the ps3ida identifiers linked above.
+Only the tested one-group open subset is supported; fixture code is original.
+
+AVC timestamp association follows ITU-T H.222.0 section 2.4.3.7 (first AVC
+access unit commencing in a PES), cross-checked against external FFprobe on
+generated multiplexed and split-boundary input, never a game file.
+
+Guest stream-info descriptors follow the publicly declared CellPamfAvcInfo,
+CellPamfM2vInfo and CellPamfLpcmInfo fields and enums in the module references
+above. Profile, level and visible dimensions were independently checked by
+FFprobe of each original generated elementary stream. No codec library source
+or third-party ABI implementation is included.
+
+## Face culling
+
+[PSL1GHT's public method definitions](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
+specify CULL_FACE, FRONT_FACE and CULL_FACE_ENABLE, together with the three
+guest face selections. Vulkan applies these to the actual primitives after
+guest viewport transformation; see [polygon facing and culling](https://docs.vulkan.org/spec/latest/chapters/primsrast.html).
+The open guest test checks opposite windings in one draw, both orientations,
+reflected Y, disabled/FRONT/BACK/FRONT_AND_BACK modes and color/stencil
+preservation on rejected fragments. Enabled culling needs explicit face state.
+
+## Mapped main-memory color attachment
+
+[PSL1GHT SetSurface](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h)
+and its [GCM location definitions](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h)
+specify a host-buffer DMA object, offset and pitch independently for each color
+attachment. The mapped path handles one linear ARGB8 attachment in ordinary PPU
+RAM, optionally alongside uncompressed local Z24S8. Tiling and MSAA are excluded. Clears and draws preflight every
+visible read/write span, preserving row gaps and guest reservation invalidations.
+A generated FIFO case clears, draws and samples back across physically separated
+IO pages. Missing/read-only pages are rejected before any color or reservation
+changes; no private images, software, or console traces are used.
+When local depth/stencil is active, the scissored physical rows are checked
+against all mapped color spans before either attachment can change. Tests cover
+equal offsets on distinct backing, disjoint rows interleaved in one physical
+page, depth rejection/pass and physical color/depth alias refusal for clear
+and draw, without invalidating the old reservation on refusal.
+
+## Vulkan binding reuse
+
+After the previous draw's fence completes, a device thread can reuse its
+descriptor pool/set and active sampler per physical slot. Image-view replacement,
+sampler parameters or the active binding count force a rewrite even if a driver
+recycles a handle; modified texels do not change descriptor identity. Lifetime
+and update restrictions follow [vkUpdateDescriptorSets](https://docs.vulkan.org/refpages/latest/refpages/source/vkUpdateDescriptorSets.html).
+The open test changes U addressing between repeat and clamp, mutates an actual
+texel and replaces the image extent from a different guest. The synthetic
+`rsx_texture_reuse_tests --bench-bindings` checks the pixels before/after 160
+already-warm draws and reports exact object/update counts and elapsed time. It
+does not measure emulated game frame rate.
+On Linux x86-64/Mesa lavapipe in one Release workspace, 17 alternating A/B pairs
+of that 32×16 scene (timing without validation, correctness run separately with
+Khronos validation) gave medians of 13.0252 vs 11.8319 ms per 160 draws; the
+new path won 14 pairs. The old path allocated 160 sets/160 samplers and made
+320 descriptor writes after warm-up in every series, versus zero of each.
+
+## ARGB8 blend factors
+
+The public [NV30/40 register map](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv30-40_3d.xml)
+defines the B/G/R/A bit order of BLEND_COLOR; PSL1GHT's SetBlendColor emits
+both color words. Only the first word applies to our 8-bit attachment path.
+Constant color/alpha (and their complements), destination color and its
+complement, and saturating source alpha follow the
+[Vulkan blend-factor equations](https://docs.vulkan.org/spec/latest/chapters/framebuffer.html).
+Changing blend constants is dynamic and does not become a pipeline-key
+component. A scissored unprotected FIFO case checks ten exact ARGB results,
+including both sides of the saturate minimum and alpha's special factor of one.
+
+## Vertex scalar reciprocal
+
+The homebrew [PSL1GHT cgcomp emitter](https://github.com/ps3dev/PSL1GHT/blob/f649a08f/tools/cgcomp/source/compilervp.cpp)
+and its [RSX fields](https://github.com/ps3dev/PSL1GHT/blob/f649a08f/tools/cgcomp/include/nv40_vertprog.h)
+specify the scalar opcode, source slot 2, mask, result and six-bit temp (including
+the no-temp sentinel). [NV_vertex_program](https://registry.khronos.org/OpenGL/extensions/NV/NV_vertex_program.txt)
+specifies replicated reciprocal and the signed zero/infinity results. The
+translator handles those exceptional inputs explicitly instead of depending on
+a Vulkan driver's divide-by-zero behavior. Guest tests exercise swizzle, masked
+output, upper-bank temp 37, sign classification and NaN. Scalar/vector co-issue,
+predication, other scalar opcodes and branching are not claimed by this test.
+
+RCC follows the exact magnitude limits and signed-zero rule specified by
+[NV_vertex_program1_1](https://registry.khronos.org/OpenGL/extensions/NV/NV_vertex_program1_1.txt).
+The two finite limit bit patterns are 0x1F800000 and 0x5F800000. A guest VP
+compares its actual result with independent constants for 18 signed inputs,
+including zeros, infinities, the exact boundaries and interior/exterior values.
+NaN is checked in the fragment stage, not by relying on an RGBA8 NaN conversion.
+
+## Optional XInput stick deadzone
+
+The host policy follows the circular thumbstick deadzone described in
+[Microsoft's XInput guide](https://learn.microsoft.com/en-us/windows/win32/xinput/getting-started-with-xinput#dead-zone)
+and the left/right recommended thresholds in the public
+[XInput header](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/Xinput.h).
+It is not a PS3 hardware calibration. TestPadDeadzone sends original synthetic
+stick values through NOVA's real cellPad reporting and checks the unchanged off
+path exhaustively; these tests do not exercise a physical Windows controller.
+
+## Indexed triangle strip/fan restart
+
+[PSL1GHT restart commands](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h)
+set an enable and arbitrary restart index. Following [NV_primitive_restart](https://registry.khronos.org/OpenGL/extensions/NV/NV_primitive_restart.txt),
+a matching index ends one primitive and starts another; it is not a vertex.
+The FIFO retains actual marker positions after successful packet decoding;
+ordinary DRAW_ARRAYS and disabled/differently valued sentinels are not split.
+Valid strip/fan segments become separate draws within one Vulkan render pass.
+Tests check nonconnecting islands, front-face parity, 16/32-bit elements,
+missing-page packet atomicity and empty/short segments without a draw-backed
+flip. Restart on other topologies is still explicitly rejected.
+
+## Fenced command reuse
+
+The synchronous graphics path reuses one command pool, one primary command
+buffer and one fence per device thread. It still waits for completion before
+guest readback, and resets the pool only with no pending work, as required by
+[vkResetCommandPool](https://docs.vulkan.org/refpages/latest/refpages/source/vkResetCommandPool.html)
+and [vkResetFences](https://docs.vulkan.org/refpages/latest/refpages/source/vkResetFences.html).
+A synthetic test abandons command recording on an unsupported sampler, retries
+the unchanged draw with valid state, and verifies the updated texture and all
+pixels. This is not asynchronous graphics submission.
+In 21 alternating Release A/B pairs (Linux/Mesa lavapipe, no forced validation
+in the timed runs), the 160-draw medians were 11.6184 vs 11.6240 ms. Resource
+setups fell from 160 to zero, but no end-to-end speedup was established on this
+software driver. Correctness and failed-recording recovery were validated
+separately with the Khronos validation layer.
+
+
+### Rename in writable guest storage
+
+The two pathname arguments and syscall 812 come from PSL1GHT's
+[public filesystem declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/file.h);
+errors use its [LV2 errno mapping](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librt/lv2errno.c).
+NOVA changes virtual names only within one mounted cache or session game-data
+namespace. Its current policy rejects replacing an open destination file.
+An original PPC64 guest keeps its source fd across rename and checks the new
+name and contents again after restarting from the persisted cache snapshot.

@@ -1,5 +1,13 @@
 'use strict';
 const tickPattern = /^NOVA_FRAME_TICK ([0-9]{1,16}) ([01])$/;
+// undefined: unrelated channel; null: malformed/unsafe tick; object: valid tick.
+// Clock order is checked by the caller against its last accepted timestamp.
+function parseFrameTick(line) {
+    const match = tickPattern.exec(line);
+    if (!match) return /^NOVA_FRAME_TICK(?:\s|$)/.test(line) ? null : undefined;
+    const us = Number(match[1]);
+    return Number.isSafeInteger(us) ? {us, draw:match[2] === '1'} : null;
+}
 const maxIntervals = 100000;
 function round(value) { return Math.round(value * 1000) / 1000; }
 function frameMetrics(warmupSeconds, sampleSeconds) {
@@ -7,18 +15,13 @@ function frameMetrics(warmupSeconds, sampleSeconds) {
     let invalid = false, intervals = [];
     return {
         tick(line) {
-            const match = tickPattern.exec(line);
-            if (!match) {
-                // Ignore unrelated output, but not a damaged record from our own channel.
-                if (!/^NOVA_FRAME_TICK(?:\s|$)/.test(line)) return false;
+            const tick = parseFrameTick(line);
+            if (tick === undefined) return false;
+            if (tick === null || (last !== undefined && tick.us < last)) {
                 invalid = true;
                 return true;
             }
-            const us = Number(match[1]);
-            if (!Number.isSafeInteger(us) || (last !== undefined && us < last)) {
-                invalid = true;
-                return true;
-            }
+            const {us} = tick;
             if (origin === undefined) {
                 origin = us;
                 start = origin + warmupSeconds * 1000000;
@@ -31,7 +34,7 @@ function frameMetrics(warmupSeconds, sampleSeconds) {
             last = us;
             if (us < start || us >= end) return true;  // Half-open measurement window.
             flips++;
-            if (match[2] === '1') {
+            if (tick.draw) {
                 if (lastDraw !== undefined) {
                     if (intervals.length >= maxIntervals) invalid = true;
                     else intervals.push(us - lastDraw);
@@ -74,4 +77,4 @@ function frameMetrics(warmupSeconds, sampleSeconds) {
         },
     };
 }
-module.exports = {frameMetrics};
+module.exports = {frameMetrics, parseFrameTick};

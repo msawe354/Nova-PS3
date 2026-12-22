@@ -32,5 +32,6 @@ struct TextureMemo {
 };
 struct TextureWork {
     uint64_t decoded{},uploads{},partial_uploads{},uploaded_bytes{};
+    uint64_t descriptor_sets{},descriptor_writes{},sampler_creations{};
 };
 }

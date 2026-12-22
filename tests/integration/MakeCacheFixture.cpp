@@ -30,6 +30,8 @@ void write_elf(const std::filesystem::path& file,std::string_view mode) {
     text(param,mode=="other"?"NOVA-B":"NOVA-A");
     text(dir,"/dev_hdd1/cache/nested");
     text(path,"/dev_hdd1/cache/nested/synthetic.txt");
+    constexpr unsigned renamed_path=0x790;
+    text(renamed_path,"/dev_hdd1/cache/nested/published.txt");
     if(mode=="write") image.store(data,0x00005445);
     unsigned pc=256;
     const auto emit=[&](uint32_t instruction) {image.store(pc,instruction);pc+=4;};
@@ -54,6 +56,21 @@ void write_elf(const std::filesystem::path& file,std::string_view mode) {
         lwz(3,fd);li(4,data);li(5,4);li(6,bytes);syscall(803);require_eq(3,0);
         lwz(7,bytes+4);require_eq(7,4);
         lwz(3,fd);syscall(804);require_eq(3,0);
+    } else if(mode=="rename" || mode=="renamed") {
+        const auto read_and_close=[&] {
+            lwz(3,fd);li(4,data);li(5,4);li(6,bytes);syscall(802);require_eq(3,0);
+            lwz(7,bytes+4);require_eq(7,4);lwz(7,data);require_eq(7,0x5445);
+            lwz(3,fd);syscall(804);require_eq(3,0);
+        };
+        if(mode=="rename") {
+            li(3,path);li(4,0);li(5,fd);syscall(801);require_eq(3,0);
+            li(3,path);li(4,renamed_path);syscall(812);require_eq(3,0);
+            read_and_close(); // old source fd still denotes the renamed buffer
+        }
+        li(3,path);li(4,0);li(5,fd);syscall(801);
+        emit(0x6c638001);require_eq(3,6);
+        li(3,renamed_path);li(4,0);li(5,fd);syscall(801);require_eq(3,0);
+        read_and_close(); // also tested in a separate emulator launch
     } else if(mode=="resize" || mode=="resized") {
         const bool modify=mode=="resize";
         li(3,path);li(4,modify?2:0);li(5,fd);syscall(801);require_eq(3,0);
@@ -106,6 +123,6 @@ void write_elf(const std::filesystem::path& file,std::string_view mode) {
 }
 int main(int argc,char**) try {
     if(argc!=1) return 2;
-    for(auto mode:{"write","read","clear","other","missing","interrupted","before-mount","resize","resized"}) write_elf(std::string(mode)+".elf",mode);
+    for(auto mode:{"write","read","clear","other","missing","interrupted","before-mount","resize","resized","rename","renamed"}) write_elf(std::string(mode)+".elf",mode);
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

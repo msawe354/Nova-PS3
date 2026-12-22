@@ -17,6 +17,7 @@ struct Spu {
     using U32 = std::uint32_t;
     using Quad = std::array<U32,4>;
     std::array<Quad,128> reg{};
+    Quad fpscr{};
     std::vector<std::uint8_t> ls = std::vector<std::uint8_t>(256*1024);
     U32 pc{};
     bool stopped{};
@@ -50,7 +51,8 @@ struct Spu {
         std::optional<U32> atomic_status;
         struct List {U32 next,end,local; bool get,barrier;};
         struct Descriptor {U32 cmd,tag,local,ea,size;};
-        std::vector<Descriptor> deferred; // outstanding ordered DMA, shares 16 slots with lists
+        std::vector<Descriptor> deferred; // ordered by tag behind a stalled list
+        std::vector<Descriptor> barrier_queue; // oldest global BARRIER and every younger descriptor
         struct Query {U32 mask,condition;};
         std::array<std::optional<List>,32> lists;
         U32 stalled_tags{},list_status{};
@@ -90,6 +92,10 @@ struct Spu {
             uint64_t(ea)+size>0x100000000ull ||
             local>ls.size() || size>ls.size()-local)
             throw std::out_of_range("invalid MFC transfer");
+        if(ea>=0xf0000000u) {
+            transfer_peer(cmd,cpu,ea,local,size);
+            return;
+        }
         // LV2 mapper objects start on 64 KiB or 1 MiB boundaries. A
         // single MFC command may span two unrelated backing allocations.
         // Validate both before touching LS, RAM or any reservation.
@@ -142,5 +148,7 @@ struct Spu {
 
     void step(Ppu* cpu=nullptr);
     bool channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data);
+private:
+    void transfer_peer(Dma cmd,Ppu& cpu,U32 ea,U32 local,U32 size);
 };
 }

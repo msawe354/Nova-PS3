@@ -85,7 +85,7 @@ std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
             r[3]=spu_call(cpu);
             return {};
         case 801: case 802: case 803: case 804: case 805: case 806: case 807:
-        case 808: case 809: case 811: case 813: case 814: case 818: case 831: case 832:
+        case 808: case 809: case 811: case 812: case 813: case 814: case 818: case 831: case 832:
             r[3]=disc_call(cpu,r[11]);
             return {};
         case 147: r[3]=79800000; return {};

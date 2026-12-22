@@ -34,7 +34,8 @@ the destination's overwrite/OR mode. F and B use the existing tagged
 descriptor queue: an unrelated tag can complete while a same-tag signal
 waits behind a stalled list; a younger plain signal cannot pass an older
 barrier. Invalid targets fail rather than being treated as RAM. This
-does not implement raw-to-raw signal DMA or generic peer LS transfers.
+does not implement raw-to-raw signal DMA. Managed PUT can also target the
+two four-byte SNRs (see [peer local-store DMA](spu-peer-dma.md)).
 
 The peer test runs original instruction fragments on two distinct SPUs,
 with a decoy group using the same indices. It checks byte order, waiting

@@ -12,10 +12,10 @@ using Words=std::vector<Id>;
 struct Builder {
     Words globals,decorations,body,interfaces;
     std::map<Quad,Id> constants;
-    std::map<unsigned,Id> inputs;
+    std::map<unsigned,Id> inputs,uint_constants;
     Shader shader;
     Id next=1,ext=next++,void_t=next++,fn=next++,f32=next++,vec=next++,vec2=next++,vec3=next++,main=next++;
-    Id image_type{},sampled{},boolean{},boolvec{};
+    Id image_type{},sampled{},boolean{},boolvec{},u32{};
     std::array<Id,Context::max_draw_textures> samplers{};
     bool fragment;
     static void emit(Words& dst,Id op,const Words& args) {
@@ -124,6 +124,39 @@ struct Builder {
     Id bool_type() {
         if(!boolean) {boolean=next++;emit(globals,20,{boolean});}
         return boolean;
+    }
+    Id uint_constant(uint32_t n) {
+        if(!u32) {u32=next++;emit(globals,21,{u32,32,0});}
+        if(auto it=uint_constants.find(n);it!=uint_constants.end()) return it->second;
+        Id c=next++;emit(globals,43,{u32,c,n});uint_constants.emplace(n,c);return c;
+    }
+    Id reciprocal(Id source,bool clamped) {
+        const auto x=component(source,0),one=component(splat(1),0);
+        const auto zero=uint_constant(0),inf=uint_constant(0x7f800000),bt=bool_type();
+        const auto bits=op(124,{x},u32);
+        const auto mag=op(199,{bits,uint_constant(0x7fffffff)},u32);
+        const auto sign=op(199,{bits,uint_constant(0x80000000)},u32);
+        const auto is_zero=op(170,{mag,zero},bt),nonfinite=op(174,{mag,inf},bt);
+        // Handle signed zero and infinity without dividing by zero or relying
+        // on the driver's relaxed handling of exceptional float operands.
+        const auto special=op(166,{is_zero,nonfinite},bt);
+        const auto safe=op(169,{special,one,x},f32);
+        const auto quotient=op(136,{one,safe},f32);
+        const auto signed_inf=op(124,{op(197,{sign,inf},u32)},f32);
+        const auto signed_zero=op(124,{sign},f32);
+        const auto is_inf=op(170,{mag,inf},bt);
+        const auto large=op(169,{is_inf,signed_zero,x},f32); // Preserve NaN.
+        Id result=op(169,{is_zero,signed_inf,op(169,{nonfinite,large,quotient},f32)},f32);
+        if(clamped) {
+            const auto result_bits=op(124,{result},u32);
+            const auto magnitude=op(199,{result_bits,uint_constant(0x7fffffff)},u32);
+            // Positive floats are ordered the same as their unsigned bits.
+            // Clamp their magnitude to [2^-64,2^64] and restore even -0's sign.
+            const auto bounded=op(12,{ext,44,magnitude,uint_constant(0x1f800000),uint_constant(0x5f800000)},u32);
+            const auto with_sign=op(124,{op(197,{sign,bounded},u32)},f32);
+            result=op(169,{op(172,{mag,inf},bt),x,with_sign},f32);
+        }
+        return replicate(result);
     }
     void alpha_test(Id color,unsigned func) {
         if(func<0x200 || func>0x207) throw std::runtime_error("invalid GCM alpha comparison");

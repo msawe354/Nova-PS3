@@ -41,6 +41,7 @@ struct SysutilContext {
     std::array<std::array<uint32_t,10>,7> pad_samples{};
     bool modules_initialized{};
     bool avconf{};
+    bool pamf{}; // Explicit load state of the implemented PAMF metadata subset.
     float gamma=1.f;
     std::array<std::shared_ptr<void>,2> video;
     bool game{},content_pending{};

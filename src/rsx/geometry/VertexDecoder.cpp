@@ -86,10 +86,20 @@ void append_vertex_batch(Ppu& p,Context& ctx,uint32_t method,uint32_t arg) {
         indices[0]=arg&65535;indices[1]=arg>>16;
     } else if(method==0x1810) indices[0]=arg;
     else throw std::runtime_error("invalid GCM vertex packet");
-    if(method!=0x1814 && ctx.registers[0x1dac/4] &&
-       std::find(indices.begin(),indices.begin()+n,ctx.registers[0x1db0/4])!=indices.begin()+n)
-        throw std::runtime_error("unsupported GCM primitive restart");
+    const unsigned sentinel=ctx.registers[0x1db0/4];
+    const bool restart=method!=0x1814 && ctx.registers[0x1dac/4];
+    const auto matches=restart?std::count(indices.begin(),indices.begin()+n,sentinel):0;
+    if(matches) {
+        const auto mode=ctx.registers[0x1808/4];
+        if(mode!=6 && mode!=7) throw std::runtime_error("unsupported GCM primitive restart");
+        auto& pos=ctx.restart_positions;
+        const auto needed=pos.size()+matches;
+        if(needed>pos.capacity()) pos.reserve(std::max(needed,pos.capacity()*2));
+    }
+    const auto base=static_cast<unsigned>(ctx.vertex_indices.size());
     ctx.vertex_indices.insert(ctx.vertex_indices.end(),indices.begin(),indices.begin()+n);
+    if(matches) for(unsigned i=0;i<n;++i)
+        if(indices[i]==sentinel) ctx.restart_positions.push_back(base+i);
 }
 
 std::array<float,4> vertex_attribute(Ppu& p,const Context& ctx,unsigned slot,uint32_t index) {

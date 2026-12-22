@@ -62,8 +62,10 @@ bool callback(Ppu& p,uint32_t descriptor,uint64_t a,uint64_t b,uint64_t c=0) {
     constexpr unsigned size=128;
     if(!target || call.sp<size || call.sp>UINT32_MAX || (call.sp&15)) return false;
     const auto frame=call.sp-size;
-    if(!p.pages.allows(frame,size,MemoryManager::Write)) return false;
-    auto phys=p.translate(frame,size,MemoryManager::Write);
+    // Validate the complete guest-effective frame before writing any bytes.
+    uint64_t phys;
+    try {phys=p.translate(frame,size,MemoryManager::Write);}
+    catch(const std::out_of_range&) {return false;}
     std::fill_n(p.memory.data()+phys,size,0);
     p.store(frame+4,call.sp); // big-endian 64-bit back chain (guest address is 32-bit)
     p.gpr[1]=frame;p.gpr[2]=target->toc;p.gpr[3]=a;p.gpr[4]=b;p.gpr[5]=c;
@@ -117,6 +119,8 @@ HostCall sysutil_function(uint32_t nid) {
     extern HostCall display_function(uint32_t);
     if(auto f=display_function(nid)) return f;
     if(nid==0x40e895d3) return system_int;
+    extern void system_param_string(Ppu&);
+    if(nid==0x938013a0) return system_param_string;
     extern HostCall savedata_function(uint32_t);
     if(auto f=savedata_function(nid)) return f;
     extern HostCall cache_function(uint32_t);

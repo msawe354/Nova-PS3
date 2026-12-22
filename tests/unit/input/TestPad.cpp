@@ -6,6 +6,7 @@ namespace {
 void check(bool ok,const char* error) {if(!ok) throw std::runtime_error(error);}
 constexpr unsigned init=0x1cf98800,end=0x4d9b75d5,info=0xa703a51d,data=0x8b72cda1;
 constexpr unsigned cap=0xdbf4c59c,press=0xf83f8182,act=0xf65544ee;
+constexpr unsigned clear=0x0d5f2c14,port_setting=0x578e3c98;
 constexpr unsigned info_out=0x300,data_out=0x200,cap_out=0x400;
 }
 int main() try {
@@ -70,6 +71,19 @@ int main() try {
           p.load(data_out+4)==0x7a && p.load(data_out+24)==0x000000ff &&
           p.load(data_out+32)==0x00ff0000 && p.load(data_out+40)==0x007500b7,
           "pressure mode wrong length, button order or trigger pressure");
+    // ioPadGetData change-only reports: PSL1GHT, ppu/include/io/pad.h
+    // Revision 8dbf1bf917e7. Original synthetic input.
+    // Reapplying the current format is not input, even through its other API.
+    // ClearBuf is the explicit way to request a fresh report with no input change.
+    check(!call(press,0,1) && !call(data,0,data_out) && !p.load(data_out),
+          "repeated pressure mode fabricated input");
+    check(!call(port_setting,0,2) && !call(data,0,data_out) && !p.load(data_out),
+          "equivalent port setting fabricated input");
+    check(!call(clear,0) && !call(data,0,data_out) && p.load(data_out)==20 &&
+          !call(data,0,data_out) && !p.load(data_out),"clear did not refresh exactly once");
+    host.rt=184;
+    check(!call(port_setting,0,2) && !call(data,0,data_out) && p.load(data_out)==20 &&
+          p.load(data_out+40)==0x007500b8,"unchanged setting masked real trigger motion");
     p.store(cap_out+124,0xcccccccc);
     check(!call(cap,0,cap_out) && p.load(cap_out)==3 && !p.load(cap_out+124) &&
           call(act,0,cap_out)==0x80121108,"capability or unsupported actuator report");
@@ -78,6 +92,11 @@ int main() try {
           "short guest data buffer was written");
     check(!call(press,0,0) && !call(data,0,data_out) && p.load(data_out)==8,
           "disabling pressure mode did not refresh report");
+    check(!call(port_setting,0,0) && !call(data,0,data_out) && !p.load(data_out),
+          "unchanged digital mode fabricated input");
+    check(!call(port_setting,0,2) && !call(data,0,data_out) && p.load(data_out)==20 &&
+          !call(press,0,1) && !call(data,0,data_out) && !p.load(data_out),
+          "port setting transition did not refresh exactly once");
     check(!call(end) && !call(init,1) && !call(info,info_out) && p.load(info_out+12)==3 &&
           !call(data,0,data_out) && p.load(data_out)==8,"pad lifecycle leaked old samples");
     return 0;

@@ -46,12 +46,16 @@ struct Context {
     static constexpr unsigned max_draw_textures=2;
     std::array<std::optional<TextureMemo>,max_draw_textures> texture_memos;
     TextureWork texture_work;
+    uint64_t command_setups{}; // One command pool + primary buffer + completion fence.
     // The synthetic benchmark can disable either optimization independently.
     bool texture_reuse=true,texture_partial=true;
     using InlineVertex=std::array<std::array<float,4>,16>;
     std::vector<uint32_t> inline_words;
     // One primitive spans every FIFO packet between BEGIN and END.
     std::vector<uint32_t> vertex_indices;
+    // Positions, not index values: DRAW_ARRAYS is never restarted and guest
+    // packets can change the enabled flag or sentinel during the stream.
+    std::vector<uint32_t> restart_positions;
     std::vector<InlineVertex> inline_vertices;
     bool has_draw{},draw_since_flip{};
     struct ImageTransfer {
