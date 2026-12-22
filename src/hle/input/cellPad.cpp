@@ -147,8 +147,12 @@ template<unsigned Id> void configure(Ppu& p) {
     PadSample pad;
     if(!sample(p,port,pad)) {p.gpr[3]=no_device;return;}
     auto& settings=p.sysutil.pad_settings[port];
-    if constexpr(Id==1 || Id==3) settings=(settings&rumbling)|uint32_t(Id==3?arg*2:arg);
-    if constexpr(Id==2) {
+    if constexpr(Id==1 || Id==3) {
+        const auto next=(settings&rumbling)|uint32_t(Id==3?arg*2:arg);
+        // Do not turn repeated guest configuration into a new input sample.
+        if(settings!=next) p.sysutil.pad_samples[port]={};
+        settings=next;
+    } else if constexpr(Id==2) {
         if(!pad.actuator || p.sysutil.pad_sampler) {p.gpr[3]=0x80121108;return;}
 #ifdef _WIN32
         auto ptr=p.translate(arg,2,MemoryManager::Read);
