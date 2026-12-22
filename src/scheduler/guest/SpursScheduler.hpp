@@ -98,6 +98,12 @@ struct SpursScheduler {
             for(auto& w:group.workers) if(w.id==id) return &w;
         return nullptr;
     }
+    Worker* peer(const Spu& source,unsigned index) {
+        for(auto& [addr,group]:groups)
+            if(std::ranges::any_of(group.workers,[&](auto& w){return &w.spu==&source;}))
+                return index<group.workers.size()?&group.workers[index]:nullptr;
+        return nullptr;
+    }
     void start(Worker& w,uint32_t pc) {
         if(w.running || pc>=w.spu.ls.size() || pc%4) throw std::runtime_error("invalid SPU dispatch");
         w.spu.pc=pc;

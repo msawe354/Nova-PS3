@@ -1,4 +1,5 @@
 #include "spu/SPU.hpp"
+#include "scheduler/guest/SpursScheduler.hpp"
 #include <bit>
 #include <string>
 #include <cstdlib>
@@ -7,6 +8,7 @@ namespace nova {
 namespace {
 constexpr unsigned tag_event=1,list_event=2,queue_available_event=8;
 constexpr unsigned queue_slots=16;
+bool signal_command(unsigned cmd) {return cmd>=0xa0 && cmd<=0xa2;}
 unsigned free_queue_slots(const Spu::Mfc& mfc) {
     return queue_slots-std::min(queue_slots,unsigned(std::popcount(mfc.stalled_tags)+mfc.deferred.size()));
 }
@@ -48,6 +50,19 @@ bool transfer_list(Spu& spu,Ppu& p,Spu::Mfc::List& list) {
 // Start one captured data descriptor. The command registers are free for
 // subsequent guest writes as soon as WrCmd accepts the descriptor.
 void start_dma(Spu& spu,Ppu& p,const Spu::Mfc::Descriptor& d) {
+    if(signal_command(d.cmd)) {
+        // PSL1GHT's managed SPE aperture is relative to the issuer's group,
+        // never a process-global worker index. Only SNR1/SNR2 are writable.
+        const auto offset=d.ea&0xfffff;
+        if(d.ea<0xf0000000u || (offset!=0x5400c && offset!=0x5c00c))
+            throw std::runtime_error("unsupported MFC signal target");
+        const auto index=(d.ea-0xf0000000u)>>20;
+        auto& scheduler=p.sysutil.scheduler;
+        auto* peer=scheduler?scheduler->peer(spu,index):nullptr;
+        if(!peer) throw std::runtime_error("unmapped MFC signal peer");
+        peer->spu.notify_signal(offset==0x5c00c,spu.word(d.local));
+        return;
+    }
     if(d.cmd==0xb8) { // PUTQLLUC: 128 bytes, tag completion, no atomic-status response
         p.translate(d.ea,128,MemoryManager::Read);
         spu.transfer(Spu::Dma::Put,p,d.ea,d.local,128);
@@ -151,7 +166,11 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
             }
             const bool list=(cmd>=0x24 && cmd<=0x26) || (cmd>=0x44 && cmd<=0x46);
             const bool direct=(cmd>=0x20 && cmd<=0x22) || (cmd>=0x40 && cmd<=0x42);
-            if(list || direct) {
+            const bool signal=signal_command(cmd);
+            if(list || direct || signal) {
+                if(signal && (mfc.size!=4 || ((mfc.ea^mfc.local)&15) ||
+                   ((mfc.ea|mfc.local)&3) || uint64_t(mfc.local)+4>ls.size()))
+                    throw std::runtime_error("invalid MFC signal transfer");
                 if(list && ((mfc.ea&7) || (mfc.size&7) || mfc.size>16384 || mfc.ea>ls.size() ||
                    mfc.size>ls.size()-mfc.ea || mfc.local>=ls.size()))
                     throw std::runtime_error("invalid MFC list range");
