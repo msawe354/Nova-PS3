@@ -2,6 +2,7 @@
 #include "rsx/RSXMemory.hpp"
 #include "loader/sfo/SFOMetadata.hpp"
 #include "hle/input/PadInput.hpp"
+#include "hle/input/KeyboardInput.hpp"
 #include <array>
 #include <cstdint>
 #include <cstddef>
@@ -40,6 +41,8 @@ struct SysutilContext {
     // Optional frontend receives borrowed, packed guest ARGB on completed flips.
     // It observes scanout; it cannot inject guest frames.
     std::function<void(std::span<const uint8_t>,uint32_t,uint32_t)> present_frame;
+    KeyboardSampler keyboard_sampler;
+    KeyboardState keyboard;
     PadSampler pad_sampler;
     std::shared_ptr<SdlPadHost> sdl_pads;
     struct PadConnection {bool connected{},keyboard{},changed{};uint32_t source_id{};};

@@ -1006,3 +1006,12 @@ were checked against the [ps3ida module catalog](https://github.com/kakaroto/ps3
 No SDK, external implementation, guest sample code or sample media is copied.
 The original guest test emits its own PPC64 instructions, uses synthetic AUs
 and checks callback-side output bytes against a separate FFmpeg invocation.
+
+### Guest keyboard input
+The US 101-key subset uses the public
+[PSL1GHT keyboard declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/io/kb.h)
+and [numeric exports](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libio/exports.h).
+Error codes/connection handling were checked against
+[RPCS3's public keyboard module](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellKb.cpp);
+no third-party implementation or keymaps are included. A newly generated
+PPC64 ELF exercises the actual imports. See [scope and controls](docs/keyboard-input.md).
