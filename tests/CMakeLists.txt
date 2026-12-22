@@ -159,6 +159,8 @@ if(WIN32)
 endif()
 
 if(NOVA_MPEG2_DECODE)
+    add_executable(guest_vdec_callbacks_tests integration/TestGuestVdecCallbacks.cpp)
+    target_link_libraries(guest_vdec_callbacks_tests PRIVATE nova_core nova_mpeg2_decode)
     add_executable(vdec_module_session_tests integration/TestVdecModuleSession.cpp)
     target_link_libraries(vdec_module_session_tests PRIVATE nova_core nova_mpeg2_decode)
     add_executable(avc_reader_limits_tests integration/TestAvcReaderLimits.cpp)
@@ -172,7 +174,7 @@ if(NOVA_MPEG2_DECODE)
         target_link_libraries(vdec_guest_memory_tests PRIVATE nova_mpeg2_decode nova_core)
         add_test(NAME mpeg2_native_reference COMMAND "${CMAKE_COMMAND}"
             "-DFFMPEG=${NOVA_FFMPEG}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
-            "-DSESSION=$<TARGET_FILE:vdec_module_session_tests>" "-DGUEST=$<TARGET_FILE:vdec_guest_memory_tests>" "-DFFPROBE=${NOVA_FFPROBE}"
+            "-DGUESTVDEC=$<TARGET_FILE:guest_vdec_callbacks_tests>" "-DSESSION=$<TARGET_FILE:vdec_module_session_tests>" "-DGUEST=$<TARGET_FILE:vdec_guest_memory_tests>" "-DFFPROBE=${NOVA_FFPROBE}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestNativeMpeg2.cmake")
         set_tests_properties(mpeg2_native_reference PROPERTIES TIMEOUT 30)
     endif()
@@ -210,7 +212,7 @@ if(NOVA_AVC_REFERENCE_TEST)
     add_executable(avc_guest_decode_tests integration/TestAvcGuestDecode.cpp)
     target_link_libraries(avc_guest_decode_tests PRIVATE nova_mpeg2_decode nova_core)
     add_test(NAME avc_guest_reference COMMAND "${CMAKE_COMMAND}"
-        "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}" "-DSESSION=$<TARGET_FILE:vdec_module_session_tests>" "-DCLOCKS=$<TARGET_FILE:avc_pes_clocks_tests>" "-DCHECK=$<TARGET_FILE:avc_guest_decode_tests>" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
+        "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}" "-DGUESTVDEC=$<TARGET_FILE:guest_vdec_callbacks_tests>" "-DSESSION=$<TARGET_FILE:vdec_module_session_tests>" "-DCLOCKS=$<TARGET_FILE:avc_pes_clocks_tests>" "-DCHECK=$<TARGET_FILE:avc_guest_decode_tests>" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestAvcReference.cmake")
     set_tests_properties(avc_guest_reference PROPERTIES TIMEOUT 30)
 endif()

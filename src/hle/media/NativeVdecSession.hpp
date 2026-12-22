@@ -5,6 +5,7 @@
 
 namespace nova {struct Ppu;}
 namespace nova::media {
+struct GuestVdecService;
 class NativeVdecSession {
 public:
     enum class Status { Ok, Argument, Sequence, Busy, Empty, DecodeError };
@@ -18,6 +19,8 @@ public:
     Status picture(Ppu& guest,uint64_t format,uint64_t dest);
     const Yuv420Picture* peek() const {return frames_.empty()?nullptr:&frames_.front();}
     std::optional<Event> pop_event();
+    bool has_events() const {return !events_.empty();}
+    bool can_close() const {return phase_!=Phase::Running && events_.empty() && (frames_.empty() || phase_==Phase::Failed);}
     size_t pending() const{return frames_.size();}
 private:
     enum class Phase {Idle, Running, Drained, Failed};
@@ -33,6 +36,8 @@ private:
 class NativeVideoModule final:public HostVideoModule {
 public:
     explicit NativeVideoModule(VideoCodec codec);
+    mutable std::shared_ptr<GuestVdecService> guest;
+    bool has_guest_clients() const noexcept override {return bool(guest);}
     std::unique_ptr<NativeVdecSession> open() const {return std::make_unique<NativeVdecSession>(codec_);}
 private:
     VideoCodec codec_;

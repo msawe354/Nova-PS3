@@ -575,3 +575,12 @@ against the open [PSL1GHT sysmodule header](https://github.com/ps3dev/PSL1GHT/bl
 and [video decoder example](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/samples/video/vdectest/source/main.c).
 The bounded host-side sequence, original module-load ELF and generated-media
 regressions do not import source or media from the example.
+
+The optional guest VDEC imports in `hle/media/GuestVdec.cpp` use the public
+[PSL1GHT VDEC declarations](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/ppu/include/codec/vdec.h)
+and [open callback example](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/samples/video/vdectest/source/main.c)
+for field ordering, callback messages and return codes; numeric export names
+were checked against the [ps3ida module catalog](https://github.com/kakaroto/ps3ida/blob/master/ps3.xml).
+No SDK, external implementation, guest sample code or sample media is copied.
+The original guest test emits its own PPC64 instructions, uses synthetic AUs
+and checks callback-side output bytes against a separate FFmpeg invocation.

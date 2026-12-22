@@ -45,6 +45,7 @@ struct SysutilContext {
     bool pamf{}; // Explicit load state of the implemented PAMF metadata subset.
     float gamma=1.f;
     std::array<std::shared_ptr<HostVideoModule>,2> video;
+    uint32_t video_serial{};
     bool game{},content_pending{};
     SFOMetadata metadata;
     struct TrophyService {

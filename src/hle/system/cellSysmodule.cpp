@@ -1,4 +1,8 @@
 #include "hle/HLEModule.hpp"
+#include "hle/media/HostVideoModule.hpp"
+#ifdef NOVA_NATIVE_VDEC
+#include "hle/media/GuestVdec.hpp"
+#endif
 #include "hle/storage/cellGameData.hpp"
 #include "rsx/RSXContext.hpp"
 #include "storage/trophies/TrophyDatabase.hpp"
@@ -65,6 +69,9 @@ HostCall system_function(std::string_view name,uint32_t nid) {
     if(name=="cellFs" || name=="sys_fs") return fs_function(nid);
     if(name=="cellSpurs") return spurs_function(nid);
     if(name=="cellGcmSys") return gcm_function(nid);
+#ifdef NOVA_NATIVE_VDEC
+    if(name=="cellVdec")return vdec_function(nid);
+#endif
     if(name=="cellPamf") return pamf_function(nid);
     if(name=="cellAudio") return audio_function(nid);
     if(name=="cellSysutil") return sysutil_function(nid);
@@ -78,6 +85,7 @@ HostCall system_function(std::string_view name,uint32_t nid) {
     if(nid==0x96c07adf) return [](Ppu& p) {
         auto& s=p.sysutil;
         if(!s.modules_initialized) {p.gpr[3]=unloaded;return;}
+        for(const auto& v:s.video) if(v && v->has_guest_clients()) {p.gpr[3]=0x800120ff;return;}
         if(s.scheduler || (s.gcm.context && s.gcm.context->interrupted) ||
            (s.trophy.db && s.trophy.db->current)) {p.gpr[3]=0x80012004;return;}
         for(unsigned id:{0xe,0x10,0x11,0x12,0x15,0x16,0x17,0x31,0x3e,0xf035,0xa}) {
@@ -114,6 +122,7 @@ HostCall system_function(std::string_view name,uint32_t nid) {
         auto id=p.gpr[3];
         if(id!=0x24 && id!=0x25) return unload(p);
         auto& decoder=p.sysutil.video[id-0x24];
+        if(decoder && decoder->has_guest_clients()) {p.gpr[3]=0x800120ff;return;}
         p.gpr[3]=decoder?0:unloaded;
         decoder.reset();
     };
