@@ -13,6 +13,8 @@ if(NOVA_NODE AND NOVA_GIT)
         "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestFrameMetrics.cjs")
     add_test(NAME paired_frame_runs COMMAND "${NOVA_NODE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestPairedFrameRuns.cjs")
+    add_test(NAME compatibility_database COMMAND "${NOVA_NODE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompatibilityDatabase.cjs")
 endif()
 nova_test(ppu unit/ppu/TestPPUInteger.cpp)
 nova_test(vmx unit/ppu/TestPPUVector.cpp)
