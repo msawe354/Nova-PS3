@@ -59,6 +59,7 @@ struct SysutilContext {
     std::shared_ptr<const Bdvd> disc;
     std::shared_ptr<DiscFileTable> files;
     bool spurs{};
+    uint32_t next_spu_id=0x04000000; // process-wide: stale IDs cannot alias newly created groups
     std::shared_ptr<SpursScheduler> scheduler;
     rsx::IoMap gcm;
     AudioContext audio;

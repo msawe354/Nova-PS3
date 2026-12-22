@@ -21,7 +21,7 @@ uint32_t initialize(Ppu& p) {
     if(!count || count>6 || priority>255 || ppu_priority>3071 || length>15) return invalid;
     if(!sys.scheduler) sys.scheduler=std::make_shared<SpursScheduler>();
     auto& scheduler=*sys.scheduler;
-    if(scheduler.groups.size()>=16) return busy;
+    if(scheduler.groups.size()>=16 || sys.next_spu_id>UINT32_MAX-1-count) return busy;
     for(auto& [other,g]:scheduler.groups)
         if(addr<other+4096ull && other<addr+4096) return busy;
     SpursScheduler::Group g;
@@ -30,9 +30,9 @@ uint32_t initialize(Ppu& p) {
     g.ppu_priority=ppu_priority;
     g.exit_when_idle=p.load(attr+20)!=0;
     g.name.assign(reinterpret_cast<char*>(p.memory.data()+src+24),length);
-    g.id=++scheduler.next_id;
+    g.id=++sys.next_spu_id;
     g.workers.resize(count);
-    for(auto& w:g.workers) w.id=++scheduler.next_id;
+    for(auto& w:g.workers) w.id=++sys.next_spu_id;
     scheduler.groups.emplace(addr,std::move(g));
     std::fill_n(p.memory.data()+base,4096,0);
     p.store(addr+0x100,UINT32_MAX);
@@ -48,7 +48,7 @@ template<unsigned Operation> void service(Ppu& p) {
     if constexpr(Operation==0) {
         if(g.busy()) {r[3]=busy;return;}
         scheduler->groups.erase(it);
-        if(scheduler->groups.empty()) scheduler.reset();
+        if(scheduler->groups.empty() && scheduler->direct.empty()) scheduler.reset();
     } else {
         if(!r[4]) {r[3]=null_pointer;return;}
         if constexpr(Operation==1) p.store(r[4],g.workers.size());

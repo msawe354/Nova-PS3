@@ -249,6 +249,7 @@ void SpursScheduler::launch_tasks(Group& g) {
     }
 }
 bool SpursScheduler::tasks_ready(Ppu& p,uint32_t thread) {
+    if(!direct.empty() && !direct_ready(p,thread))return false;
     for(auto& [base,g]:groups) for(auto& [addr,set]:g.tasksets) {
         if(set.joiner==thread) {
             for(auto& [id,t]:set.tasks) if(t.state!=Task::State::Done || t.joiner) return false;

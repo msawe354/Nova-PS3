@@ -11,6 +11,7 @@ struct Lv2 {
     unsigned spu_count{},raw_limit{};
     std::array<std::shared_ptr<RawSpu>,5> raw;
     uint32_t spu_call(Ppu& cpu);
+    uint32_t spu_group_call(Ppu& cpu);
     uint32_t mapper_call(Ppu& cpu);
     std::optional<unsigned> dispatch(Ppu& cpu);
 };

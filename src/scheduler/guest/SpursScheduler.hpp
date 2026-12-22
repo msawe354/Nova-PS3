@@ -82,6 +82,24 @@ struct SpursScheduler {
             return std::ranges::any_of(workers,[](auto& w){return w.running;});
         }
     };
+    // Plain LV2 thread groups use the same SPU interpreter and MFC peer
+    // address space, but are not SPURS tasksets or guest-address-keyed groups.
+    struct DirectThread {
+        Worker worker{};
+        std::vector<uint8_t> initial_ls;
+        std::array<uint64_t,4> args{};
+        uint32_t entry{};
+        std::optional<uint32_t> exit_status;
+    };
+    struct DirectGroup {
+        enum class State { created,running,ended,joined } state=State::created;
+        std::vector<std::optional<DirectThread>> threads;
+        uint32_t joiner{},cause{},status{};
+        uint64_t cause_out{},status_out{};
+    };
+    std::map<uint32_t,DirectGroup> direct;
+    void tick_direct(Ppu*,unsigned);
+    bool direct_ready(Ppu&,uint32_t);
     std::map<uint32_t,Group> groups;
     bool event_ready(Ppu& p,uint32_t thread);
     bool queue_ready(Ppu& p,uint32_t thread);
@@ -89,19 +107,23 @@ struct SpursScheduler {
     static constexpr uint32_t task_service_pc=0x2df0;
     void task_service(Ppu&,Group&,Worker&);
     bool tasks_ready(Ppu& p,uint32_t thread);
-    uint32_t next_id=0x04000000;
     bool active{};
     bool trace=std::getenv("NOVA_SPU_TRACE")!=nullptr;
     bool pace_idle=std::getenv("NOVA_SPURS_PACE_IDLE")!=nullptr;
     Worker* find(uint64_t id) {
         for(auto& [addr,group]:groups)
             for(auto& w:group.workers) if(w.id==id) return &w;
+        for(auto& [groupid,g]:direct) for(auto& t:g.threads)
+            if(t && t->worker.id==id)return &t->worker;
         return nullptr;
     }
     Worker* peer(const Spu& source,unsigned index) {
         for(auto& [addr,group]:groups)
             if(std::ranges::any_of(group.workers,[&](auto& w){return &w.spu==&source;}))
                 return index<group.workers.size()?&group.workers[index]:nullptr;
+        for(auto& [id,g]:direct) for(auto& t:g.threads)
+            if(t && &t->worker.spu==&source)
+                return index<g.threads.size() && g.threads[index]?&g.threads[index]->worker:nullptr;
         return nullptr;
     }
     void start(Worker& w,uint32_t pc) {
@@ -161,6 +183,7 @@ struct SpursScheduler {
             return item.second.flag_receiver.has_value();
         }))) return;
         active=false;
+        if(cpu && !direct.empty())tick_direct(cpu,task_quantum);
         for(auto& [addr,group]:groups) {
             if(cpu && group.flag_receiver && cpu->load(addr+0x100)==0) {
                 auto& job=group.workloads.at(*group.flag_receiver);
