@@ -171,3 +171,21 @@ if(NOVA_MPEG2_DECODE)
         set_tests_properties(mpeg2_native_reference PROPERTIES TIMEOUT 30)
     endif()
 endif()
+
+if(NOVA_SDL_AUDIO)
+    add_executable(sdl_audio_tests integration/TestSDLAudio.cpp)
+    target_link_libraries(sdl_audio_tests PRIVATE nova_core)
+    add_test(NAME sdl_audio_guest_pcm COMMAND "${CMAKE_COMMAND}" -E env
+        "NOVA_AUDIO=sdl" "NOVA_SDL_QUEUE_BLOCKS=12" "NOVA_SDL_AUDIO_DEVICE="
+        "SDL_AUDIODRIVER=disk" "SDL_DISKAUDIOFILE=${CMAKE_CURRENT_BINARY_DIR}/sdl-guest.raw"
+        "$<TARGET_FILE:sdl_audio_tests>" "${CMAKE_CURRENT_BINARY_DIR}/sdl-guest.raw")
+    add_test(NAME sdl_audio_queue_cap COMMAND "${CMAKE_COMMAND}" -E env
+        "NOVA_AUDIO=sdl" "NOVA_SDL_QUEUE_BLOCKS=2" "SDL_AUDIODRIVER=disk"
+        "NOVA_SDL_AUDIO_DEVICE=" "SDL_DISKAUDIODELAY=30"
+        "SDL_DISKAUDIOFILE=${CMAKE_CURRENT_BINARY_DIR}/sdl-burst.raw"
+        "$<TARGET_FILE:sdl_audio_tests>" "${CMAKE_CURRENT_BINARY_DIR}/sdl-burst.raw" --pressure)
+    add_test(NAME sdl_audio_unavailable COMMAND "${CMAKE_COMMAND}" -E env
+        "NOVA_AUDIO=sdl" "NOVA_SDL_QUEUE_BLOCKS=12" "SDL_AUDIODRIVER=nova-nonexistent-device"
+        "$<TARGET_FILE:sdl_audio_tests>" "not-used" --unavailable)
+    set_tests_properties(sdl_audio_guest_pcm sdl_audio_queue_cap sdl_audio_unavailable PROPERTIES TIMEOUT 10)
+endif()

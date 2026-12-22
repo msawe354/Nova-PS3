@@ -527,3 +527,7 @@ No FFmpeg sources or binaries
 are included. The generated input and comparison procedure, build flags,
 licensing caveat and scope (not guest cellVdec) are documented in
 [the host decoder note](docs/mpeg2-host-decode.md).
+
+### Optional SDL2 audio output
+The optional SDL2 sink uses the public queue/device API without shipping SDL.
+[Build options, synthetic PCM verification and source links](docs/sdl-audio.md).
