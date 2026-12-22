@@ -517,3 +517,13 @@ draw end. The guest integration test opens the dialog through its HLE
 export, rather than preparing the lifecycle notifications in the test.
 Abort pairs the events without delivering a reply. This observed NOVA
 ordering is not an independent comparison with PS3 hardware.
+
+## Optional XInput stick deadzone
+
+The host policy follows the circular thumbstick deadzone described in
+[Microsoft's XInput guide](https://learn.microsoft.com/en-us/windows/win32/xinput/getting-started-with-xinput#dead-zone)
+and the left/right recommended thresholds in the public
+[XInput header](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/Xinput.h).
+It is not a PS3 hardware calibration. TestPadDeadzone sends original synthetic
+stick values through NOVA's real cellPad reporting and checks the unchanged off
+path exhaustively; these tests do not exercise a physical Windows controller.
