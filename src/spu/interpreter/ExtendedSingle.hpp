@@ -1,4 +1,5 @@
 #pragma once
+#include <bit>
 #include <cstdint>
 
 namespace nova::spu_single {
@@ -21,5 +22,18 @@ inline uint32_t to_fixed(uint32_t raw,unsigned scale,bool uns) {
     const uint32_t sig=0x800000u|(raw&0x7fffffu);
     const uint32_t mag=power>=23?sig<<(power-23):sig>>(23-power);
     return negative?0u-mag:mag;
+}
+// Normalize a signed/unsigned integer magnitude and truncate to 24 bits.
+// A legal scale cannot overflow the extended exponent range; the only
+// nonzero results below Smin occur for unit magnitude divided by 2^127.
+inline uint32_t from_fixed(uint32_t raw,unsigned scale,bool uns,uint32_t& flags) {
+    const bool negative=!uns && (raw>>31);
+    const uint32_t magnitude=negative?0u-raw:raw;
+    if(!magnitude) return 0;
+    const unsigned leading=31u-std::countl_zero(magnitude);
+    const int exponent=int(leading)+127-int(scale);
+    if(exponent<=0) {flags|=3;return 0;} // sticky UNF | DIFF; always positive zero
+    const uint32_t sig=leading>=23?magnitude>>(leading-23):magnitude<<(23-leading);
+    return (negative?0x80000000u:0)|(uint32_t(exponent)<<23)|(sig&0x7fffffu);
 }
 }

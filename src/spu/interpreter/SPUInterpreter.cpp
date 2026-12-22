@@ -200,6 +200,15 @@ void Spu::step(Ppu* cpu) {
                 }
                 dst[i]=result;
             }
+        } else if(code==0x398) { // FSCRRD, reserved bits are kept zero
+            dst=fpscr;
+        } else if(code==0x3ba) { // FSCRWR, RT is a false target and is not changed
+            constexpr Quad used{0x00000f07,0x00003f07,0x00003f07,0x00000f07};
+            for(unsigned i=0;i<4;++i) fpscr[i]=src[i]&used[i];
+        } else if((op>>22)==0x1da || (op>>22)==0x1db) { // CSFLT, CUFLT
+            const unsigned scale=155u-((op>>14)&255);
+            for(unsigned i=0;i<4;++i)
+                dst[i]=scale<=127?spu_single::from_fixed(src[i],scale,(op>>22)&1,fpscr[i]):0;
         } else if((op>>22)==0x1d8 || (op>>22)==0x1d9) { // CFLTS, CFLTU (RI8)
             const unsigned i8=(op>>14)&255,scale=173u-i8;
             // Outside 0..127 the result is architecturally undefined:

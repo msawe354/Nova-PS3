@@ -17,6 +17,7 @@ struct Spu {
     using U32 = std::uint32_t;
     using Quad = std::array<U32,4>;
     std::array<Quad,128> reg{};
+    Quad fpscr{};
     std::vector<std::uint8_t> ls = std::vector<std::uint8_t>(256*1024);
     U32 pc{};
     bool stopped{};
