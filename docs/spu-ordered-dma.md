@@ -39,9 +39,18 @@ ordered; independent tags can still proceed. These operations do not read
 EA/LSA. All completed stores are already visible in the synchronous RAM
 model; this does not add a cache-coherence or memory-attribute simulator.
 
+Tag request channel 23 and result channel 24 have independent counts.
+The synchronous MFC accepts an IMMEDIATE request even if an old conditional
+request is pending or its result was already produced. The guest can poll
+the write channel until its count is one, then consume the new mask result.
+An unread result is replaced without creating a second Tg edge; an update
+after a result has been drained creates a fresh edge even when its value is
+zero. The `mfc_tag_cancellation` SPU program exercises both sides of this
+race, exits its actual polling loop and sends 42 to its outbound mailbox.
+
 Source: [Cell Broadband Engine Architecture v1.02](
 https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf),
-sections 7.2–7.6 (DMA ordering/commands), 7.9.1–7.9.3 (tag synchronization / global barrier), 7.8.4 (queued lock-line store), 9.3.7–9.3.8 (list status/ACK),
+sections 7.2–7.6 (DMA ordering/commands), 7.9.1–7.9.3 (tag synchronization / global barrier), 7.8.4 (queued lock-line store), 9.3.5–9.3.8 (tag requests, results, list status/ACK), 9.12.1 (Tg event),
 and 9.12.3 (queue availability). The `mfc_lists` guest-channel tests
 exercise fenced and barrier lists, later ordinary transfers, independent
 tags, full-queue backpressure, repeated stalls and captured addresses.

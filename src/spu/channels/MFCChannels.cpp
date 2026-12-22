@@ -22,9 +22,10 @@ void publish_tag_status(Spu& spu) {
     const auto ready=mask&~pending;
     if(condition==1 && !ready) return;
     if(condition==2 && ready!=mask) return;
+    // Tg is the read-count 0->1 edge, not an interrupt for each overwrite.
+    if(!mfc.status) spu.events|=tag_event;
     mfc.status=ready;
     mfc.query.reset();
-    spu.events|=tag_event;
 }
 void notify_list(Spu& spu,unsigned tag) {
     if(!spu.mfc.list_status) spu.events|=list_event;
@@ -236,7 +237,9 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         case 22: mfc.mask=value; return true;
         case 23:
             if(value>2) throw std::runtime_error("invalid MFC tag update");
-            if(mfc.status || (mfc.query && value)) return false;
+            // The synchronous MFC accepts the request immediately even while
+            // RdTagStat is occupied. IMMEDIATE replaces/cancels the old request;
+            // multiple unpaired conditional requests have unspecified results.
             mfc.query=Mfc::Query{mfc.mask,value};
             publish_tag_status(*this);
             return true;
@@ -290,7 +293,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         case 3: case 4: data={U32(signals.pending[channel-3].has_value())};return true;
         case 7:case 8:case 11:case 12:case 13:case 14:case 15: data={1};return true;
         case 21: data={free_queue_slots(mfc)};return true;
-        case 23: data={U32(!mfc.status)};return true;
+        case 23: data={1};return true; // request accepted, independently of read channel 24
         case 24: data={U32(mfc.status.has_value())};return true;
         case 25: data={U32(mfc.list_status!=0)};return true;
         case 26: data={1};return true;
