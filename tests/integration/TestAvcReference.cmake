@@ -1,7 +1,7 @@
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/avc-reference")
 file(MAKE_DIRECTORY "${dir}")
 # The external encoder is only a fixture generator; Nova itself uses the
-# decoder in libavcodec. FFprobe supplies AU boundaries, as a demuxer would.
+# decoder in libavcodec. FFprobe only verifies the native stream parser’s boundaries.
 execute_process(COMMAND "${FFMPEG}" -hide_banner -loglevel error -nostdin -y
     -f lavfi -i testsrc2=size=128x72:rate=25 -frames:v 18 -an -pix_fmt yuv420p -threads 1
     -c:v libx264 -profile:v main -level 3.0 -bf 2 -g 9 -x264-params aud=1:scenecut=0:b-adapt=0
@@ -13,5 +13,14 @@ execute_process(COMMAND "${FFPROBE}" -v error -f h264 -show_frames -show_entries
 execute_process(COMMAND "${FFMPEG}" -v error -xerror -nostdin -y -err_detect explode -f h264
     -i "${dir}/moving.h264" -map 0:v:0 -fps_mode passthrough -pix_fmt yuv420p -threads 1
     -f rawvideo "${dir}/oracle.yuv" COMMAND_ERROR_IS_FATAL ANY)
-execute_process(COMMAND "${CHECK}" "${dir}/moving.h264" "${dir}/au.txt" "${dir}/display.txt"
-    "${dir}/oracle.yuv" COMMAND_ERROR_IS_FATAL ANY)
+foreach(chunk IN ITEMS 1 37 4096)
+    execute_process(COMMAND "${CHECK}" "${dir}/moving.h264" "${dir}/au.txt" "${dir}/display.txt"
+        "${dir}/oracle.yuv" ${chunk} COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
+execute_process(COMMAND "${DECODE}" --avc-annex-b "${dir}/moving.h264" OUTPUT_FILE "${dir}/cli.yuv"
+    ERROR_VARIABLE stats COMMAND_ERROR_IS_FATAL ANY)
+if(NOT stats MATCHES "128x72 frames=18 drained=[1-9]")
+    message(FATAL_ERROR "unexpected standalone AVC result: ${stats}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${dir}/cli.yuv" "${dir}/oracle.yuv"
+    COMMAND_ERROR_IS_FATAL ANY)

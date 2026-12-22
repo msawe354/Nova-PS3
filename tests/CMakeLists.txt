@@ -159,6 +159,9 @@ if(WIN32)
 endif()
 
 if(NOVA_MPEG2_DECODE)
+    add_executable(avc_reader_limits_tests integration/TestAvcReaderLimits.cpp)
+    target_link_libraries(avc_reader_limits_tests PRIVATE nova_mpeg2_decode)
+    add_test(NAME avc_reader_limits COMMAND avc_reader_limits_tests)
     add_executable(mpeg2_decoder_state_tests integration/TestMpeg2DecoderState.cpp)
     target_link_libraries(mpeg2_decoder_state_tests PRIVATE nova_mpeg2_decode)
     add_test(NAME mpeg2_decoder_state COMMAND mpeg2_decoder_state_tests)
@@ -203,7 +206,7 @@ if(NOVA_AVC_REFERENCE_TEST)
     add_executable(avc_guest_decode_tests integration/TestAvcGuestDecode.cpp)
     target_link_libraries(avc_guest_decode_tests PRIVATE nova_mpeg2_decode nova_core)
     add_test(NAME avc_guest_reference COMMAND "${CMAKE_COMMAND}"
-        "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}" "-DCHECK=$<TARGET_FILE:avc_guest_decode_tests>"
+        "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}" "-DCHECK=$<TARGET_FILE:avc_guest_decode_tests>" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestAvcReference.cmake")
     set_tests_properties(avc_guest_reference PROPERTIES TIMEOUT 30)
 endif()

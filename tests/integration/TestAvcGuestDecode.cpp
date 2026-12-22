@@ -1,4 +1,5 @@
 #include "hle/media/VdecMemory.hpp"
+#include "media/AvcAnnexBUnits.hpp"
 #include "cpu/ppu/PPU.hpp"
 #include <algorithm>
 #include <fstream>
@@ -11,7 +12,8 @@ namespace {
 void check(bool ok,const char* why) {if(!ok) throw std::runtime_error(why);}
 }
 int main(int argc,char** argv) try {
-    check(argc==5,"expected generated AVC, AU sizes, display offsets and YUV reference");
+    check(argc==6,"expected AVC, reference AU sizes, display positions, YUV and read bound");
+    const auto max_read=std::stoul(argv[5]);check(max_read>0,"invalid read chunk");
     std::ifstream input(argv[1],std::ios::binary),sizes(argv[2]),positions(argv[3]),
                   reference(argv[4],std::ios::binary);
     check(input && sizes && positions && reference,"missing AVC fixture input");
@@ -19,6 +21,11 @@ int main(int argc,char** argv) try {
     for(std::string line;std::getline(positions,line);)
         if(line.starts_with("pkt_pos=")) offsets.push_back(std::stoull(line.substr(8)));
     check(offsets.size()==18 && !std::is_sorted(offsets.begin(),offsets.end()),"missing AVC reordering");
+    AvcAnnexBUnits native([&](std::span<uint8_t> out) {
+        input.read(reinterpret_cast<char*>(out.data()),std::streamsize(std::min<size_t>(out.size(),max_read)));
+        check(!input.bad(),"AVC read failed");
+        return size_t(input.gcount());
+    });
     Ppu p(131072);
     constexpr uint32_t au=0x100,format=0x140,payload=0x1000,pixels=0x10000;
     p.store(au,payload);
@@ -39,20 +46,23 @@ int main(int argc,char** argv) try {
         ++frames;
     });
     uint64_t pos=0;
-    for(std::string line;std::getline(sizes,line);) {
-        if(!line.starts_with("size=")) continue;
-        const auto n=std::stoul(line.substr(5));
-        check(n && n<=pixels-payload,"invalid size from test oracle");
-        input.read(reinterpret_cast<char*>(p.memory.data()+payload),std::streamsize(n));
-        check(size_t(input.gcount())==n,"truncated fixture");
+    while(auto unit=native.next()) {
+        std::string line;
+        while(std::getline(sizes,line) && !line.starts_with("size=")) {}
+        check(line.starts_with("size="),"extra native AU");
+        const auto n=unit->bytes.size();
+        check(n==std::stoul(line.substr(5)) && n && n<=pixels-payload,"wrong native AVC AU boundary");
+        std::copy(unit->bytes.begin(),unit->bytes.end(),p.memory.begin()+payload);
         p.store(au+4,uint32_t(n));p.store(au+24,uint32_t(pos>>32));p.store(au+28,uint32_t(pos));
         auto packet=read_vdec_au(p,au);
         decoder.push(packet.unit,VideoDecoder::supports_user_data()?std::optional(packet.user_data):std::nullopt);
         pos+=n;++au_count;
     }
+    for(std::string extra;std::getline(sizes,extra);) check(!extra.starts_with("size="),"missing native AU");
+    check(!native.next(),"AVC EOF not stable");
     const auto ready=frames;decoder.finish();
     check(au_count==18 && frames==18 && ready<frames && input.peek()==EOF && reference.peek()==EOF,
           "lost AVC input, trailing YUV or no delayed picture drained");
-    std::cout<<"18 H.264 Main pictures, "<<frames-ready<<" drained, 248832 guest YUV bytes match\n";
+    std::cout<<"native Annex B reads <= "<<max_read<<" bytes, 18 H.264 Main pictures, "<<frames-ready<<" drained, 248832 guest YUV bytes match\n";
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
