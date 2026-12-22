@@ -41,7 +41,10 @@ void MpegProgramStream::skip(unsigned size) {
     }
 }
 
-std::optional<VideoPes> MpegProgramStream::next_video() {
+std::optional<VideoPes> MpegProgramStream::next_video() {return next(false);}
+std::optional<MpegPes> MpegProgramStream::next_private1() {return next(true);}
+
+std::optional<MpegPes> MpegProgramStream::next(bool private1) {
     if(done_) return {};
     for(;;) {
         std::array<uint8_t,4> start;
@@ -75,13 +78,13 @@ std::optional<VideoPes> MpegProgramStream::next_video() {
         const unsigned size=(unsigned(length[0])<<8)|length[1];
         if(!size || (id==0xbb && size<6))
             throw std::runtime_error("invalid MPEG program-stream packet length");
-        if(id<0xe0 || id>0xef) {skip(size);continue;}
+        if(private1 ? id!=0xbd : (id<0xe0 || id>0xef)) {skip(size);continue;}
 
-        if(size<3) throw std::runtime_error("short MPEG video PES header");
+        if(size<3) throw std::runtime_error("short MPEG PES header");
         std::array<uint8_t,3> flags;
         fill(flags);
         if((flags[0]&0xc0)!=0x80) throw std::runtime_error("unsupported MPEG PES syntax");
-        if(flags[0]&0x30) throw std::runtime_error("scrambled MPEG video PES is not supported");
+        if(flags[0]&0x30) throw std::runtime_error("scrambled MPEG PES is not supported");
         const auto clocks=flags[1]>>6;
         const unsigned extra=flags[2], required=clocks==3?10:clocks==2?5:0;
         if(clocks==1 || extra<required || extra>size-flags.size())
@@ -89,12 +92,12 @@ std::optional<VideoPes> MpegProgramStream::next_video() {
         std::array<uint8_t,255> header;
         fill(std::span(header).first(extra));
 
-        VideoPes video{id,{},{},{}};
-        if(clocks>=2) video.pts=timestamp(std::span(header).first<5>(),clocks);
-        if(clocks==3) video.dts=timestamp(std::span(header).subspan<5,5>(),1);
-        video.bytes.resize(size-flags.size()-extra);
-        fill(video.bytes);
-        return video;
+        MpegPes packet{id,{},{},{}};
+        if(clocks>=2) packet.pts=timestamp(std::span(header).first<5>(),clocks);
+        if(clocks==3) packet.dts=timestamp(std::span(header).subspan<5,5>(),1);
+        packet.bytes.resize(size-flags.size()-extra);
+        fill(packet.bytes);
+        return packet;
     }
     done_=true;
     return {};

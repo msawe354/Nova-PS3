@@ -31,3 +31,30 @@ foreach(codec IN ITEMS avc mpeg)
         message(STATUS "${codec}/${mode}: all output pixels match the original generated clip")
     endforeach()
 endforeach()
+
+# Interleave 18 AVC pictures with 720 ms of newly generated, distinct L/R tones.
+file(MAKE_DIRECTORY "${dir}/stereo")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E copy "${dir}/avc/own.s00_avc.264"
+    "${dir}/stereo/own.s00_avc.264" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${FFMPEG}" -v error -nostdin -y -f lavfi
+    -i "aevalsrc=0.3*sin(2*PI*220*t)|0.2*sin(2*PI*390*t):s=48000:d=0.72"
+    -c:a pcm_s16le "${dir}/stereo/own.s01_lpcm.wav" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${FFMPEG}" -v error -nostdin -y -i "${dir}/stereo/own.s01_lpcm.wav"
+    -map 0:a:0 -c:a copy -f s16le "${dir}/stereo-ref.pcm" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${PAMFTOOL}" -mux "${dir}/stereo" "${dir}/av.pam" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${DECODE}" --pamf "${dir}/av.pam" OUTPUT_FILE "${dir}/av.yuv" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${dir}/av.yuv"
+    "${CMAKE_CURRENT_BINARY_DIR}/avc-reference/oracle.yuv" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${PCM}" "${dir}/av.pam" OUTPUT_FILE "${dir}/av.pcm"
+    ERROR_VARIABLE audio_info COMMAND_ERROR_IS_FATAL ANY)
+file(SIZE "${dir}/av.pcm" audio_bytes)
+if(NOT audio_info MATCHES "stereo s16le 48000 Hz frames=34560" OR NOT audio_bytes EQUAL 138240)
+    message(FATAL_ERROR "wrong LPCM dimensions: ${audio_info} / ${audio_bytes} bytes")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${dir}/av.pcm" "${dir}/stereo-ref.pcm"
+    COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${PCM}" "${dir}/avc-with-ep.pam" OUTPUT_QUIET ERROR_QUIET RESULT_VARIABLE no_audio)
+if(no_audio EQUAL 0)
+    message(FATAL_ERROR "accepted video-only input as audio")
+endif()
+message(STATUS "two-track PAMF: 18 complete pictures and 34560 exact stereo sample pairs")

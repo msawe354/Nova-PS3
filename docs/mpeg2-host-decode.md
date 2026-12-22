@@ -93,17 +93,18 @@ must follow the expected coded offset in display order. The decoder reads the
 AU snapshots from guest RAM and writes decoded YUV back to it; every sample is compared against a separate reference decode.
 Neither an encoder nor any media assets are shipped or used by the backend.
 
-## Single-track PAMF input
+## PAMF video and optional stereo LPCM input
 
     build/video/src/nova_mpeg2_yuv --pamf my-generated.pam > frames.yuv
 
 Accepts the tested PAMF 0041 subset: one grouping period, one group, one
-ordinary video PES stream (MPEG-2 or Annex B AVC); exact sector lengths and
+ordinary video PES stream (MPEG-2 or Annex B AVC) and an optional 16-bit,
+48 kHz stereo LPCM track in either order; exact sector lengths and
 bounded nested and entry-table extents. It identifies the codec/stream ID from
 the header and exposes only the declared program-stream payload. AVC is
 reassembled across PES boundaries before decoding. This diagnostic returns
 pixels, not synchronized playback: it does not implement AVC PES timing,
-seeking, multitrack/audio support or guest cellPamf/cellDmux imports.
+seeking, alternate audio formats or guest cellPamf/cellDmux imports.
 
 The external [PAMFtool](https://github.com/ravenDS/PAMFtool/releases/tag/v1.6.0)
 (GPLv3, not a Nova dependency) is used **only** as an optional independent muxer
@@ -113,3 +114,16 @@ on clips generated from lavfi. With the AVC reference options, set
 runtime. Tests compare all decoded planes of MPEG-2 and H.264 clips generated
 with and without entry-point tables. No PAMFtool code, binaries, source media,
 console material or test output is included in the repository.
+
+
+    build/video/src/nova_pamf_pcm my-generated.pam > stereo.s16le
+
+The PCM diagnostic works without FFmpeg, selects the LPCM private substream
+declared in the header, and produces interleaved signed 16-bit little-endian
+left/right samples at 48 kHz. It preserves split samples across packets and
+rejects partial final stereo frames. It does not play audio, model the audio
+clock, decode ATRAC3+ or implement guest cellAdec. In the opt-in PAMF
+reference test, independently muxed AVC and 720 ms of distinct synthetic
+left/right tones share one file. The 18 video frames are compared with the
+original video reference, and all 34,560 PCM stereo frames with the original
+WAV sample data (no encoding loss, no extra padding).

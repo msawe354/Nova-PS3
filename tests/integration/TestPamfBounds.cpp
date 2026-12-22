@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <stdexcept>
 
 using nova::media::PamfProgram;
 namespace {
@@ -51,6 +52,20 @@ int main() try {
     bad(12,2);bad(0x10,1);bad(0x6a,2);bad(0x50,UINT32_MAX);
     bad(0x70,0);bad(0x82,1);bad(0x88,0x99000000);
     bad(0x8c,0xc0000000);bad(0x90,0x50);bad(0x94,UINT32_MAX);
+    auto av=b;put(av,0x6a,2);av[0x87]=2;
+    put(av,0x50,0x94);put(av,0x70,0x74);put(av,0x82,0x62);put(av,0x90,0xe8);
+    av[0xb8]=0x80;av[0xbc]=0xbd;av[0xbd]=0x42;av[0xca]=2;av[0xcb]=1;av[0xcc]=0x40;
+    auto stereo=[&](const Bytes& bytes) {
+        size_t cur=0;PamfProgram track(source(bytes,cur),bytes.size());
+        check(track.video_id()==0xe2 && track.lpcm_id()==0x42,"wrong AV stream IDs");
+    };
+    stereo(av);
+    auto swapped=av;std::swap_ranges(swapped.begin()+0x88,swapped.begin()+0xb8,swapped.begin()+0xb8);
+    stereo(swapped);
+    for(auto [at,value]:std::array<std::pair<size_t,uint8_t>,7>{{{0xbc,0xe0},{0xbd,0x20},
+            {0xca,6},{0xcb,2},{0xcc,0x80},{0xb8,2},{0x88,0x80}}}) {
+        auto copy=av;copy[at]=value;invalid([&]{stereo(copy);});
+    }
     pos=0;b.resize(2047);
     invalid([&]{PamfProgram reject(source(b,pos),6144);});
     b=fixture();pos=0;b.resize(4097);
