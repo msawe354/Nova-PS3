@@ -10,6 +10,7 @@
 #include <span>
 #include <memory>
 #include <optional>
+#include <vector>
 namespace nova {
 class Bdvd;
 struct DiscFileTable;
@@ -60,6 +61,12 @@ struct SysutilContext {
         std::array<uint32_t,16> handles{};
         uint32_t serial{};
     } trophy;
+    struct OfflineNetwork {
+        bool loaded{};
+        uint32_t pool{},bytes{};
+        // One eight-byte errno/h_errno pair in guest work memory per live PPU.
+        std::vector<uint32_t> owners;
+    } net;
     struct NetworkPlatform {
         bool loaded{};
         uint64_t pool{},bytes{};

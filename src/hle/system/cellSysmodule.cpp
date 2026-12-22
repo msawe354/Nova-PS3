@@ -16,6 +16,7 @@ HostCall audio_function(uint32_t nid);
 HostCall spurs_function(uint32_t nid);
 HostCall fs_function(uint32_t nid);
 HostCall np_function(uint32_t nid);
+HostCall offline_net_function(uint32_t nid);
 HostCall trophy_function(uint32_t nid);
 HostCall game_function(uint32_t nid);
 HostCall video_function(uint32_t nid);
@@ -26,6 +27,7 @@ namespace {
 constexpr uint32_t duplicate=0x80012001,unknown=0x80012002,unloaded=0x80012003;
 bool* flag(SysutilContext& s,uint64_t id) {
     switch(id) {
+    case 0: return &s.net.loaded;
     case 0xa: return &s.spurs;
     case 0xe: return &s.fs;
     case 0x10: return &s.gcm.loaded;
@@ -45,6 +47,7 @@ void unload(Ppu& p) {
     auto id=p.gpr[3];
     auto loaded=flag(s,id);
     if(!loaded || !*loaded) {p.gpr[3]=loaded?unloaded:unknown; return;}
+    if(id==0 && s.net.pool) {p.gpr[3]=0x80012004;return;}
     if(id==0xf035 && s.trophy.db && s.trophy.db->current) {p.gpr[3]=0x80012004;return;}
     if(id==0xa && s.scheduler) {p.gpr[3]=0x80012004;return;}
     if(id==0x10 && s.gcm.context && s.gcm.context->interrupted) {p.gpr[3]=0x80012004;return;}
@@ -67,6 +70,7 @@ HostCall system_function(std::string_view name,uint32_t nid) {
     if(name=="cellSysutilAvconfExt") return video_function(nid);
     if(name=="cellGame") return game_function(nid);
     if(name=="sceNpTrophy") return trophy_function(nid);
+    if(name=="sys_net") return offline_net_function(nid);
     if(name=="sceNp") return np_function(nid);
     if(name=="cellFs" || name=="sys_fs") return fs_function(nid);
     if(name=="cellSpurs") return spurs_function(nid);
@@ -88,9 +92,9 @@ HostCall system_function(std::string_view name,uint32_t nid) {
         auto& s=p.sysutil;
         if(!s.modules_initialized) {p.gpr[3]=unloaded;return;}
         for(const auto& v:s.video) if(v && v->has_guest_clients()) {p.gpr[3]=0x800120ff;return;}
-        if(s.scheduler || (s.gcm.context && s.gcm.context->interrupted) ||
+        if(s.net.pool || s.scheduler || (s.gcm.context && s.gcm.context->interrupted) ||
            (s.trophy.db && s.trophy.db->current)) {p.gpr[3]=0x80012004;return;}
-        for(unsigned id:{0xe,0x10,0x11,0x12,0x15,0x16,0x17,0x31,0x3e,0xf035,0xa}) {
+        for(unsigned id:{0,0xe,0x10,0x11,0x12,0x15,0x16,0x17,0x31,0x3e,0xf035,0xa}) {
             if(*flag(s,id)) {
                 p.gpr[3]=id;
                 unload(p);
