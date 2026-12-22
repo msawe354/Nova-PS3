@@ -14,7 +14,14 @@ struct Virtual {
     int dev=-1;
     SDL_Joystick* joy{};
     Virtual() {
+#if SDL_VERSION_ATLEAST(2,24,0)
+        SDL_VirtualJoystickDesc desc{};desc.version=SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+        desc.type=SDL_JOYSTICK_TYPE_GAMECONTROLLER;desc.naxes=SDL_CONTROLLER_AXIS_MAX;
+        desc.nbuttons=SDL_CONTROLLER_BUTTON_MAX;desc.vendor_id=0x1234;desc.product_id=0x4321;
+        dev=SDL_JoystickAttachVirtualEx(&desc);
+#else
         dev=SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,SDL_CONTROLLER_AXIS_MAX,SDL_CONTROLLER_BUTTON_MAX,0);
+#endif
         check(dev>=0 && SDL_IsGameController(dev),"create mapped virtual controller");
         joy=SDL_JoystickOpen(dev);check(joy,"open test axis writer");
         axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT,-32768);axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT,-32768);
@@ -48,6 +55,11 @@ int with_external_owner() {
     unsetenv("NOVA_SDL_PAD");check(!call(0x1cf98800,2) && status()==0,"off path opened a pad");
     check(!call(0x4d9b75d5),"end disabled");
     setenv("NOVA_SDL_PAD","1",1);check(!call(0x1cf98800,2),"init enabled");
+    constexpr unsigned old=0x600;
+    auto id=[&](unsigned pos){return uint16_t(p.memory[old+pos]<<8|p.memory[old+pos+1]);};
+    check(!call(0x3aaad464,old) && p.load(old+4)==1 && p.memory[old+520]==1 && !p.memory[old+521] &&
+          id(12)==SDL_JoystickGetVendor(a.joy) && id(266)==SDL_JoystickGetProduct(a.joy),
+          "legacy SDL port status or USB IDs differ from device");
     check(status()==1 && p.load(info+12)==3 && !p.load(info+16),"first SDL controller not connected");
     check(status()==1 && p.load(info+12)==1 && p.load(info+68)==3,"connection repeated or fake capabilities");
     check(get(0)==8 && get(0)==0,"first/unchanged report");
@@ -68,6 +80,8 @@ int with_external_owner() {
     Virtual b;b.button(SDL_CONTROLLER_BUTTON_Y,1);
     check(status()==2 && p.load(info+16)==3 && get(1)==8 && (p.load(data+8)&0xffff)==16,"second port");
     a.detach();
+    check(!call(0x3aaad464,old) && !p.memory[old+520] && p.memory[old+521]==1 &&
+          !id(12) && !id(266),"legacy SDL disconnect or port reordering");
     check(status()==1 && p.load(info+12)==2 && p.load(info+16)==1 && get(1)==0,
           "detach moved live second port");
     Virtual c;c.button(SDL_CONTROLLER_BUTTON_START,1);

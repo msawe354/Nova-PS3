@@ -1,5 +1,6 @@
 #include "hle/HLEModule.hpp"
 #include "hle/input/PadInput.hpp"
+#include "memory/GuestSpan.hpp"
 #include <algorithm>
 #include <utility>
 #include <cstdlib>
@@ -82,6 +83,35 @@ std::optional<uint64_t> output(Ppu& p,uint64_t ptr,unsigned size) {
 }
 unsigned capabilities(const PadSample& pad) {
     return 0x03|(pad.actuator?0x10:0);
+}
+// PSL1GHT padInfo (NOT padInfo2): two 127-entry big-endian ID tables,
+// byte statuses, then one byte of ABI tail padding.
+void legacy_info(Ppu& p) {
+    constexpr size_t slots=127,vendor=12,product=vendor+2*slots,status=product+2*slots;
+    constexpr size_t bytes=(status+slots+3)&~size_t(3);
+    static_assert(bytes==648);
+    if(!p.sysutil.ports) {p.gpr[3]=not_initialized;return;}
+    auto dst=p.gpr[3];
+    if(!dst || (dst&3)) {p.gpr[3]=invalid;return;}
+    try {
+        GuestSpan<MemoryManager::Write> output(p,dst,bytes); // validate before polling
+        std::array<uint8_t,bytes> report{};
+        auto be16=[&](size_t off,uint16_t value){report[off]=uint8_t(value>>8);report[off+1]=uint8_t(value);};
+        unsigned connected=0;
+        for(unsigned i=0;i<p.sysutil.ports;++i) {
+            PadSample pad;
+            if(!sample(p,i,pad)) continue;
+            ++connected;
+            be16(vendor+i*2,pad.vendor);be16(product+i*2,pad.product);
+            report[status+i]=1; // connected only; no Info2 assignment-change latch
+        }
+        // Counts are <=7 but fields are 32-bit big-endian.
+        report[3]=uint8_t(p.sysutil.ports);report[7]=uint8_t(connected);
+        size_t at=0;output.write(p,[&](auto part){
+            std::copy_n(report.data()+at,part.size(),part.data());at+=part.size();return true;
+        });
+        p.gpr[3]=0;
+    } catch(const std::out_of_range&) {p.gpr[3]=invalid;}
 }
 void info(Ppu& p) {
     auto ptr=p.gpr[3];
@@ -198,6 +228,7 @@ HostCall pad_function(uint32_t id) {
         p.gpr[3]=p.sysutil.ports?0:0x80121104;
         p.sysutil.ports=0;
     };
+    if(id==0x3aaad464) return legacy_info;
     if(id==0xa703a51d) return info;
     if(id==0xdbf4c59c) return capability;
     if(id==0x8b72cda1) return data;

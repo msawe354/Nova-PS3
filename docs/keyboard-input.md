@@ -27,3 +27,22 @@ invalid buffers, byte order, and consumption of held keys. The same original
 PPC64 ELF is booted through the CLI (no device → exit 42) and through the
 loader with a test keyboard (raw A → ASCII a → exit 43). It is not a claim of
 a ClassiCube menu, live physical keypress or measured game FPS.
+
+## ClassiCube's legacy gamepad query
+
+The same PS3 event loop calls `ioPadGetInfo` and inspects the one-byte
+status of each port before calling `ioPadGetData`. It is **not**
+`ioPadGetInfo2` (the latter has 32-bit status words). The old layout is
+specified by [PSL1GHT's pad header](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/io/pad.h)
+and the NID by its [libio exports](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libio/exports.h).
+NOVA reports connected ports only, without consuming the separate Info2
+assignment notification. The 127-entry vendor and product tables contain
+big-endian USB IDs when known. XInput and the keyboard pad have no such
+identity in NOVA and report zero rather than impersonating a controller.
+The optional Linux backend uses SDL's [vendor](https://wiki.libsdl.org/SDL2/SDL_GameControllerGetVendor)
+and [product](https://wiki.libsdl.org/SDL2/SDL_GameControllerGetProduct) queries.
+
+An original guest instruction sequence exercises the same status-before-data
+decision on connection and disconnection. The SDL test uses a virtual
+controller; neither test establishes hardware input or that ClassiCube reached
+this event loop.

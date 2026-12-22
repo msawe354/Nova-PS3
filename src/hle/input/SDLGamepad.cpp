@@ -77,6 +77,7 @@ bool sample_sdl_pad(Ppu& p,unsigned port,PadSample& out) {
         return static_cast<uint8_t>((std::max<int>(0,axis(key))*255+16383)/32767);
     };
     out={};out.source_id=uint32_t(slot.id)+1u;
+    out.vendor=SDL_GameControllerGetVendor(g);out.product=SDL_GameControllerGetProduct(g);
     out.d1=button(SDL_CONTROLLER_BUTTON_BACK)|(button(SDL_CONTROLLER_BUTTON_LEFTSTICK)<<1)|
         (button(SDL_CONTROLLER_BUTTON_RIGHTSTICK)<<2)|(button(SDL_CONTROLLER_BUTTON_START)<<3)|
         (button(SDL_CONTROLLER_BUTTON_DPAD_UP)<<4)|(button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)<<5)|
