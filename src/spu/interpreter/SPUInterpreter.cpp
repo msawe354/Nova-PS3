@@ -104,6 +104,11 @@ void Spu::step(Ppu* cpu) {
             if(code&0x80) dst=load_quad(local); else store_quad(local,dst);
         } else if((code&~127u)==0x580) { // shufb, RT is the control register
             reg[(op>>21)&127]=spu_shuffle::execute(src,rhs,dst);
+        } else if((op>>28)>=13) { // FNMS, FMA, FMS: RT in bits 4:10, RC in low 7 bits
+            Quad result;
+            for(unsigned i=0;i<4;++i)
+                result[i]=spu_single::fused(src[i],rhs[i],dst[i],op>>28,fpscr[i]);
+            reg[code&127]=result;
         } else if((code&~127u)==0x400) {
             Quad result;
             for(unsigned i=0;i<4;i++) result[i]=(src[i]&~dst[i])|(rhs[i]&dst[i]);
