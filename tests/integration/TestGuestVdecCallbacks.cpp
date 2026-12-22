@@ -3,6 +3,7 @@
 #include "media/AvcAnnexBUnits.hpp"
 #include "media/Mpeg2AccessUnits.hpp"
 #include "media/VideoDecoder.hpp"
+#include "rsx/RSXContext.hpp"
 #include <array>
 #include <fstream>
 #include <iostream>
@@ -15,6 +16,8 @@ constexpr unsigned entry=0x1000,fail=0x5000,cb=0x6000,cbfail=0x6900,type=0x7000,
     closure=0x7030,opd=0x7040,handle=0x7050,fmt=0x7060,aus=0x7070,pics=0x7074,seqdone=0x7078,
     error=0x707c,main_sp=0x7080,worker_sp=0x7084,desc=0x9000,workspace=0x18000,
     payload=0x30000,outputs=0x100000,stride=16384,resource_size=65536;
+constexpr unsigned io=0x200000,drawbuf=0x70a0,ctl=0x70a4,display=0x70a8,flipdesc=0x70c0,
+    flips=0x70c8,gstubs=0x850,gcallback=0x6a00;
 constexpr unsigned sys=0x560,vd=0x5c0,toc=0x7300,context=0x2468;
 void check(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
 struct Asm {
@@ -39,20 +42,26 @@ void lib(Ppu& p,unsigned info,unsigned name,const char* module,unsigned nids,uns
     std::memcpy(p.memory.data()+name,module,std::strlen(module)+1);
     for(unsigned i=0;i<ids.size();++i){p.store(nids+i*4,ids[i]);p.store(table+i*4,stubs+i*4);p.store(stubs+i*4,0x4e800020);}
 }
-B make_elf(bool avc,const std::vector<B>& units) {
+B make_elf(bool avc,const std::vector<B>& units,bool show) {
     size_t input=0;for(auto& u:units)input+=u.size();
     Ppu p(payload+input);p.store(0,0x7f454c46);p.store(4,0x02020100);p.store(16,0x00020015);p.store(20,1);
     p.store(28,entry);p.store(36,64);p.store(52,0x00400038);p.store(56,0x00020000);
-    p.store(64,1);p.store(68,7);p.store(100,p.memory.size());p.store(108,outputs+stride*(units.size()+1));
+    p.store(64,1);p.store(68,7);p.store(100,p.memory.size());p.store(108,show?io+(1u<<20):outputs+stride*(units.size()+1));
     p.store(120,0x60000002);p.store(140,0x400);p.store(164,32);p.store(0x400,32);
-    p.store(0x404,0x1b434cec);p.store(0x418,0x440);p.store(0x41c,0x440+88);
+    p.store(0x404,0x1b434cec);p.store(0x418,0x440);p.store(0x41c,0x440+88+(show?44:0));
     constexpr std::array<uint32_t,2> sm{0x32267a31,0x112a5ee9};
     constexpr std::array<uint32_t,6> ops{0xb6bbcd5d,0xc757c2aa,0x2bf4ddd2,0x824433f0,0x807c861a,0x16698e83};
     lib(p,0x440,0x500,"cellSysmodule",0x520,0x540,sys,sm);lib(p,0x46c,0x510,"cellVdec",0x580,0x5a0,vd,ops);
+    if(show) {
+        constexpr std::array<uint32_t,7> gcm{0x15bae46b,0x4ae8d215,0xa53d12ae,0xa547adde,
+                                            0xa41ef7e8,0xe315a0b2,0x21397818};
+        lib(p,0x498,0x800,"cellGcmSys",0x810,0x830,gstubs,gcm);
+        p.store(flipdesc,gcallback);p.store(flipdesc+4,toc);
+    }
     p.store(type,avc?1:0);p.store(type+4,avc?30:1);p.store(cfg,workspace);p.store(cfg+4,resource_size);
     p.store(cfg+8,400);p.store(cfg+12,16384);p.store(cfg+16,200);p.store(cfg+20,1);
     p.store(closure,opd);p.store(closure+4,context);p.store(opd,cb);p.store(opd+4,toc);
-    p.store(fmt,3);p.store(fmt+4,1);
+    p.store(fmt,show?0:3);p.store(fmt+4,1);p.store(fmt+8,0xff000000);
     unsigned at=payload;
     for(unsigned i=0;i<units.size();++i) {
         auto d=desc+40*i;p.store(d,at);p.store(d+4,units[i].size());
@@ -60,7 +69,21 @@ B make_elf(bool avc,const std::vector<B>& units) {
         p.store(d+28,VideoDecoder::supports_user_data()?i+1:0);
         std::copy(units[i].begin(),units[i].end(),p.memory.begin()+at);at+=units[i].size();
     }
-    Asm a{p,entry};a.sw(1,main_sp);
+    Asm a{p,entry};
+    if(show)a.imm(1,0x15000); // direct-entry ELF's main PPU callback stack
+    a.sw(1,main_sp);
+    auto gcm=[&](unsigned n){a.jump(gstubs+4*n,true);};
+    if(show) {
+        a.imm(3,0x10);a.jump(sys,true);a.expect(3,0);
+        a.imm(3,drawbuf);a.imm(4,65536);a.imm(5,1u<<20);a.imm(6,io);gcm(0);a.expect(3,0);
+        a.imm(3,1);gcm(1);a.expect(3,0);
+        for(unsigned id=0;id<2;++id) {
+            const unsigned w=avc?128:98,h=avc?72:66;
+            a.imm(3,id);a.imm(4,id*65536);a.imm(5,w*4);a.imm(6,w);a.imm(7,h);gcm(2);a.expect(3,0);
+        }
+        gcm(3);a.sw(3,ctl);a.imm(3,flipdesc);gcm(4);a.expect(3,0);
+        a.imm(3,display);gcm(5);a.expect(3,0);
+    }
     auto open=[&](unsigned out){a.imm(3,type);a.imm(4,cfg);a.imm(5,closure);a.imm(6,out);a.jump(vd,true);};
     auto hcall=[&](unsigned index){a.lw(3,handle);a.jump(vd+4*index,true);};
     auto wait=[&](unsigned addr,unsigned target){
@@ -101,16 +124,33 @@ B make_elf(bool avc,const std::vector<B>& units) {
     auto ret=[&](){a.emit(0x7fc803a6);a.emit(0x4e800020);};
     a.condpatch(br[0],a.pc);a.inc(aus);ret();
     a.condpatch(br[1],a.pc);a.imm(4,fmt);a.imm(5,outputs+4);hcall(4);a.expect(3,0x80610101,cbfail);
-    a.lw(8,pics);a.emit(0x1d084000); // mulli r8,r8,16384
-    a.imm(7,outputs);a.emit(0x7ca83a14); // add r5,r8,r7
-    a.imm(4,fmt);hcall(4);a.expect(3,0,cbfail);a.inc(pics);ret();
+    if(show) {
+        // The guest decoder writes ARGB straight to alternating registered local buffers.
+        a.lw(8,pics);a.emit(0x71090001); // andi. r9,r8,1
+        a.emit(0x5528801e); // slwi r8,r9,16
+        a.lw(7,display);a.emit(0x7ca83a14);a.imm(4,fmt);hcall(4);a.expect(3,0,cbfail);
+        a.lw(8,pics);a.emit(0x71040001);a.lw(3,drawbuf);gcm(6);a.expect(3,0,cbfail);
+        a.lw(8,pics);a.emit(0x39080001);a.sw(8,pics);
+        a.emit(0x1d080008); // next FIFO PUT offset = 8 * accepted flips
+        a.lw(7,ctl);a.emit(0x91070000); // stw r8,0(r7)
+        auto poll=a.pc;a.lw(8,pics);a.lw(7,flips);a.cmp(8,7);
+        auto ack=a.placeholder(0x41820000);a.imm(3,200);a.syscall(141);a.jump(poll);
+        a.condpatch(ack,a.pc);
+    } else {
+        a.lw(8,pics);a.emit(0x1d084000); // mulli r8,r8,16384
+        a.imm(7,outputs);a.emit(0x7ca83a14); // add r5,r8,r7
+        a.imm(4,fmt);hcall(4);a.expect(3,0,cbfail);a.inc(pics);
+    }
+    ret();
     a.condpatch(br[2],a.pc);a.inc(seqdone);ret();
     check(a.pc<cbfail,"callback overlaps failure path");a.pc=cbfail;a.imm(3,1);a.sw(3,error);ret();
+    if(show){a.pc=gcallback;a.inc(flips);a.emit(0x4e800020);}
     return p.memory;
 }
 }
 int main(int argc,char** argv) try {
-    check(argc==4,"expected codec, generated input, original YUV");
+    check(argc>=4 && argc<=6,"expected codec, generated input, YUV, optional ARGB and ELF output");
+    const bool show=argc>=5;
     bool avc=std::string_view(argv[1])=="avc";
     std::ifstream in(argv[2],std::ios::binary),ref(argv[3],std::ios::binary);
     check(in && ref,"cannot open generated codec input");
@@ -119,19 +159,41 @@ int main(int argc,char** argv) try {
     if(avc){AvcAnnexBUnits a(read);while(auto u=a.next())units.push_back(std::move(u->bytes));}
     else {MpegProgramStream ps(read);Mpeg2AccessUnits a(ps,0xe0);while(auto u=a.next())units.push_back(std::move(u->bytes));}
     check(units.size()==(avc?18:25),"unexpected encoded fixture length");
-    const auto generated=make_elf(avc,units);HybridModuleManager mods;auto cpu=load_elf(generated,&mods);
+    const auto generated=make_elf(avc,units,show);HybridModuleManager mods;auto cpu=load_elf(generated,&mods);
+    std::ifstream argb;unsigned displayed=0;
+    if(show) {
+        argb.open(argv[4],std::ios::binary);check(bool(argb),"missing independent ARGB reference");
+        cpu.sysutil.present_frame=[&](std::span<const uint8_t> image,uint32_t w,uint32_t h) {
+            check(w==(avc?128:98) && h==(avc?72:66) && image.size()==size_t(w)*h*4,"wrong scanout dimensions");
+            B want(image.size());argb.read(reinterpret_cast<char*>(want.data()),want.size());
+            check(size_t(argb.gcount())==want.size() && std::equal(want.begin(),want.end(),image.begin()),
+                  "presented pixels differ from original reference");
+            ++displayed;
+        };
+    }
     const auto rc=execute(cpu,4000000,&mods);
     if(rc!=42)std::cerr<<"guest rc="<<rc<<" aus="<<cpu.load(aus)<<" pics="<<cpu.load(pics)<<" end="<<cpu.load(seqdone)<<" error="<<cpu.load(error)<<"\n";
     check(rc==42 && cpu.load(worker_sp)!=cpu.load(main_sp),"guest decoder/callback did not complete");
     const size_t n=(avc?128*72:98*66)*3/2;
-    for(unsigned i=0;i<units.size();++i) {
+    if(!show)for(unsigned i=0;i<units.size();++i) {
         B want(n);ref.read(reinterpret_cast<char*>(want.data()),n);
         check(size_t(ref.gcount())==n && std::equal(want.begin(),want.end(),cpu.memory.begin()+outputs+i*stride),
               "guest callback GetPicture bytes mismatch");
     }
-    check(ref.peek()==EOF && !cpu.sysutil.video[avc],"extra data or guest module not unloaded");
+    if(show) {
+        const auto& ctx=cpu.sysutil.gcm.context;
+        check(ctx && !ctx->has_draw && !ctx->draw_since_flip && cpu.load(flips)==units.size() &&
+              ctx->front==(units.size()-1)%2 && displayed==units.size() && argb.peek()==EOF,
+              "guest flip advanced but movie did not reach presenter");
+    } else check(ref.peek()==EOF,"extra YUV reference");
+    check(!cpu.sysutil.video[avc],"guest module not unloaded");
     check(!resolve_hle("cellVdec",0xff6f6ebe),"unverified QueryAttr unexpectedly registered");
     std::cout<<(avc?"AVC":"MPEG2")<<": original PPU ELF, actual VDEC imports/callbacks, "
-             <<units.size()<<" pictures and "<<units.size()*n<<" exact guest YUV bytes\n";
+             <<units.size()<<" pictures and "<<(show?displayed*size_t(avc?128*72:98*66)*4:units.size()*n)
+             <<(show?" exact presented ARGB bytes\n":" exact guest YUV bytes\n");
+    if(argc==6) {
+        std::ofstream elf(argv[5],std::ios::binary);elf.write(reinterpret_cast<const char*>(generated.data()),generated.size());
+        check(bool(elf.flush()),"could not write original open movie ELF");
+    }
     return 0;
 } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

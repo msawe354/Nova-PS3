@@ -27,3 +27,11 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${dir}/cli.yuv" "${
 execute_process(COMMAND "${CLOCKS}" --synthetic "${dir}/moving.h264" "${dir}/au.txt" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${SESSION}" avc "${dir}/moving.h264" "${dir}/oracle.yuv" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${GUESTVDEC}" avc "${dir}/moving.h264" "${dir}/oracle.yuv" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${FFMPEG}" -nostdin -v error -xerror -y -f h264 -i "${dir}/moving.h264"
+    -vf "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=bilinear+accurate_rnd"
+    -fps_mode passthrough -pix_fmt argb -threads 1 -f rawvideo "${dir}/bt709.argb"
+    COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${GUESTVDEC}" avc "${dir}/moving.h264" "${dir}/oracle.yuv" "${dir}/bt709.argb" "${dir}/movie.elf"
+    COMMAND_ERROR_IS_FATAL ANY)
+set(expected_frames 18)
+include("${CMAKE_CURRENT_LIST_DIR}/CheckMovieBoot.cmake")

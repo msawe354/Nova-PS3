@@ -254,3 +254,24 @@ firmware-specific workspace/version values), GetPicItem, guest demux/decode
 integration, and retail game playback are **not established** by this test.
 The guest fixture passes known workspace and complete generated access units;
 it is not a game and provides no game FPS measurement.
+
+### Booting a generated opening movie through guest GCM
+
+Each optional reference test also generates a second original guest ELF at
+`tests/mpeg-native/movie.elf` or `tests/avc-reference/movie.elf` below the
+build directory. Run it with that build's `nova --elf <path>`; on Windows,
+set `NOVA_WINDOW=1` to request the Vulkan frontend. No host-created GCM
+context, prepared framebuffer or presenter is required to boot either ELF.
+Its guest startup code loads GCM, initializes command memory, registers two
+local display buffers and a flip handler. Its PICOUT callback gets real
+ARGB pictures directly into alternating guest video buffers, appends the
+ordinary GCM flip packet, publishes FIFO PUT and waits for the flip handler.
+A completed flip is eligible for presentation even before the first RSX 3D
+draw: decoder-written or CPU-written pixels do not require a draw call.
+
+A headless frontend compares **every** delivered ARGB pixel against an
+independent FFmpeg conversion, in order. The two CLI tests also require
+18/25 completed flips respectively, zero draw-backed flips and PPU exit 42.
+This verifies movie scanout and the frontend handoff, not a physical Windows
+monitor, a 3D game scene, movie timing, or a retail launch. The generated
+ELFs embed AUs of our own clips; they do not exercise a guest demuxer.
