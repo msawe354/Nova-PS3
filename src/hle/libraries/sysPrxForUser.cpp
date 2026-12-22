@@ -73,6 +73,8 @@ void time_us(Ppu& c) {
 }
 }
 HostCall resolve_user(uint32_t nid) {
+    extern HostCall plain_spu_elf_function(uint32_t);
+    if(auto fn=plain_spu_elf_function(nid))return fn;
     extern HostCall mapper_function(uint32_t);
     extern HostCall condition_function(uint32_t);
     if(auto fn=condition_function(nid)) return fn;

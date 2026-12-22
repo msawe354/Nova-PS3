@@ -23,6 +23,7 @@ public:
     virtual ~VideoDecoder();
     // Input in decoding order. Output runs synchronously; do not re-enter.
     // Discard the decoder after any error. Each call may produce 0..N pictures.
+    static bool available(VideoCodec) noexcept;
     static bool supports_user_data() noexcept;
     void push(const VideoAccessUnit& unit, std::optional<uint64_t> user_data = {});
     void finish(); // Drain delayed pictures, then close the sequence.

@@ -1,5 +1,6 @@
 #pragma once
 #include "rsx/shaders/ShaderProgram.hpp"
+#include "rsx/geometry/QuadElements.hpp"
 namespace nova::rsx {
 struct Texture {
     uint32_t width{},height{},s{},t{},min{},mag{};
@@ -35,8 +36,7 @@ struct Frame {
     }
     std::vector<uint8_t> stencil_values;
     uint32_t alpha_reference{};
-    struct Range {unsigned first,count;};
-    std::vector<Range> restarted;
+    std::vector<VertexRange> restarted;
 };
 struct DrawWork {size_t bytes{};unsigned count{},partial{},sets{},writes{},samplers{},command_setups{};};
 DrawWork draw_vulkan_textures(PipelineView,std::span<const Context::InlineVertex>,

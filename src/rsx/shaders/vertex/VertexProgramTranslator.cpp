@@ -12,15 +12,25 @@ Shader translate_vertex(const Context& ctx) {
             throw std::runtime_error("invalid GCM unterminated vertex shader");
         auto [a,c,d,e]=program.code[pc];
         const unsigned opcode=(c>>22)&31,scalar=c>>27;
-        if((opcode && scalar) || (a&0x28006000u) || (e&2))
-            throw std::runtime_error("unsupported GCM vertex predicate, pairing or indexing");
-        if(opcode || scalar) {
+        if((a&0x28006000u) || (e&2))
+            throw std::runtime_error("unsupported GCM vertex predicate or indexing");
+        const bool paired=opcode && scalar;
+        const unsigned dest=(e>>2)&31;
+        struct Write { Id value{}; uint64_t reads{}; unsigned mask{},temp{63}; bool result{}; };
+        std::array<Write,2> writes{};
+        for(unsigned lane=0;lane<2;++lane) {
+            const bool is_scalar=lane==1;
+            if(!(is_scalar?scalar:opcode)) continue;
+            auto& out=writes[lane];
             auto src=[&](unsigned slot) {
                 unsigned bits=slot==0?((c&255)<<9)|(d>>23):
                               slot==1?(d>>6)&0x1ffff:((d&63)<<11)|(e>>21);
                 Id id;
                 switch(bits&3) {
-                case 1:id=temps[(bits>>2)&63];break;
+                case 1: {
+                    const unsigned r=(bits>>2)&63;
+                    out.reads|=uint64_t{1}<<r;id=temps[r];break;
+                }
                 case 2:id=b.input((c>>8)&15);break;
                 case 3:id=b.literal(program.constants[(c>>12)&511]);break;
                 default:throw std::runtime_error("invalid GCM vertex source");
@@ -30,9 +40,14 @@ Shader translate_vertex(const Context& ctx) {
                 return b.source(id,sw,bits&65536,a&(1u<<(21+slot)));
             };
             Id v;
-            if(scalar) {
-                if(scalar!=2 && scalar!=3) throw std::runtime_error("unsupported GCM vertex scalar opcode "+std::to_string(scalar));
-                v=b.reciprocal(src(2),scalar==3);
+            if(is_scalar) {
+                switch(scalar) {
+                case 2:case 3:v=b.reciprocal(src(2),scalar==3);break; // RCP, RCC
+                case 4:v=b.scalar_approximation(src(2),Builder::ScalarApprox::InverseSqrt);break;
+                case 13:v=b.scalar_approximation(src(2),Builder::ScalarApprox::Log2);break;
+                case 14:v=b.scalar_approximation(src(2),Builder::ScalarApprox::Exp2);break;
+                default:throw std::runtime_error("unsupported GCM vertex scalar opcode "+std::to_string(scalar));
+                }
             } else {
                 unsigned op;
                 switch(opcode) {
@@ -52,20 +67,38 @@ Shader translate_vertex(const Context& ctx) {
                 if(op==4) z=src(2);
                 v=opcode==6?b.homogeneous_dot(x,y):b.arithmetic(op,x,y,z);
             }
-            if(a&(1<<26)) v=b.clamp(v);
-            unsigned mask=0;
-            const unsigned top=scalar?20:16;
-            for(unsigned i=0;i<4;++i) mask|=((e>>(top-i))&1)<<i;
-            const auto dest=(e>>2)&31,temp=scalar?(e>>7)&63:(a>>15)&63;
-            // PSL1GHT scalar encodings use all six temp bits for the no-temp
-            // sentinel; upper-bank temps also set bit 12 but have no result.
-            if(scalar && dest!=31 && temp!=63) throw std::runtime_error("unsupported GCM scalar dual destination");
-            const bool result=scalar?(dest!=31 && temp==63):((a>>30)&1)!=0;
-            if(result) {
-                if(dest==0) position_mask|=mask;
-                results[dest]=b.merge(results[dest],v,mask);
+            out.value=(a&(1<<26))?b.clamp(v):v;
+            const unsigned top=is_scalar?20:16;
+            for(unsigned i=0;i<4;++i) out.mask|=((e>>(top-i))&1)<<i;
+            out.temp=is_scalar?(e>>7)&63:(a>>15)&63;
+            // Result selectors share one index. In a pair, a non-sentinel
+            // lower scalar temp may share the *vector result's* index field.
+            // Bit 12 is also the high scalar-temp bit; avoid ambiguous forms.
+            if(is_scalar && dest!=31 && out.temp!=63 &&
+               !(paired && writes[0].result && out.temp<32))
+                throw std::runtime_error("unsupported GCM scalar dual destination");
+            out.result=is_scalar?(dest!=31 && out.temp==63):((a>>30)&1)!=0;
+        }
+        if(paired) {
+            const auto& v=writes[0];const auto& s=writes[1];
+            if(v.result && (v.temp!=63 || dest==31))
+                throw std::runtime_error("unsupported GCM paired vertex destination");
+            if((v.mask&s.mask) && ((v.result && s.result) || (v.temp!=63 && v.temp==s.temp)))
+                throw std::runtime_error("unsupported GCM paired vertex write conflict");
+            const auto dependency=[](const Write& read,const Write& write) {
+                return write.temp!=63 && write.mask && ((read.reads>>write.temp)&1);
+            };
+            if(dependency(v,s) || dependency(s,v))
+                throw std::runtime_error("unsupported GCM paired vertex register dependency");
+        }
+        // Both slots have now read the pre-instruction values. Independent or
+        // proven-disjoint writes may be committed without inventing a priority.
+        for(const auto& out:writes) if(out.value && out.mask) {
+            if(out.result) {
+                if(dest==0) position_mask|=out.mask;
+                results[dest]=b.merge(results[dest],out.value,out.mask);
             }
-            if(temp!=63) temps[temp]=b.merge(temps[temp],v,mask);
+            if(out.temp!=63) temps[out.temp]=b.merge(temps[out.temp],out.value,out.mask);
         }
         if(e&1) break;
     }

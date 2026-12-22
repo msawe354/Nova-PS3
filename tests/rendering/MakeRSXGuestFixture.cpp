@@ -12,12 +12,13 @@ constexpr unsigned color_background=0xff102030,red=0xffff0000,green=0xff00ff00;
 constexpr unsigned entry=0x100,fail=0x700,callback=0x800,done=0x900,desc=0x904,
     config=0x910,fp_seed=0x940,callback_desc=0x980,put_table=0x2000;
 
-enum class Scenario { Cooperative, Padded, Immediate, Menu };
+enum class Scenario { Cooperative, Padded, Immediate, Menu, Lighting, LightingPaired };
 constexpr unsigned menu_callback=0x840,system_desc=0x990,dialog_desc=0x998,log_count=0x9a0,
     delay=0x9a8,records=0x9b0,dialog_text=0xa00,pad_report=0xa40;
 
 void make_guest(const char* file,Scenario scenario) {
-    const bool menu=scenario==Scenario::Menu;
+    const bool paired=scenario==Scenario::LightingPaired;
+    const bool menu=scenario==Scenario::Menu,lighting=paired || scenario==Scenario::Lighting;
     const bool paced=scenario==Scenario::Cooperative || scenario==Scenario::Padded;
     constexpr unsigned proc=0xb00,imports=0xb40,module_stub=0xd00,gcm_stubs=0xd10,
         sys_stubs=0xd30,pad_stubs=0xd50;
@@ -25,8 +26,8 @@ void make_guest(const char* file,Scenario scenario) {
                                   0xa41ef7e8u,0xe315a0b2u};
     constexpr std::array sys_ids={0x9d98afa0u,0x7603d3dbu,0x189a74dau,0x20543730u};
     constexpr std::array pad_ids={0x1cf98800u,0x8b72cda1u,0x4d9b75d5u};
-    const unsigned frames=menu?2:paced?360:8;
-    nova::Ppu image(io+vertex_data+64);
+    const unsigned frames=(menu || lighting)?2:paced?360:8;
+    nova::Ppu image(io+vertex_data+(lighting?128:64));
     image.store(0,0x7f454c46);image.store(4,0x02020100);
     image.store(16,0x00020015);image.store(20,1);image.store(28,entry);
     image.store(36,64);image.store(52,0x00400038);image.store(56,0x00020000);
@@ -57,15 +58,24 @@ void make_guest(const char* file,Scenario scenario) {
         image.store(dialog_desc,menu_callback);image.store(dialog_desc+4,0x5920);
     }
 
-    // A position-only MOV and a fragment MOV from one immediate color, using
-    // NOVA's checked-in minimal shader encodings. No game shaders or assets.
-    constexpr std::array fp={(1u<<24)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|2,
-                              0u,0u,0u,0u,0u,0x3f800000u};
+    // FP MOV from the lit vertex color or from a mutable immediate color.
+    // All shader words and vertex data are generated here; no game assets.
+    constexpr std::array<unsigned,8> varying_fp={
+        (1u<<24)|(1u<<13)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|1,0,0,0,0,0,0};
+    constexpr std::array<unsigned,8> flat_fp={
+        (1u<<24)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|2,0,0,0,0,0,0x3f800000u};
+    const auto& fp=lighting?varying_fp:flat_fp;
     for(unsigned i=0;i<fp.size();++i) image.store(fp_seed+4*i,std::rotl(fp[i],16));
     constexpr std::array<std::array<float,4>,3> positions={{{-.85f,-.85f,0,1},
                                                             {.85f,-.85f,0,1},{0,.85f,0,1}}};
     for(unsigned i=0;i<positions.size();++i) for(unsigned j=0;j<4;++j)
         image.store(io+vertex_data+i*16+j*4,std::bit_cast<uint32_t>(positions[i][j]));
+
+    constexpr unsigned normal_data=vertex_data+64;
+    if(lighting) for(unsigned i=0;i<3;++i) {
+        // A deliberately non-unit normal: normalization must precede lighting.
+        image.store(io+normal_data+16*i,0x40400000);image.store(io+normal_data+16*i+4,0x40800000);
+    }
 
     unsigned fifo=0;
     const auto word=[&](uint32_t w) {image.store(io+fifo,w);fifo+=4;};
@@ -74,7 +84,30 @@ void make_guest(const char* file,Scenario scenario) {
         for(auto arg:args) word(arg);
     };
     constexpr unsigned src=(0x1b<<8)|2;
-    method(0xb80,{(1u<<30)|(63<<15),(1u<<22)|(src>>9),(src&511)<<23,(15u<<13)|1});
+    method(0xb80,{(1u<<30)|(63<<15),(1u<<22)|(src>>9),(src&511)<<23,(15u<<13)|unsigned(!lighting)});
+    if(lighting) {
+        constexpr unsigned temp=(0x1b<<8)|1,constant=(0x1b<<8)|3;
+        const auto vector=[&](unsigned op,unsigned at,unsigned cn,unsigned x,unsigned y,
+                              unsigned result,unsigned dst,unsigned mask,bool end) {
+            method(0xb80,{((result!=31?1u:0u)<<30)|(dst<<15),
+                (op<<22)|(cn<<12)|(at<<8)|(x>>9),((x&511)<<23)|(y<<6),
+                (mask<<13)|(result<<2)|unsigned(end)});
+        };
+        vector(5,1,0,src,src,31,1,15,false);             // r1 = dot3(n,n)
+        constexpr unsigned length_squared=(1u<<2)|1;     // r1.xxxx (scalar source 2)
+        const unsigned sca_src=length_squared<<21,sca_mask_temp=(15u<<17)|(2u<<7);
+        if(paired) {
+            // One instruction: MOV oColor,c1 on VEC and RSQ r2,r1.x on SCA.
+            // Inputs and destinations are independent; the result index is shared.
+            method(0xb80,{(1u<<30)|(63u<<15),(4u<<27)|(1u<<22)|(1u<<12)|(constant>>9),
+                ((constant&511)<<23)|(length_squared>>11),sca_src|sca_mask_temp|(15u<<13)|4});
+        } else {
+            method(0xb80,{63u<<15,4u<<27,length_squared>>11,sca_src|sca_mask_temp|(31u<<2)});
+        }
+        vector(2,1,0,src,temp|(2u<<2),31,3,15,false);   // r3 = n * r2
+        if(!paired) vector(1,0,1,constant,0,1,63,15,false);          // color.a = 1
+        vector(5,0,0,temp|(3u<<2),constant,1,63,14,true); // color.rgb = dot3(r3,light)
+    }
     method(0x8e4,{fragment_local|1});method(0x1d60,{0x40});
     method(0x200,{width<<16,height<<16,0x108,pitch,0});
     method(0x220,{1});method(0x324,{0x01010101});
@@ -82,8 +115,12 @@ void make_guest(const char* file,Scenario scenario) {
     constexpr auto hw=std::bit_cast<uint32_t>(float(width)/2), hh=std::bit_cast<uint32_t>(float(height)/2);
     method(0xa20,{hw,hh});method(0xa30,{hw,hh,0x3f800000});
     method(0x1680,{vertex_data|0x80000000u});method(0x1740,{0x1042});
+    if(lighting) {method(0x1684,{normal_data|0x80000000u});method(0x1744,{0x1032});}
     for(unsigned i=0;i<frames;++i) {
-        if(menu || !(i&1)) {
+        if(lighting) {
+            method(0x1efc,{0});method(0x1f00,{i?0u:0x3f800000u,i?0x3f800000u:0u,0,0,0,0,0,0x3f800000});
+        }
+        if(menu || lighting || !(i&1)) {
             method(0x1d90,{color_background});method(0x1d94,{0xf0});
             method(0x1808,{5});method(0x1814,{0x02000000});method(0x1808,{0});
         }
@@ -165,16 +202,22 @@ void make_guest(const char* file,Scenario scenario) {
         jump(pad_stubs+8,true);ok();
         patch(first_frame,pc);
     }
-    if(!menu) andi(25,8,1);
-    const auto no_draw=menu?0:hole(0x40820000);
-    andi(25,8,menu?1:2);
-    const auto green_path=hole(0x40820000);
-    li(8,0x3f80);stw(8,24,16);li(8,0);stw(8,24,20);u32(26,red);
-    const auto skip_green=pc;emit(0x48000000);
-    patch(green_path,pc);
-    li(8,0);stw(8,24,16);li(8,0x3f80);stw(8,24,20);u32(26,green);
-    image.store(skip_green,0x48000000|((pc-skip_green)&0x03fffffc));
-    if(!menu) patch(no_draw,pc);
+    if(lighting) {
+        andi(25,8,1);const auto second=hole(0x40820000);
+        u32(26,0xff999999);const auto end=pc;emit(0x48000000);
+        patch(second,pc);u32(26,0xffcccccc);image.store(end,0x48000000|((pc-end)&0x03fffffc));
+    } else {
+        if(!menu) andi(25,8,1);
+        const auto no_draw=menu?0:hole(0x40820000);
+        andi(25,8,menu?1:2);
+        const auto green_path=hole(0x40820000);
+        li(8,0x3f80);stw(8,24,16);li(8,0);stw(8,24,20);u32(26,red);
+        const auto skip_green=pc;emit(0x48000000);
+        patch(green_path,pc);
+        li(8,0);stw(8,24,16);li(8,0x3f80);stw(8,24,20);u32(26,green);
+        image.store(skip_green,0x48000000|((pc-skip_green)&0x03fffffc));
+        if(!menu) patch(no_draw,pc);
+    }
     // Publish one ordinary guest FIFO region, then wait for the flip handler.
     li(8,0);stw(8,0,done);lwz(8,22,0);stw(8,20,0);addi(22,22,4);
     const auto wait=pc;
@@ -186,7 +229,7 @@ void make_guest(const char* file,Scenario scenario) {
         emit(0x7c2f8800); // cmpd r15,r17
         branch(0x41800000,fail); // blt: the timer returned early or time moved backwards
     }
-    if(scenario==Scenario::Padded || scenario==Scenario::Immediate) {
+    if(scenario==Scenario::Padded || scenario==Scenario::Immediate || lighting) {
         li(8,512);emit(0x7d0903a6); // mtctr r8
         branch(0x42000000,pc);       // bdnz self: one full runtime poll interval
     }
@@ -197,6 +240,13 @@ void make_guest(const char* file,Scenario scenario) {
     // must retain the previous color and the clear color outside the triangle.
     li(30,17);lwz(8,23,(height/2)*pitch+4*(width/2));cmp(8,26);branch(0x40820000,fail);
     li(30,18);lwz(8,23,0);cmp(8,27);branch(0x40820000,fail);
+    if(lighting) {
+        // Two further interior and a second exterior sample at different rows.
+        for(unsigned off:{pitch*(height/2)+4*(width/2-8),pitch*(height/2+4)+4*(width/2+6)}) {
+            lwz(8,23,off);cmp(8,26);branch(0x40820000,fail);
+        }
+        lwz(8,23,(height/2+8)*pitch+4*(width-1));cmp(8,27);branch(0x40820000,fail);
+    }
     addi(25,25,1);cmpi(25,frames);branch(0x40820000,frame);
     li(3,42);syscall(3);
     if(pc>=fail) throw std::runtime_error("guest code overlaps its failure handler");
@@ -225,5 +275,7 @@ int main() try {
     make_guest("rsx-padded-fixture.elf",Scenario::Padded);
     make_guest("rsx-immediate-fixture.elf",Scenario::Immediate);
     make_guest("rsx-menu-fixture.elf",Scenario::Menu);
+    make_guest("rsx-lighting-fixture.elf",Scenario::Lighting);
+    make_guest("rsx-paired-lighting-fixture.elf",Scenario::LightingPaired);
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

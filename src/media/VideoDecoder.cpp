@@ -106,6 +106,13 @@ struct VideoDecoder::Impl {
 };
 VideoDecoder::VideoDecoder(VideoCodec codec, Output output) : impl_(std::make_unique<Impl>(codec,std::move(output))) {}
 VideoDecoder::~VideoDecoder() = default;
+bool VideoDecoder::available(VideoCodec codec) noexcept {
+    switch(codec) {
+    case VideoCodec::Mpeg2:return avcodec_find_decoder(AV_CODEC_ID_MPEG2VIDEO)!=nullptr;
+    case VideoCodec::AvcAnnexB:return avcodec_find_decoder(AV_CODEC_ID_H264)!=nullptr;
+    }
+    return false;
+}
 bool VideoDecoder::supports_user_data() noexcept {
 #ifdef AV_CODEC_FLAG_COPY_OPAQUE
     return true;

@@ -3,9 +3,11 @@
 #include <functional>
 namespace nova {
 struct Ppu;
+struct SdlPadHost;
 struct PadSample {
     uint8_t d1=0,d2=0,rx=128,ry=128,lx=128,ly=128,lt=0,rt=0;
     bool keyboard{},actuator{};
+    uint32_t source_id{}; // zero for fixed native or replay sources
 };
 struct PadDeadzone {unsigned left{},right{};};
 PadDeadzone xinput_deadzone(const char* option);

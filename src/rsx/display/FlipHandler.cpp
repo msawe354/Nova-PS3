@@ -155,11 +155,13 @@ void service_display(Ppu& p,uint64_t now) {
     if(vblank) ctx.next_vblank+=((now-ctx.next_vblank)/interval+1)*interval;
     if(ctx.pending!=UINT32_MAX && (vblank || ctx.flip_mode!=2)) {
         scan(p,ctx);
+        const auto& shown=ctx.buffers.at(ctx.pending);
+        // A video decoder or PPU may fill a display buffer without an RSX draw.
+        if(p.sysutil.present_frame)
+            p.sysutil.present_frame(ctx.scanout,shown.width,shown.height);
 #ifdef _WIN32
-        if(ctx.has_draw && std::getenv("NOVA_WINDOW")) {
-            auto b=ctx.buffers.at(ctx.pending);
-            present_vulkan(ctx.scanout,b.width,b.height);
-        }
+        else if(std::getenv("NOVA_WINDOW"))
+            present_vulkan(ctx.scanout,shown.width,shown.height);
 #endif
         if(std::getenv("NOVA_CAPTURE_FRAME")) capture(ctx);
         if(std::getenv("NOVA_TRACE_FIFO")) {

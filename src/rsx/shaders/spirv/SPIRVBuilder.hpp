@@ -158,6 +158,35 @@ struct Builder {
         }
         return replicate(result);
     }
+    enum class ScalarApprox : unsigned { Exp2=29,Log2=30,InverseSqrt=32 }; // GLSL.std.450
+    Id scalar_approximation(Id source,ScalarApprox fn) {
+        const Id x=component(source,0),one=uint_constant(0x3f800000);
+        const Id zero=uint_constant(0),inf=uint_constant(0x7f800000),bt=bool_type();
+        const Id bits=op(124,{x},u32),mag=op(199,{bits,uint_constant(0x7fffffff)},u32);
+        const Id negative=op(174,{bits,uint_constant(0x80000000)},bt);
+        const Id is_zero=op(170,{mag,zero},bt),nonfinite=op(174,{mag,inf},bt);
+        const Id special=op(166,{is_zero,nonfinite},bt);
+        const Id replace=fn==ScalarApprox::Exp2?special:op(166,{special,negative},bt);
+        // Log2 and InverseSqrt are undefined for x <= 0. Keep exceptional
+        // inputs out of GLSL operations; classify the original IEEE bits instead.
+        const Id safe=op(124,{op(169,{replace,one,bits},u32)},f32);
+        const Id approx=op(124,{op(12,{ext,static_cast<unsigned>(fn),safe},f32)},u32);
+        const auto select=[&](Id pred,Id yes,Id no){return op(169,{pred,yes,no},u32);};
+        Id result;
+        if(fn==ScalarApprox::Log2) {
+            const Id positive=select(nonfinite,inf,approx);
+            result=select(is_zero,uint_constant(0xff800000),
+                          select(negative,uint_constant(0x7fc00000),positive));
+        } else if(fn==ScalarApprox::InverseSqrt) {
+            const Id zero_result=select(negative,uint_constant(0xff800000),inf);
+            result=select(is_zero,zero_result,select(negative,uint_constant(0x7fc00000),
+                          select(nonfinite,zero,approx)));
+        } else {
+            result=select(is_zero,one,select(nonfinite,select(negative,zero,inf),approx));
+        }
+        const Id nan=op(172,{mag,inf},bt);
+        return replicate(op(124,{select(nan,bits,result)},f32));
+    }
     void alpha_test(Id color,unsigned func) {
         if(func<0x200 || func>0x207) throw std::runtime_error("invalid GCM alpha comparison");
         if(func==0x207) return;

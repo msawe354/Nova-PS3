@@ -46,6 +46,13 @@ struct Scene {
             check(elements.front()==0x55aa && elements.back()==0x55aa &&
                   elements[hi.count()-(mode==9)]==65535,"quad limit wrapped or wrote out of range");
             reject([&]{QuadElements invalid(mode,65537);},"invalid GCM vertex count");
+            const std::array<VertexRange,2> separated={{{1,4},{65532,4}}};
+            QuadElements plan(mode,65536,separated);
+            std::array<uint16_t,14> bounded;bounded.fill(0x55aa);
+            plan.write(reinterpret_cast<uint8_t*>(bounded.data()+1));
+            check(plan.count()==12 && bounded[1]==1 && bounded[7]==65532 &&
+                  bounded[mode==9?9:12]==65535 && bounded.front()==0x55aa && bounded.back()==0x55aa,
+                  "restarted quad index generation wrapped or overran the 16-bit limit");
         }
         auto& a=c->vertex_indices;
         packet({0x41808,5,0x41814,0xff000003,0x41814,0x01000103});
@@ -64,7 +71,8 @@ struct Scene {
         append(0x181c,0);append(0x1820,0x20);
         reject([&]{append(0x1824,0);},"unsupported GCM index format");
         append(0x1dac,1);append(0x1db0,0x123);
-        reject([&]{append(0x180c,0x1230045);},"unsupported GCM primitive restart");
+        append(0x180c,0x1230045);
+        check(c->restart_positions==std::vector<uint32_t>{uint32_t(a.size()-1)},"triangle list restart not recorded");
         a.resize(65535);
         reject([&]{append(0x1814,1u<<24);},"invalid GCM vertex count");
         check(a.size()==65535,"oversized batch changed stream");
@@ -413,6 +421,34 @@ struct Scene {
                 0x41810,0xf1234567,0x41808,0});
         check(!c->draw_since_flip,"empty restarted strip reported a draw");
     }
+    void restart_lists_and_quads() {
+        geometry();p.store(Context::local+fp+16,std::rotl(std::bit_cast<unsigned>(0.25f),16));
+        packet({0x40310,1,0x80314,0x10001,0x10001,0x40320,0x80068006,0x41dac,1,0x41db0,0xffffffff});
+        for(unsigned i=0;i<8;++i) {
+            const unsigned x=(i<4?1:5)+2*(i&1),y=1+5*((i>>1)&1);
+            p.store(verts+16*i,std::bit_cast<unsigned>(x/4.f-1));
+            p.store(verts+16*i+4,std::bit_cast<unsigned>(y/4.f-1));
+            p.store(verts+16*i+8,0);p.store(verts+16*i+12,0x3f800000);
+        }
+        for(unsigned mode:{5u,8u,9u}) {
+            for(unsigned i=0;i<64;++i) p.store(Context::local+4*i,0);
+            packet({0x41808,mode,0x41810,0xffffffff});
+            for(unsigned start:{0u,4u}) {
+                if(mode==5) for(unsigned n:{0u,1u,2u,1u,3u,2u}) packet({0x41810,start+n});
+                if(mode==8) for(unsigned n:{0u,1u,3u,2u}) packet({0x41810,start+n});
+                if(mode==9) for(unsigned n:{0u,2u,1u,3u}) packet({0x41810,start+n});
+                // Incomplete primitive tail; must not be fetched or carried
+                // across the next restart. Not the sentinel.
+                packet({0x41810,0xeeeeeeee,0x41810,0xffffffff});
+            }
+            packet({0x41808,0});
+            for(unsigned y=0;y<8;++y) for(unsigned x=0;x<8;++x) {
+                const bool inside=(x==1 || x==2 || x==5 || x==6) && y>=1 && y<6;
+                check(p.load(Context::local+4*(8*y+x))==(inside?0xff400000u:0),
+                      "restarted triangle list or quad groups crossed boundaries");
+            }
+        }
+    }
     void shader_vector_math() {
         geometry();
         using Quad=VertexProgram::Quad;
@@ -472,7 +508,10 @@ struct Scene {
         program({Quad{(14u<<24)|(1u<<13)|dst|1,always|id|1,id|1,0}});
         for(auto rel:relations) vertex(rel.vp,0x00ffff00);
     }
-    void scalar_reciprocal() {
+    void scalar_math() {
+        // This suite uploads enough guest instructions to cross the fixture's
+        // low vertex array; keep its advancing FIFO in a disjoint region.
+        write=0x10000;p.store(c->control()+4,write);
         geometry();
         constexpr unsigned mov=1u<<22,va=(0x1bu<<8)|2,k=(0x1bu<<8)|3;
         constexpr unsigned r37=(0x1bu<<8)|(37u<<2)|1,all=15u<<13;
@@ -487,7 +526,9 @@ struct Scene {
         auto verify=[&](unsigned expected) {
             for(unsigned i=0;i<64;++i) p.store(Context::local+i*4,0x43218765);
             packet({0x41808,5,0x41814,0x02000001,0x41808,0});
-            for(unsigned i=0;i<64;++i) check(p.load(Context::local+i*4)==expected,"incorrect vertex scalar reciprocal");
+            for(unsigned i=0;i<64;++i) if(auto pix=p.load(Context::local+i*4);pix!=expected)
+                throw std::runtime_error("incorrect vertex scalar math at pixel "+std::to_string(i)+
+                    " (expected "+std::to_string(expected)+", got "+std::to_string(pix)+")");
         };
         const Quad frag={(1u<<24)|(1u<<13)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|1u,0,0};
         for(unsigned i=0;i<4;++i) p.store(Context::local+fp+4*i,std::rotl(frag[i],16));
@@ -530,15 +571,71 @@ struct Scene {
             vp({(1u<<30)|(63u<<15),(16u<<22)|(1u<<12)|(r37>>9),((r37&511)<<23)|(k<<6),all|5});
             verify(0xffffffff);
         }
+        // EX2 and LG2: compare before interpolation/UNORM, including where the
+        // result is outside [0,1]. Input comes from the y lane of guest c0.
+        auto classify=[&](unsigned scalar_op,unsigned input,unsigned relation,float bound) {
+            const auto bits=std::bit_cast<unsigned>(bound);
+            constants({0x42c80000,input,0x7fc00000,0},{bits,bits,bits,bits});
+            packet({0x41e9c,0});vp(position);vp(scalar(yyyy,0,31,37,15,false,scalar_op));
+            vp({(1u<<30)|(63u<<15),(relation<<22)|(1u<<12)|(r37>>9),((r37&511)<<23)|(k<<6),all|5});
+            verify(0xffffffff);
+        };
+        classify(14,0,16,1);classify(14,0x80000000,16,1);
+        classify(14,0x7f800000,16,std::bit_cast<float>(0x7f800000u));
+        classify(14,0xff800000,16,0);
+        classify(13,0,16,std::bit_cast<float>(0xff800000u));
+        classify(13,0x80000000,16,std::bit_cast<float>(0xff800000u));
+        classify(13,0x7f800000,16,std::bit_cast<float>(0x7f800000u));
+        classify(4,0,16,std::bit_cast<float>(0x7f800000u));
+        classify(4,0x80000000,16,std::bit_cast<float>(0xff800000u));
+        classify(4,0x7f800000,16,0);
+        // Finite approximate results: two-sided intervals, never tie pixels.
+        auto interval=[&](unsigned op,float input,float lo,float hi) {
+            classify(op,std::bit_cast<unsigned>(input),18,lo);
+            classify(op,std::bit_cast<unsigned>(input),11,hi);
+        };
+        interval(4,2.f,.70710f,.70712f);interval(4,25.f,.19999f,.20001f);
+        interval(14,.5f,1.41420f,1.41423f);interval(14,-2.5f,.17677f,.17679f);
+        interval(13,3.f,1.58495f,1.58498f);interval(13,.375f,-1.41505f,-1.41502f);
         // FP unordered-not-equal observes the VP NaN before UNORM conversion.
         const Quad neq={(14u<<24)|(1u<<13)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|1u,(0xe4u<<9)|1u,0};
         for(unsigned i=0;i<4;++i) p.store(Context::local+fp+4*i,std::rotl(neq[i],16));
         constants({0x7fc00001,0,0,0},{0,0,0,0});packet({0x41e9c,0});vp(position);
         vp(scalar(3,0,1,63,15,true));verify(0xffffffff);
         packet({0x41e9c,0});vp(position);vp(scalar(3,0,1,63,15,true,3));verify(0xffffffff);
-        // Co-issued instructions remain explicitly rejected (no made-up ordering).
-        packet({0x41e9c,0});vp(position);auto pair=scalar(yyyy,0,1,63,15,true);pair[1]|=mov;vp(pair);
-        reject([&]{(void)shaders_for_draw(p,*c);},"unsupported GCM vertex predicate, pairing or indexing");
+        for(auto [op,input]:{std::pair{14u,0x7fc00001u},std::pair{13u,0x7fc00001u},
+                             std::pair{13u,0xc0000000u},std::pair{13u,0xff800000u},
+                             std::pair{4u,0x7fc00001u},std::pair{4u,0xc0000000u},std::pair{4u,0xff800000u}}) {
+            constants({input,0,0,0},{0,0,0,0});packet({0x41e9c,0});vp(position);
+            vp(scalar(3,0,1,63,15,true,op));verify(0xffffffff);
+        }
+        for(unsigned i=0;i<4;++i) p.store(Context::local+fp+4*i,std::rotl(frag[i],16));
+        constants({0x3f800000,0,0x3f800000,0x41000000},{0,0,0,0});
+        const unsigned constant_w=(0xffu<<8)|3,r7=(0x1bu<<8)|(7u<<2)|1;
+        // MOV .xyz and RCP .w: shared result or temp, disjoint component masks.
+        auto pair=[&](bool output,unsigned mask,unsigned ss,unsigned st) {
+            const unsigned vt=output?63:7,dst=output?1:31;
+            return Quad{(unsigned(output)<<30)|(vt<<15),(2u<<27)|mov|(k>>9),
+                        ((k&511)<<23)|(ss>>11),((ss&2047)<<21)|(mask<<17)|
+                        (14u<<13)|(st<<7)|(dst<<2)|unsigned(output)};
+        };
+        packet({0x41e9c,0});vp(position);vp(pair(true,1,constant_w,63));verify(0x20ff00ff);
+        packet({0x41e9c,0});vp(position);vp(pair(false,1,constant_w,7));
+        vp({(1u<<30)|(63u<<15),mov|(r7>>9),(r7&511)<<23,all|5});verify(0x20ff00ff);
+        // Reversed routing: scalar result.w with vector RGB to r7; the next
+        // vector MOV copies the latter into the same varying without losing W.
+        packet({0x41e9c,0});vp(position);
+        auto reversed=pair(false,1,constant_w,63);
+        reversed[3]=(reversed[3]&~(31u<<2))|4;vp(reversed);
+        vp({(1u<<30)|(63u<<15),mov|(r7>>9),(r7&511)<<23,(14u<<13)|5});verify(0x20ff00ff);
+        // Overlapping writes and cross-slot read/write ordering are not inferred.
+        packet({0x41e9c,0});vp(position);vp(pair(true,3,constant_w,63));
+        reject([&]{(void)shaders_for_draw(p,*c);},"unsupported GCM paired vertex write conflict");
+        packet({0x41e9c,0});vp(position);auto clash=pair(false,3,constant_w,7);clash[3]|=1;vp(clash);
+        reject([&]{(void)shaders_for_draw(p,*c);},"unsupported GCM paired vertex write conflict");
+        packet({0x41e9c,0});vp(position);vp({7u<<15,mov|(k>>9),(k&511)<<23,all|(31u<<2)});
+        auto hazard=pair(false,15,r7,8);hazard[3]|=1;vp(hazard);
+        reject([&]{(void)shaders_for_draw(p,*c);},"unsupported GCM paired vertex register dependency");
     }
     void shader_reuse() {
         geometry();
@@ -627,6 +724,57 @@ struct Scene {
                          <<" memo_median_ms="<<cache[5]<<'\n';
             }
         }
+    }
+    void scaled_array_values() {
+        constexpr unsigned base=0x10000;
+        packet({0x41680,0x80000000u|base,0x41740,0x215});
+        for(unsigned k=0;k<65536;k+=2) p.store(base+2*k,(k<<16)|(k+1));
+        for(unsigned k=0;k<65536;++k) {
+            const int integer=k<32768?int(k):int(k)-65536;
+            check(vertex_attribute(p,*c,0,k)==std::array<float,4>{float(integer),0,0,1},
+                  "S32K changed a signed 16-bit value or missing component");
+        }
+        packet({0x41740,0x447});
+        for(unsigned k=0;k<256;k+=4) p.store(base+k,(k<<24)|((k+1)<<16)|((k+2)<<8)|(k+3));
+        for(unsigned i=0;i<64;++i) {
+            const unsigned k=4*i;
+            check(vertex_attribute(p,*c,0,i)==std::array<float,4>{float(k),float(k+1),float(k+2),float(k+3)},
+                  "UB256 normalized raw byte lanes");
+        }
+        packet({0x41740,0x37}); // Only the four-lane UB256 encoding is implemented.
+        reject([&]{(void)vertex_attribute(p,*c,0,0);},"unsupported GCM vertex format");
+        packet({0x41680,0x80000000u|(page-2),0x41740,0x35});
+        p.store(page-4,0xdeada6f4);p.store(2*page,0x7fff8000);
+        reject([&]{(void)vertex_attribute(p,*c,0,0);},"unmapped GCM vertex byte");
+        p.sysutil.gcm.regions.push_back({2*page,page,page});
+        check(vertex_attribute(p,*c,0,0)==std::array<float,4>{-22796,32767,-32768,1},
+              "split mapped S32K crossed into the wrong physical page");
+    }
+    void scaled_array_draw() {
+        geometry();
+        constexpr unsigned v=(0x1b<<8)|2,k=(0x1b<<8)|3,output=(1u<<30)|(63<<15),mask=15u<<13;
+        // MOV position; SEQ R,G,B,A against a guest constant before interpolation.
+        packet({0x41e9c,0,0x200b80,output,(1u<<22)|(v>>9),(v&511)<<23,mask,
+                output,(16u<<22)|(1u<<8)|(v>>9),((v&511)<<23)|(k<<6),mask|5});
+        const Quad pass={(1u<<24)|(1u<<13)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|1,0,0};
+        for(unsigned i=0;i<4;++i) p.store(Context::local+fp+4*i,std::rotl(pass[i],16));
+        constexpr unsigned pos=0x9000,col=0x8200;
+        for(unsigned i=0;i<3;++i) p.store(pos+6*i,((i==1?3u:0xffffu)<<16)|(i==2?3u:0xffffu));
+        packet({0x81680,pos|0x80000000u,col,0x81740,0x625,0x47});
+        auto constant=[&](std::array<float,4> value) {
+            const auto bits=std::bit_cast<Quad>(value);
+            packet({0x41efc,0,0x101f00,bits[0],bits[1],bits[2],bits[3]});
+        };
+        auto verify=[&](unsigned color) {
+            for(unsigned i=0;i<64;++i) p.store(Context::local+4*i,0x12345678);
+            packet({0x41808,5,0x41814,0x02000000,0x41808,0});
+            for(unsigned i=0;i<64;++i) check(p.load(Context::local+4*i)==color,"incorrect GPU S32K/UB256");
+        };
+        constant({4,17,128,255});p.store(Context::local+col,0x041180ff);verify(0xffffffff);
+        p.store(Context::local+col,0x041080ff);verify(0xffff00ff);
+        packet({0x41744,0x45});constant({-32768,123,-1,32767});
+        p.store(Context::local+col,0x8000007b);p.store(Context::local+col+4,0xffff7fff);verify(0xffffffff);
+        p.store(Context::local+col+4,0x00017fff);verify(0xffffff00);
     }
     void half_array_values() {
         // Numeric oracle: evaluate sign, significand and exponent with ldexp;
@@ -732,6 +880,7 @@ int main(int argc,char** argv) try {
     Scene{}.restart_decode();
     Scene{}.depth_clear();
     Scene{}.half_array_values();
+    Scene{}.scaled_array_values();
     Scene{}.half_split_mapping();
     if(argc>1) {
         Scene{}.draws();
@@ -743,10 +892,12 @@ int main(int argc,char** argv) try {
         Scene{}.blend_factors();
         Scene{}.quad_draws();
         Scene{}.restart_draws();
+        Scene{}.restart_lists_and_quads();
         Scene{}.shader_vector_math();
-        Scene{}.scalar_reciprocal();
+        Scene{}.scalar_math();
         Scene{}.shader_reuse();
         Scene{}.half_array_draw();
+        Scene{}.scaled_array_draw();
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

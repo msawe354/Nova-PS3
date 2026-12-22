@@ -40,7 +40,9 @@ if(NOVA_PPC64_COMPILER_TESTS)
         "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
     add_test(NAME compiled_ppc64_projection COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPpc.cjs"
         "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>" projection)
-    set_tests_properties(compiled_ppc64_guest compiled_ppc64_projection PROPERTIES TIMEOUT 90)
+    add_test(NAME compiled_game_param_boot COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestGameParamBoot.cjs"
+        "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
+    set_tests_properties(compiled_ppc64_guest compiled_ppc64_projection compiled_game_param_boot PROPERTIES TIMEOUT 90)
 endif()
 nova_test(hle_timing integration/TestHleTiming.cpp)
 nova_test(ppu unit/ppu/TestPPUInteger.cpp)
@@ -53,6 +55,7 @@ nova_test(cell integration/TestPPUSPUCommunication.cpp)
 nova_test(elf unit/loader/TestELFLoader.cpp)
 nova_test(fifo unit/rsx/TestFIFO.cpp)
 nova_test(sfo unit/loader/TestSFOParser.cpp)
+nova_test(game_param_buffers integration/TestGameParamBuffers.cpp)
 nova_test(boot integration/TestGameBoot.cpp)
 nova_test(disc_stream integration/TestDiscStream.cpp)
 nova_test(vfs_rename integration/TestVFSRename.cpp)
@@ -117,6 +120,11 @@ nova_test(virtual_memory unit/memory/TestVirtualMemory.cpp)
 nova_test(startup unit/kernel/TestStartup.cpp)
 nova_test(pad unit/input/TestPad.cpp)
 nova_test(pad_deadzone unit/input/TestPadDeadzone.cpp)
+if(NOVA_SDL_GAMEPAD)
+    nova_test(sdl_gamepad integration/TestSDLGamepad.cpp)
+    target_link_libraries(sdl_gamepad_tests PRIVATE PkgConfig::NOVA_SDL)
+    set_tests_properties(sdl_gamepad PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 20 ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy")
+endif()
 nova_test(audio unit/audio/TestPorts.cpp)
 nova_test(audio_mixer unit/audio/TestMixer.cpp)
 nova_test(audio_notify integration/TestAudioNotify.cpp)
@@ -144,9 +152,28 @@ nova_test(raw_mailbox_events integration/TestRawMailboxEvents.cpp)
 nova_test(spu_peer_signal integration/TestSPUPeerSignal.cpp)
 nova_test(spu_peer_dma integration/TestSPUPeerDMA.cpp)
 nova_test(spu_shuffle_bytes differential/SPUShuffleBytes.cpp)
+nova_test(spu_byte_motion differential/SPUByteMotion.cpp)
 nova_test(spu_fixed_to_float differential/SPUFixedToFloat.cpp)
 nova_test(spu_float_arithmetic differential/SPUFloatArithmetic.cpp)
 nova_test(spu_float_fused differential/SPUFloatFused.cpp)
+nova_test(plain_spu_elf_segments differential/PlainSpuElfSegments.cpp)
+nova_test(direct_spu_join_buffer integration/TestDirectSPUJoinBuffer.cpp)
+add_executable(direct_spu_fixture_generator integration/TestDirectSPUGroups.cpp)
+add_test(NAME direct_spu_fixture COMMAND direct_spu_fixture_generator)
+set_tests_properties(direct_spu_fixture PROPERTIES FIXTURES_SETUP open_direct_spu WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+foreach(case threads group-exit embedded-elf)
+    foreach(jit 0 1)
+        add_test(NAME direct_spu_${case}_jit${jit} COMMAND "${CMAKE_COMMAND}" -E env NOVA_JIT=${jit}
+            "$<TARGET_FILE:nova>" --elf direct-spu-${case}.elf)
+        set_tests_properties(direct_spu_${case}_jit${jit} PROPERTIES FIXTURES_REQUIRED open_direct_spu
+            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}" TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 42"
+            FAIL_REGULAR_EXPRESSION "PPU exit: 35|Stopped at PC=")
+    endforeach()
+endforeach()
+nova_test(spurs_vertices integration/TestSpursVertices.cpp)
+add_test(NAME spurs_vertices_interpreter COMMAND spurs_vertices_tests)
+set_tests_properties(spurs_vertices_interpreter PROPERTIES ENVIRONMENT "NOVA_JIT=0")
+add_test(NAME spurs_vertices_no_signal COMMAND spurs_vertices_tests --withhold-signal)
 nova_test(mfc_global_barrier integration/TestMFCGlobalBarrier.cpp)
 nova_test(mfc_tag_cancellation integration/TestMFCTagCancellation.cpp)
 nova_test(sysutil_profile integration/TestOpenProfileStrings.cpp)
@@ -189,6 +216,18 @@ if(NOVA_VULKAN_TESTS)
         add_test(NAME open_demo_controls COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestOpenDemoControls.cjs"
             "$<TARGET_FILE:nova>" "${demo_elf}")
         set_tests_properties(open_demo_controls PROPERTIES FIXTURES_REQUIRED built_open_demo TIMEOUT 30)
+        if(NOVA_SDL_GAMEPAD AND NOVA_SDL_VERSION VERSION_GREATER_EQUAL 2.24)
+            # Run the ordinary --elf application in-process with a real SDL virtual device.
+            add_executable(sdl_demo_fixture integration/SDLOpenDemo.cpp
+                "${PROJECT_SOURCE_DIR}/src/application/Application.cpp"
+                "${PROJECT_SOURCE_DIR}/src/application/cli/CommandLineParser.cpp"
+                "${PROJECT_SOURCE_DIR}/src/application/cli/PadReplay.cpp")
+            target_link_libraries(sdl_demo_fixture PRIVATE nova_core PkgConfig::NOVA_SDL)
+            target_compile_definitions(sdl_demo_fixture PRIVATE NOVA_OPEN_DEMO_FILE="${demo_elf}")
+            add_test(NAME sdl_open_demo COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestSDLOpenDemo.cjs"
+                "$<TARGET_FILE:sdl_demo_fixture>")
+            set_tests_properties(sdl_open_demo PROPERTIES FIXTURES_REQUIRED built_open_demo TIMEOUT 45 SKIP_RETURN_CODE 77)
+        endif()
         add_test(NAME compiled_rsx_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
             "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
         add_test(NAME compiled_pad_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
@@ -218,6 +257,11 @@ if(NOVA_VULKAN_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/rendering/TestOpenMenu.cjs"
             "$<TARGET_FILE:nova>" "${CMAKE_BINARY_DIR}/rsx-menu-fixture.elf")
         set_tests_properties(rsx_open_menu PROPERTIES FIXTURES_REQUIRED open_rsx_guest TIMEOUT 30)
+        add_test(NAME rsx_guest_lighting COMMAND "${NOVA_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/rendering/TestRSXGuestLighting.cjs"
+            "$<TARGET_FILE:nova>" "${CMAKE_BINARY_DIR}/rsx-lighting-fixture.elf"
+            "${CMAKE_BINARY_DIR}/rsx-paired-lighting-fixture.elf")
+        set_tests_properties(rsx_guest_lighting PROPERTIES FIXTURES_REQUIRED open_rsx_guest TIMEOUT 30)
         add_test(NAME rsx_guest_pacing COMMAND "${NOVA_NODE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/rendering/TestRSXGuestPacing.cjs"
             "$<TARGET_FILE:nova>" "${CMAKE_BINARY_DIR}/rsx-paced-fixture.elf"
@@ -255,6 +299,10 @@ if(WIN32)
 endif()
 
 if(NOVA_MPEG2_DECODE)
+    add_executable(guest_vdec_callbacks_tests integration/TestGuestVdecCallbacks.cpp)
+    target_link_libraries(guest_vdec_callbacks_tests PRIVATE nova_core nova_mpeg2_decode)
+    add_executable(vdec_module_session_tests integration/TestVdecModuleSession.cpp)
+    target_link_libraries(vdec_module_session_tests PRIVATE nova_core nova_mpeg2_decode)
     add_executable(avc_reader_limits_tests integration/TestAvcReaderLimits.cpp)
     target_link_libraries(avc_reader_limits_tests PRIVATE nova_mpeg2_decode)
     add_test(NAME avc_reader_limits COMMAND avc_reader_limits_tests)
@@ -266,7 +314,7 @@ if(NOVA_MPEG2_DECODE)
         target_link_libraries(vdec_guest_memory_tests PRIVATE nova_mpeg2_decode nova_core)
         add_test(NAME mpeg2_native_reference COMMAND "${CMAKE_COMMAND}"
             "-DFFMPEG=${NOVA_FFMPEG}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
-            "-DGUEST=$<TARGET_FILE:vdec_guest_memory_tests>" "-DFFPROBE=${NOVA_FFPROBE}"
+            "-DNOVA=$<TARGET_FILE:nova>" "-DGUESTVDEC=$<TARGET_FILE:guest_vdec_callbacks_tests>" "-DSESSION=$<TARGET_FILE:vdec_module_session_tests>" "-DGUEST=$<TARGET_FILE:vdec_guest_memory_tests>" "-DFFPROBE=${NOVA_FFPROBE}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestNativeMpeg2.cmake")
         set_tests_properties(mpeg2_native_reference PROPERTIES TIMEOUT 30)
     endif()
@@ -304,7 +352,7 @@ if(NOVA_AVC_REFERENCE_TEST)
     add_executable(avc_guest_decode_tests integration/TestAvcGuestDecode.cpp)
     target_link_libraries(avc_guest_decode_tests PRIVATE nova_mpeg2_decode nova_core)
     add_test(NAME avc_guest_reference COMMAND "${CMAKE_COMMAND}"
-        "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}" "-DCLOCKS=$<TARGET_FILE:avc_pes_clocks_tests>" "-DCHECK=$<TARGET_FILE:avc_guest_decode_tests>" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
+        "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}" "-DNOVA=$<TARGET_FILE:nova>" "-DGUESTVDEC=$<TARGET_FILE:guest_vdec_callbacks_tests>" "-DSESSION=$<TARGET_FILE:vdec_module_session_tests>" "-DCLOCKS=$<TARGET_FILE:avc_pes_clocks_tests>" "-DCHECK=$<TARGET_FILE:avc_guest_decode_tests>" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestAvcReference.cmake")
     set_tests_properties(avc_guest_reference PROPERTIES TIMEOUT 30)
 endif()

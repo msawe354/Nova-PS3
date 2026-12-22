@@ -20,3 +20,25 @@ against an untimed scalar model. GCC 14.2 Release on a shared AMD EPYC
 seven-run medians was 19.92 ms before and 6.69 ms after (2.98x).
 The optimized version won all nine pairs. Timings varied with host load;
 these are measurements of this generated guest, not application frame rates.
+
+## Whole-quadword byte motion
+
+ROTQBY, ROTQMBY and SHLQBY each have register, immediate and bit-count
+forms. The register bit-count selects the relevant byte-count bits before
+negation for a right shift; the rotate wraps at 16, whereas either shift
+zeros out when its magnitude is 16 or more. See IBM ISA v1.2 pp. 124–126,
+131–133 and 140–142, linked above. The x86 SSSE3 path performs one
+byte shuffle using a bounded selector table. The portable path shifts
+four explicit big-endian word lanes and never shifts a word by 32.
+
+The differential test enumerates all 7-bit immediates, all relevant
+register bits and irrelevant high bits, source/destination aliases,
+and register-count/source overlap: 7,680 guest instructions, also
+checking the fallback against a byte-at-a-time serial oracle.
+
+`bench_spu_byte_motion` runs a 128-operation mixed guest loop 4,096
+times and checks all eight live output registers outside timing. On the
+shared AMD EPYC 9V45, GCC 14.2 Release, nine interleaved pairs against
+450780f gave median-of-seven-run medians of 11.59 ms before, 4.61 ms
+after (2.51x; faster in 9/9). This measures the guest loop, not rendering
+or an application's FPS.

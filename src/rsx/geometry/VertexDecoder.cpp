@@ -91,7 +91,7 @@ void append_vertex_batch(Ppu& p,Context& ctx,uint32_t method,uint32_t arg) {
     const auto matches=restart?std::count(indices.begin(),indices.begin()+n,sentinel):0;
     if(matches) {
         const auto mode=ctx.registers[0x1808/4];
-        if(mode!=6 && mode!=7) throw std::runtime_error("unsupported GCM primitive restart");
+        if(mode<5 || mode>9) throw std::runtime_error("unsupported GCM primitive restart");
         auto& pos=ctx.restart_positions;
         const auto needed=pos.size()+matches;
         if(needed>pos.capacity()) pos.reserve(std::max(needed,pos.capacity()*2));
@@ -106,11 +106,20 @@ std::array<float,4> vertex_attribute(Ppu& p,const Context& ctx,unsigned slot,uin
     if(slot>=16) throw std::runtime_error("invalid GCM attribute index");
     const auto format=ctx.registers[0x1740/4+slot],address=ctx.registers[0x1680/4+slot];
     const unsigned count=(format>>4)&15,type=format&15,stride=(format>>8)&255;
-    if(count<1 || count>4 || (type!=2 && type!=3 && type!=4) || (format>>16)>1 ||
-       (address&0x70000000u)) throw std::runtime_error("unsupported GCM vertex format");
+    if(count<1 || count>4 || (format>>16)>1 || (address&0x70000000u))
+        throw std::runtime_error("unsupported GCM vertex format");
+    unsigned width;
+    switch(type) {
+    case 2:width=4;break; // F32
+    case 3:case 5:width=2;break; // F16 / raw signed short
+    case 4:width=1;break; // normalized unsigned bytes
+    case 7:
+        if(count!=4) throw std::runtime_error("unsupported GCM vertex format");
+        width=1;break; // four raw unsigned byte components (UB256)
+    default:throw std::runtime_error("unsupported GCM vertex format");
+    }
     const bool main=address>>31;
     const auto offset=(address&0xfffffff)+uint64_t(index)*stride;
-    const auto width=type==2?4u:type==3?2u:1u;
     if(offset+count*width>(main?IoMap::limit:Context::bytes))
         throw std::runtime_error("GCM vertex read outside memory");
     // Most attributes require a single translation. Split at a guest page
@@ -127,7 +136,11 @@ std::array<float,4> vertex_attribute(Ppu& p,const Context& ctx,unsigned slot,uin
     std::array<float,4> value{0,0,0,1};
     for(unsigned i=0;i<count;i++) {
         if(type==4) value[i]=data[i]/255.f;
-        else if(type==3) value[i]=half_to_float((uint16_t(data[2*i])<<8)|data[2*i+1]);
+        else if(type==7) value[i]=float(data[i]);
+        else if(width==2) {
+            const auto raw=uint16_t((uint16_t(data[2*i])<<8)|data[2*i+1]);
+            value[i]=type==3?half_to_float(raw):float(std::bit_cast<int16_t>(raw));
+        }
         else {
             uint32_t bits;
             std::memcpy(&bits,data.data()+4*i,4);

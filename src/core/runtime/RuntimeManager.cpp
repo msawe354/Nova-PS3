@@ -1,4 +1,7 @@
 #include "jit/JITManager.hpp"
+#ifdef NOVA_NATIVE_VDEC
+#include "hle/media/GuestVdec.hpp"
+#endif
 #include "audio/AudioTiming.hpp"
 #include "core/Emulator.hpp"
 #include "diagnostics/HleTiming.hpp"
@@ -49,6 +52,9 @@ unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,Run
             if(cpu.ended && cpu.threads.other.empty()) return unsigned(cpu.exit_code);
             if(cpu.threads.reschedule || (!cpu.threads.other.empty() && ++cpu.threads.slice>=256))
                 elapsed_wait=cpu.threads.schedule(cpu,&budget);
+            // A parked callback worker may have been released by a different PPU.
+            // The selected return trampoline must be handled before fetching code.
+            if(cpu.pc==ThreadState::return_pc && !cpu.ended) continue;
         }
         if(cpu.sysutil.scheduler) cpu.sysutil.scheduler->tick(&cpu,32);
         if(profile && !(budget&1023)) {
@@ -89,6 +95,9 @@ unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,Run
             }
         }
         if(cpu.sysutil.audio.initialized && !(budget&511)) advance_audio(cpu,thread_clock());
+#ifdef NOVA_NATIVE_VDEC
+        if(cpu.pc==vdec_callback_return){resume_vdec_callback(cpu);--budget;continue;}
+#endif
         if(cpu.pc==sysutil_return_pc) { resume_sysutil(cpu); --budget; continue; }
         if(cpu.pc==save_return_pc) { resume_save(cpu); --budget; continue; }
         if(cpu.pc==trophy_return_pc) { resume_trophy(cpu); --budget; continue; }

@@ -356,7 +356,7 @@ DrawWork draw_vulkan_textures(PipelineView shaders,std::span<const Context::Inli
        frame.w>frame.width-frame.x || frame.h>frame.height-frame.y) throw std::runtime_error("invalid GCM draw bounds");
     unsigned previous_end=0;
     for(const auto& r:frame.restarted) {
-        if((frame.mode!=6 && frame.mode!=7) || r.first<previous_end || r.first>vertices.size() ||
+        if((frame.mode<5 || frame.mode>9) || r.first<previous_end || r.first>vertices.size() ||
            r.count>vertices.size()-r.first || r.count<3) throw std::runtime_error("invalid GCM primitive restart range");
         previous_end=r.first+r.count;
     }
@@ -388,7 +388,7 @@ DrawWork draw_vulkan_textures(PipelineView shaders,std::span<const Context::Inli
     auto& dev=d.device;
     static thread_local DrawResources resources;
     if(resources.submission) resources.submission->recycle(d);
-    const QuadElements quads(frame.mode,static_cast<unsigned>(vertices.size()));
+    const QuadElements quads(frame.mode,static_cast<unsigned>(vertices.size()),frame.restarted);
     const size_t indexPos=vertices.size_bytes();
     // Quad groups contribute twelve bytes each; RGBA transfers remain 4-byte aligned.
     size_t colorPos=indexPos+quads.count()*sizeof(uint16_t);
@@ -573,13 +573,14 @@ DrawWork draw_vulkan_textures(PipelineView shaders,std::span<const Context::Inli
     }
     vk::DeviceSize start=0;
     cmd.bindVertexBuffers(0,*buffer,start);
-    if(!frame.restarted.empty()) {
+    if(quads.enabled) {
+        if(quads.count()) {
+            cmd.bindIndexBuffer(*buffer,indexPos,vk::IndexType::eUint16);
+            cmd.drawIndexed(quads.count(),1,0,0,0);
+        }
+    } else if(!frame.restarted.empty()) {
         for(const auto& r:frame.restarted) cmd.draw(r.count,1,r.first,0);
-    } else if(!quads.enabled) cmd.draw(uint32_t(vertices.size()),1,0,0);
-    else if(quads.count()) {
-        cmd.bindIndexBuffer(*buffer,indexPos,vk::IndexType::eUint16);
-        cmd.drawIndexed(quads.count(),1,0,0,0);
-    }
+    } else cmd.draw(uint32_t(vertices.size()),1,0,0);
     cmd.endRenderPass();
     target.barrier(cmd,Layout::eColorAttachmentOptimal,Layout::eTransferSrcOptimal,Stage::eColorAttachmentOutput,
         Stage::eTransfer,Access::eColorAttachmentWrite,Access::eTransferRead);

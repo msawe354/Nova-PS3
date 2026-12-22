@@ -866,7 +866,7 @@ It is not a PS3 hardware calibration. TestPadDeadzone sends original synthetic
 stick values through NOVA's real cellPad reporting and checks the unchanged off
 path exhaustively; these tests do not exercise a physical Windows controller.
 
-## Indexed triangle strip/fan restart
+## Indexed triangle and quad restart
 
 [PSL1GHT restart commands](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h)
 set an enable and arbitrary restart index. Following [NV_primitive_restart](https://registry.khronos.org/OpenGL/extensions/NV/NV_primitive_restart.txt),
@@ -876,7 +876,11 @@ ordinary DRAW_ARRAYS and disabled/differently valued sentinels are not split.
 Valid strip/fan segments become separate draws within one Vulkan render pass.
 Tests check nonconnecting islands, front-face parity, 16/32-bit elements,
 missing-page packet atomicity and empty/short segments without a draw-backed
-flip. Restart on other topologies is still explicitly rejected.
+flip. Triangle lists and quad lists/strips also discard incomplete per-segment
+groups; generated quad indices retain the original vertex offset and can
+still reference vertex 65,535. Their restart case tests two disconnected
+regions with additive blending and an unbacked index in each incomplete tail.
+Restart on other topologies is still explicitly rejected.
 
 ## Fenced command reuse
 
@@ -894,6 +898,65 @@ setups fell from 160 to zero, but no end-to-end speedup was established on this
 software driver. Correctness and failed-recording recovery were validated
 separately with the Khronos validation layer.
 
+## Raw signed-short and byte vertex arrays
+
+The [Envytools vertex buffer type values](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv_3ddefs.xml)
+and [Mesa NV30/40 vertex format table](https://github.com/chaotic-cx/mesa-mirror/blob/main/src/gallium/drivers/nouveau/nv30/nv30_format.c)
+distinguish signed-short scaled (type 5, 1–4 lanes) and four unsigned-byte
+scaled components (type 7) from normalized byte and half-float attributes.
+Guest big-endian signed integers and byte lanes widen exactly to float, without
+rescaling. Tests exhaust all 65,536 signed values and all 256 byte values; a
+padded signed-short position triangle and two attribute forms are compared to
+independent constants in the vertex shader so only exact 0/1 colors reach the
+RGBA8 target. Immediate-packed forms and other type-7 lane counts are excluded.
+
+## Vertex scalar EX2 and LG2
+
+[PSL1GHT cgcomp instruction codes](https://github.com/ps3dev/PSL1GHT/blob/f649a08f/tools/cgcomp/include/nvfx_shader.h)
+identify scalar LG2 (0x0d) and EX2 (0x0e). The standalone instructions consume
+the first swizzled source-2 component and replicate the result. The special cases
+in [NV_vertex_program2](https://registry.khronos.org/OpenGL/extensions/NV/NV_vertex_program2.txt)
+are handled explicitly from the input bits, rather than using a host logarithm
+on negative or zero input. Ordinary finite values use the Khronos
+[GLSL.std.450](https://registry.khronos.org/SPIR-V/specs/unified1/GLSL.std.450.html)
+base-two operations. Open guest shaders test positive and negative finite
+answers against intervals on the GPU, as well as both signed zeros, infinities
+and NaNs before attachment quantization. These checks are not an exhaustive
+precision comparison with an RSX or a claim of bit-identical transcendentals.
+
+## Open guest normalized lighting and scalar RSQ
+
+[PSL1GHT's compiler](https://github.com/ps3dev/PSL1GHT/blob/f649a08f/tools/cgcomp/source/compilervp.cpp)
+emits scalar RSQ at opcode 4. Vertex normal normalization uses DP3(N,N),
+RSQ, then MUL. Positive, finite values use GLSL.std.450 InverseSqrt.
+Exceptional values follow the explicit signed input rules of the
+[NV_vertex_program2 RSQ definition](https://registry.khronos.org/OpenGL/extensions/NV/NV_vertex_program2.txt),
+rather than silently taking the absolute value as in the older VP1 profile.
+These edge rules are not a claim of independent physical-console measurements.
+
+The original PPC64 lighting fixture sends real guest FIFO draws using a
+non-unit (3,4,0) normal and two different light directions. The guest checks
+three interior and two exterior pixels and one completed flip callback per
+frame. The CLI regression runs the ELF with PPU JIT on and off and requires
+two draw-backed flips and guest exit 42. No commercial content or game FPS
+is involved.
+
+## Independently issued vertex vector/scalar slots
+
+[PSL1GHT's NV40 instruction layout](https://github.com/ps3dev/PSL1GHT/blob/f649a08f/tools/cgcomp/include/nv40_vertprog.h)
+documents separate opcode, temp destination and writemask fields, with one
+shared result index. NOVA translates both slots before committing independent
+writes, including disjoint components of one output or temporary. Overlapping
+destination components, ambiguous result selectors, and cross-slot temporary
+read/write dependencies still fail explicitly; their hardware ordering is
+not inferred. Predication and indexing are still unsupported.
+
+A second original PPC64 lighting ELF encodes the varying initialization MOV
+and the independent normalization RSQ in one instruction. The paired and split
+programs independently check identical interior and exterior pixel values
+under both PPU execution modes. Additional guest FIFO cases cover disjoint
+masked writes and explicit rejection of conflicts.
+
 
 ### Rename in writable guest storage
 
@@ -904,3 +967,42 @@ NOVA changes virtual names only within one mounted cache or session game-data
 namespace. Its current policy rejects replacing an open destination file.
 An original PPC64 guest keeps its source fd across rename and checks the new
 name and contents again after restarting from the persisted cache snapshot.
+
+## Optional Linux SDL2 GameController
+
+This backend uses the public [SDL2 controller API](https://wiki.libsdl.org/SDL2/CategoryGameController)
+and [virtual joysticks](https://wiki.libsdl.org/SDL2/SDL_JoystickAttachVirtual).
+Host instance IDs, not compacting device indices, distinguish hotplug and port
+replacement. The CTest creates its own virtual devices and drives an original
+PPU import; it skips if a pre-existing physical/virtual controller is present.
+No input recordings, device names, USB identifiers or hardware claims are used.
+
+### Open disc startup: typed game parameters
+
+The PSL1GHT [game parameter declarations](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/include/sysutil/game.h)
+and [export list](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/sprx/libsysgame/exports.h)
+identify the guest parameter types, IDs and NIDs. The public [SFO format](https://www.psdevwiki.com/ps3/PARAM.SFO#Internal_Structure)
+distinguishes little-endian 32-bit integers and terminated strings. An original
+freestanding PPC64 guest uses real module imports to load the game library,
+check the open disc, obtain its USRDIR, and read three integers and three
+distinct version strings. It is externally compiled and run through the normal
+`nova --check` and `nova --boot` CLI on generated SFOs and a **plain ELF**.
+Different manifests change the same guest's result. Missing and reserved
+integer fields are not returned as zero. Exact guest error values for missing
+fields have not been verified on a console. No commercial disc launch, FPS,
+other emulator, game binary, or firmware is part of this test.
+
+Native video module IDs and guest AU/notification terminology are checked
+against the open [PSL1GHT sysmodule header](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/ppu/include/sysmodule/sysmodule.h)
+and [video decoder example](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/samples/video/vdectest/source/main.c).
+The bounded host-side sequence, original module-load ELF and generated-media
+regressions do not import source or media from the example.
+
+The optional guest VDEC imports in `hle/media/GuestVdec.cpp` use the public
+[PSL1GHT VDEC declarations](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/ppu/include/codec/vdec.h)
+and [open callback example](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/samples/video/vdectest/source/main.c)
+for field ordering, callback messages and return codes; numeric export names
+were checked against the [ps3ida module catalog](https://github.com/kakaroto/ps3ida/blob/master/ps3.xml).
+No SDK, external implementation, guest sample code or sample media is copied.
+The original guest test emits its own PPC64 instructions, uses synthetic AUs
+and checks callback-side output bytes against a separate FFmpeg invocation.

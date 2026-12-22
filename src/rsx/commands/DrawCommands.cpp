@@ -244,12 +244,21 @@ void draw_vertices(Ppu& p,Context& ctx) {
     if(!ctx.restart_positions.empty()) {
         unsigned first=0;
         const auto size=static_cast<unsigned>(ctx.vertex_indices.size());
+        const unsigned mode=r(0x1808);
+        auto run=[&](unsigned length) {
+            // A list never carries its incomplete trailing group across a
+            // restart; an odd last quad-strip vertex has no partner.
+            if(mode==5) length-=length%3;
+            else if(mode==8) length-=length%4;
+            else if(mode==9) length-=length%2;
+            if(length>=(mode>=8?4u:3u)) f.restarted.push_back({first,length});
+        };
         for(auto stop:ctx.restart_positions) {
             if(stop<first || stop>=size) throw std::runtime_error("invalid GCM primitive restart range");
-            if(stop-first>=3) f.restarted.push_back({first,stop-first});
+            run(stop-first);
             first=stop+1;
         }
-        if(size-first>=3) f.restarted.push_back({first,size-first});
+        run(size-first);
         if(f.restarted.empty()) return;
     }
     if(!ctx.vertex.valid.test(ctx.vertex.start)) throw std::runtime_error("invalid GCM vertex program entry");

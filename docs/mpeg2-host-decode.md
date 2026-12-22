@@ -217,3 +217,61 @@ original elementary streams, exercise extended aspect ratios and color fields,
 preserve ABI padding, and reject a too-small or unwritable result buffer before
 any field changes. `cellPamfReaderGetEsFilterId` (0x71df326a) returns the filter
 for that same selection, without requiring a separate type/channel call.
+
+## Guest-loaded native decoder provider
+
+With `NOVA_MPEG2_DECODE=ON`, a guest loading sysmodule 0x24 (MPEG-2) or 0x25
+(AVC) gets a provider for the corresponding installed libavcodec decoder. It
+does not claim a loaded decoder if that codec is missing. With the option off,
+the original platform path is unchanged; FFmpeg is not required for the
+default build. The native adapter now owns the real decoder's sequence,
+separate per-session picture and notification queues, and validated guest AU
+and picture transfers. Four waiting pictures apply backpressure before another
+AU is accepted. Draining produces delayed reordered pictures exactly once.
+Output storage and pending notifications have separate hard bounds. A failed
+guest picture destination does not discard the queue head.
+
+The lower-level reference tests still feed guest AU descriptors directly to two
+independent native sessions, overwrite submitted input, force backpressure,
+drain and compare every output byte. A second test constructs an original
+PPU ELF and binds **six guest imports**: `cellVdecOpen`, `cellVdecStartSeq`,
+`cellVdecDecodeAu`, `cellVdecGetPicture`, `cellVdecEndSeq`, and
+`cellVdecClose`. The program supplies a mapped, 128-byte-aligned workspace,
+a callback function descriptor and a context argument. Each open handle has a
+separate persistent cooperative guest PPU worker with a stack, TOC and TLS.
+AUDONE, PICOUT, SEQDONE (or decoder ERROR) wake this worker. Its guest
+PICOUT callback uses the real GetPicture import; an invalid output pointer
+does not consume the frame. The test checks the callbacks' handle, context,
+stack and return path, reopens neither the module nor the decoder implicitly,
+and verifies every resulting byte in guest RAM against the separate FFmpeg
+reference for two generated streams: 18 AVC and 25 MPEG-2 frames.
+
+This is a limited opt-in implementation for normal-mode MPEG-2 MP@ML and AVC
+levels 3.0/4.2 with one SPU hint. Decoding itself is synchronous on the host;
+no dedicated host decoder/SPU thread is emulated. Explicit guest timestamps
+and codec-specific AU arguments are not supported. QueryAttr (including
+firmware-specific workspace/version values), GetPicItem, guest demux/decode
+integration, and retail game playback are **not established** by this test.
+The guest fixture passes known workspace and complete generated access units;
+it is not a game and provides no game FPS measurement.
+
+### Booting a generated opening movie through guest GCM
+
+Each optional reference test also generates a second original guest ELF at
+`tests/mpeg-native/movie.elf` or `tests/avc-reference/movie.elf` below the
+build directory. Run it with that build's `nova --elf <path>`; on Windows,
+set `NOVA_WINDOW=1` to request the Vulkan frontend. No host-created GCM
+context, prepared framebuffer or presenter is required to boot either ELF.
+Its guest startup code loads GCM, initializes command memory, registers two
+local display buffers and a flip handler. Its PICOUT callback gets real
+ARGB pictures directly into alternating guest video buffers, appends the
+ordinary GCM flip packet, publishes FIFO PUT and waits for the flip handler.
+A completed flip is eligible for presentation even before the first RSX 3D
+draw: decoder-written or CPU-written pixels do not require a draw call.
+
+A headless frontend compares **every** delivered ARGB pixel against an
+independent FFmpeg conversion, in order. The two CLI tests also require
+18/25 completed flips respectively, zero draw-backed flips and PPU exit 42.
+This verifies movie scanout and the frontend handoff, not a physical Windows
+monitor, a 3D game scene, movie timing, or a retail launch. The generated
+ELFs embed AUs of our own clips; they do not exercise a guest demuxer.
