@@ -54,7 +54,9 @@ after EOS). It uses no guessed FIFO ordering, map keyed by PTS or reordering
 of timestamps. A consumer requiring tags can check `supports_user_data()`: a
 tagged submission on an older build explicitly fails; untagged decode still
 works. Tests match FFprobe’s coded packet offsets for the displayed pictures.
-Guest buffer permissions are checked before writing any part of a picture. There is no handle allocator, callback/command queue,
+Output is restricted to 128-byte-aligned guest buffers, matching the published
+[PSL1GHT physical-console test](https://github.com/ps3dev/PSL1GHT/pull/209).
+Permissions for the whole range are checked before writing any part of a picture. There is no handle allocator, callback/command queue,
 or import resolver entry claiming the complete cellVdec lifecycle.
 
 The regression additionally loads an original PPC64 ELF routine in the same
