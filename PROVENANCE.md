@@ -517,3 +517,11 @@ draw end. The guest integration test opens the dialog through its HLE
 export, rather than preparing the lifecycle notifications in the test.
 Abort pairs the events without delivering a reply. This observed NOVA
 ordering is not an independent comparison with PS3 hardware.
+
+### Optional host MPEG-2 picture decoder
+The separately enabled host adapter uses the public
+[FFmpeg send/receive API](https://ffmpeg.org/doxygen/7.1/group__lavc__encdec.html)
+through locally installed libavcodec/libavutil. No FFmpeg sources or binaries
+are included. The generated input and comparison procedure, build flags,
+licensing caveat and scope (not guest cellVdec) are documented in
+[the host decoder note](docs/mpeg2-host-decode.md).

@@ -156,3 +156,15 @@ if(WIN32)
         set_tests_properties(encrypted_self PROPERTIES FIXTURES_REQUIRED plain_self)
     endif()
 endif()
+
+if(NOVA_MPEG2_DECODE)
+    add_executable(mpeg2_decoder_state_tests integration/TestMpeg2DecoderState.cpp)
+    target_link_libraries(mpeg2_decoder_state_tests PRIVATE nova_mpeg2_decode)
+    add_test(NAME mpeg2_decoder_state COMMAND mpeg2_decoder_state_tests)
+    if(NOVA_FFMPEG_TESTS)
+        add_test(NAME mpeg2_native_reference COMMAND "${CMAKE_COMMAND}"
+            "-DFFMPEG=${NOVA_FFMPEG}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestNativeMpeg2.cmake")
+        set_tests_properties(mpeg2_native_reference PROPERTIES TIMEOUT 30)
+    endif()
+endif()

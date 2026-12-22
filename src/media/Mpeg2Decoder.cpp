@@ -1,0 +1,114 @@
+#include "media/Mpeg2Decoder.hpp"
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavutil/error.h>
+}
+#include <cerrno>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace nova::media {
+namespace {
+constexpr int64_t max_pixels = 4096LL * 2304;
+constexpr size_t max_packet = 16 * 1024 * 1024;
+
+template<class T, void (*Free)(T**)>
+struct AvFree { void operator()(T* p) const { Free(&p); } };
+template<class T, void (*Free)(T**)>
+using AvPtr = std::unique_ptr<T, AvFree<T, Free>>;
+
+void check(int rc, const char* action) {
+    if(rc >= 0) return;
+    char error[AV_ERROR_MAX_STRING_SIZE]{};
+    av_strerror(rc, error, sizeof(error));
+    throw std::runtime_error(std::string(action) + ": " + error);
+}
+int64_t stamp(const std::optional<uint64_t>& t) {
+    if(t && *t >= (uint64_t{1} << 33)) throw std::invalid_argument("invalid MPEG timestamp");
+    return t ? static_cast<int64_t>(*t) : AV_NOPTS_VALUE;
+}
+Yuv420Picture copy_picture(const AVFrame& frame) {
+    if(frame.format != AV_PIX_FMT_YUV420P)
+        throw std::runtime_error("unsupported MPEG output: expected 8-bit YUV420p");
+    if((frame.flags & AV_FRAME_FLAG_CORRUPT) || frame.decode_error_flags)
+        throw std::runtime_error("corrupt MPEG picture");
+    const int w = frame.width, h = frame.height;
+    if(w <= 0 || h <= 0 || int64_t(w) * h > max_pixels)
+        throw std::runtime_error("invalid MPEG picture dimensions");
+    Yuv420Picture out{w, h, {}, {}};
+    if(frame.pts != AV_NOPTS_VALUE) out.pts = static_cast<uint64_t>(frame.pts);
+    const int cw = (w + 1) / 2, ch = (h + 1) / 2;
+    out.samples.resize(size_t(w) * h + 2 * size_t(cw) * ch);
+    size_t dst = 0;
+    for(int plane = 0; plane < 3; ++plane) {
+        const int rows = plane ? ch : h, cols = plane ? cw : w;
+        const int64_t stride = frame.linesize[plane];
+        if(!frame.data[plane] || (stride < cols && stride > -cols))
+            throw std::runtime_error("invalid MPEG picture stride");
+        for(int y = 0; y < rows; ++y) {
+            std::memcpy(out.samples.data() + dst, frame.data[plane] + y * stride, cols);
+            dst += cols;
+        }
+    }
+    return out;
+}
+}
+
+struct Mpeg2Decoder::Impl {
+    AvPtr<AVCodecContext, avcodec_free_context> ctx;
+    AvPtr<AVFrame, av_frame_free> frame{av_frame_alloc()};
+    AvPtr<AVPacket, av_packet_free> packet{av_packet_alloc()};
+    Output output;
+    bool closed{};
+
+    explicit Impl(Output sink) : output(std::move(sink)) {
+        if(!output) throw std::invalid_argument("missing MPEG picture sink");
+        const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_MPEG2VIDEO);
+        if(!codec) throw std::runtime_error("FFmpeg MPEG-2 decoder unavailable");
+        ctx.reset(avcodec_alloc_context3(codec));
+        if(!ctx || !frame || !packet) throw std::bad_alloc();
+        ctx->pkt_timebase = {1, 90000};
+        ctx->max_pixels = max_pixels;
+        ctx->thread_count = 1;
+        ctx->err_recognition = AV_EF_EXPLODE;
+        check(avcodec_open2(ctx.get(), codec, nullptr), "open MPEG-2 decoder");
+    }
+    void receive(bool draining) {
+        while(true) {
+            int rc = avcodec_receive_frame(ctx.get(), frame.get());
+            if((!draining && rc == AVERROR(EAGAIN)) || (draining && rc == AVERROR_EOF)) return;
+            check(rc, "receive MPEG-2 picture");
+            auto picture = copy_picture(*frame);
+            av_frame_unref(frame.get());
+            output(std::move(picture));
+        }
+    }
+};
+Mpeg2Decoder::Mpeg2Decoder(Output output) : impl_(std::make_unique<Impl>(std::move(output))) {}
+Mpeg2Decoder::~Mpeg2Decoder() = default;
+void Mpeg2Decoder::push(const Mpeg2AccessUnit& unit) {
+    auto& d = *impl_;
+    if(d.closed) throw std::logic_error("closed MPEG-2 sequence");
+    if(unit.bytes.empty() || unit.bytes.size() > max_packet)
+        throw std::invalid_argument("invalid MPEG-2 access-unit size");
+    const auto pts = stamp(unit.pts), dts = stamp(unit.dts);
+    // av_new_packet provides the mandatory zero padding after the coded data.
+    check(av_new_packet(d.packet.get(), static_cast<int>(unit.bytes.size())), "allocate MPEG packet");
+    std::memcpy(d.packet->data, unit.bytes.data(), unit.bytes.size());
+    d.packet->pts = pts;
+    d.packet->dts = dts;
+    int sent = avcodec_send_packet(d.ctx.get(), d.packet.get());
+    av_packet_unref(d.packet.get());
+    check(sent, "submit MPEG-2 access unit");
+    d.receive(false); // Fully consume available output before the next send.
+}
+void Mpeg2Decoder::finish() {
+    auto& d = *impl_;
+    if(d.closed) throw std::logic_error("closed MPEG-2 sequence");
+    d.closed = true;
+    check(avcodec_send_packet(d.ctx.get(), nullptr), "end MPEG-2 sequence");
+    d.receive(true);
+}
+}
