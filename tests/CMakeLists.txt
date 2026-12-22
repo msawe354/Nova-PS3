@@ -246,3 +246,21 @@ foreach(jit IN ITEMS 0 1)
     set_tests_properties(pamf_metadata_elf_jit${jit} PROPERTIES FIXTURES_REQUIRED generated_pamf_guest
         TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 42" FAIL_REGULAR_EXPRESSION "Stopped at PC=|PPU exit: 9")
 endforeach()
+
+
+# Assemble our own guest source only for the independent PAMF oracle suite.
+option(NOVA_MOUNTED_MOVIE_TEST "Boot the original PPC64 two-track PAMF player from a generated disc" OFF)
+if(NOVA_MOUNTED_MOVIE_TEST)
+    if(NOT NOVA_PAMF_ORACLE)
+        message(FATAL_ERROR "NOVA_MOUNTED_MOVIE_TEST requires NOVA_PAMF_ORACLE")
+    endif()
+    find_program(NOVA_PPC64_AS powerpc64-linux-gnu-as REQUIRED)
+    find_program(NOVA_PPC64_OBJCOPY powerpc64-linux-gnu-objcopy REQUIRED)
+    set_tests_properties(pamf_generated_reference PROPERTIES FIXTURES_SETUP mounted_movie_source)
+    add_test(NAME mounted_movie_disc COMMAND "${CMAKE_COMMAND}"
+        "-DASSEMBLER=${NOVA_PPC64_AS}" "-DCOPY=${NOVA_PPC64_OBJCOPY}"
+        "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/MountedMovie.S"
+        "-DPLAYER=$<TARGET_FILE:guest_vdec_callbacks_tests>" "-DNOVA=$<TARGET_FILE:nova>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestMountedMovie.cmake")
+    set_tests_properties(mounted_movie_disc PROPERTIES FIXTURES_REQUIRED mounted_movie_source TIMEOUT 90)
+endif()

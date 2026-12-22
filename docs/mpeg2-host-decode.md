@@ -275,3 +275,34 @@ independent FFmpeg conversion, in order. The two CLI tests also require
 This verifies movie scanout and the frontend handoff, not a physical Windows
 monitor, a 3D game scene, movie timing, or a retail launch. The generated
 ELFs embed AUs of our own clips; they do not exercise a guest demuxer.
+
+### Booting a two-track movie from an ordinary open disc
+
+With the external mux/reference suite enabled, additionally configure
+`-DNOVA_MOUNTED_MOVIE_TEST=ON` and install GNU big-endian PPC64 binutils
+(`powerpc64-linux-gnu-as` and `powerpc64-linux-gnu-objcopy`). Run
+`ctest --test-dir <build> -R mounted_movie_disc --output-on-failure`.
+The generated fixture can then be booted separately with
+`nova --boot <build>/tests/mounted-movie/disc`. It contains an original,
+plain PPC64 ELF named EBOOT.BIN, synthetic PARAM.SFO, and standalone open.pam;
+the executable has **no media bytes or precomputed AU sizes**.
+
+The guest opens the file through LV2, reads its actual size and data, uses
+`cellPamfReader` to pick the AVC track and get its elementary-stream filter,
+then walks the bounded program stream, gathering only selected PES payloads.
+It detects Annex B access-unit delimiters **after** gathering those bytes, so
+a delimiter need not be aligned to a file sector or packet. Its descriptors
+go to the actual `cellVdecDecodeAu` import and callback-driven GCM scanout.
+The two-track test mux contains a real second, interleaved LPCM stream.
+
+The presenter compares all 663,552 ARGB bytes of 18 pictures (128×72)
+against independent FFmpeg conversion; the same pixels are required with
+the stream directory reversed. A selected video ID with no matching PES, a
+missing file, and a truncated file must yield no flips. Normal frontend
+boot with and without JIT must complete exactly 18 non-draw flips.
+
+The PPC source is a **limited example player**, not a new guest cellDmux
+export: it uses a fixed test display, at most 512 KiB of input, at most
+64 AVC AUs, one AUD per AU, no explicit clocks, and no sound playback.
+No decoder ABI is invented and no title compatibility, physical display,
+synchronized playback or game FPS is inferred.

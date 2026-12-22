@@ -584,3 +584,11 @@ were checked against the [ps3ida module catalog](https://github.com/kakaroto/ps3
 No SDK, external implementation, guest sample code or sample media is copied.
 The original guest test emits its own PPC64 instructions, uses synthetic AUs
 and checks callback-side output bytes against a separate FFmpeg invocation.
+
+The disc movie fixture's original guest PPC64 packet parsing and AUD split
+use the [ITU-T H.222.0 program-stream/PES syntax](https://www.itu.int/rec/T-REC-H.222.0)
+and [H.264 Annex B and AUD syntax](https://www.itu.int/rec/T-REC-H.264).
+It is assembled from source by separately installed GNU binutils; no
+toolchain binary, vendor code, codec sample, PAMFtool or FFmpeg data is
+included. Both tracks are regenerated from synthetic sources as described
+in the [guest movie reference](docs/mpeg2-host-decode.md).

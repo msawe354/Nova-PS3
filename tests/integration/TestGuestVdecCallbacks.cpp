@@ -4,6 +4,9 @@
 #include "media/Mpeg2AccessUnits.hpp"
 #include "media/VideoDecoder.hpp"
 #include "rsx/RSXContext.hpp"
+#include "filesystem/devices/DevBDVD.hpp"
+#include "../fixtures/SFO.hpp"
+#include <filesystem>
 #include <array>
 #include <fstream>
 #include <iostream>
@@ -42,13 +45,16 @@ void lib(Ppu& p,unsigned info,unsigned name,const char* module,unsigned nids,uns
     std::memcpy(p.memory.data()+name,module,std::strlen(module)+1);
     for(unsigned i=0;i<ids.size();++i){p.store(nids+i*4,ids[i]);p.store(table+i*4,stubs+i*4);p.store(stubs+i*4,0x4e800020);}
 }
-B make_elf(bool avc,const std::vector<B>& units,bool show) {
+constexpr unsigned mount_entry=0xb000, mount_count=0x7190, mount_path=0x7500;
+B make_elf(bool avc,const std::vector<B>& units,bool show,std::span<const uint8_t> player={}) {
+    const bool mounted=!player.empty();
+    check(!mounted || (show && avc && units.empty() && player.size()<=0x3000),"invalid disc player");
     size_t input=0;for(auto& u:units)input+=u.size();
-    Ppu p(payload+input);p.store(0,0x7f454c46);p.store(4,0x02020100);p.store(16,0x00020015);p.store(20,1);
-    p.store(28,entry);p.store(36,64);p.store(52,0x00400038);p.store(56,0x00020000);
+    Ppu p(mounted?mount_entry+player.size():payload+input);p.store(0,0x7f454c46);p.store(4,0x02020100);p.store(16,0x00020015);p.store(20,1);
+    p.store(28,mounted?mount_entry:entry);p.store(36,64);p.store(52,0x00400038);p.store(56,0x00020000);
     p.store(64,1);p.store(68,7);p.store(100,p.memory.size());p.store(108,show?io+(1u<<20):outputs+stride*(units.size()+1));
     p.store(120,0x60000002);p.store(140,0x400);p.store(164,32);p.store(0x400,32);
-    p.store(0x404,0x1b434cec);p.store(0x418,0x440);p.store(0x41c,0x440+88+(show?44:0));
+    p.store(0x404,0x1b434cec);p.store(0x418,0x440);p.store(0x41c,0x440+88+(show?44:0)+(mounted?44:0));
     constexpr std::array<uint32_t,2> sm{0x32267a31,0x112a5ee9};
     constexpr std::array<uint32_t,6> ops{0xb6bbcd5d,0xc757c2aa,0x2bf4ddd2,0x824433f0,0x807c861a,0x16698e83};
     lib(p,0x440,0x500,"cellSysmodule",0x520,0x540,sys,sm);lib(p,0x46c,0x510,"cellVdec",0x580,0x5a0,vd,ops);
@@ -57,6 +63,13 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
                                             0xa41ef7e8,0xe315a0b2,0x21397818};
         lib(p,0x498,0x800,"cellGcmSys",0x810,0x830,gstubs,gcm);
         p.store(flipdesc,gcallback);p.store(flipdesc+4,toc);
+    }
+    if(mounted) {
+        constexpr std::array<uint32_t,6> ids{0xb8436ee5,0x37f723f7,0x461534b4,0x9ab20793,0x71df326a,0x44f5c9e3};
+        lib(p,0x4c4,0x8d0,"cellPamf",0x8e0,0x900,0x920,ids);
+        constexpr char file[]="/dev_bdvd/PS3_GAME/USRDIR/open.pam";
+        std::memcpy(p.memory.data()+mount_path,file,sizeof(file));
+        std::copy(player.begin(),player.end(),p.memory.begin()+mount_entry);
     }
     p.store(type,avc?1:0);p.store(type+4,avc?30:1);p.store(cfg,workspace);p.store(cfg+4,resource_size);
     p.store(cfg+8,400);p.store(cfg+12,16384);p.store(cfg+16,200);p.store(cfg+20,1);
@@ -101,11 +114,21 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
     a.imm(4,fmt);a.imm(5,outputs);hcall(4);a.expect(3,0x80610104);
     a.imm(4,1);a.imm(5,desc);hcall(2);a.expect(3,0x80610101);
     a.imm(4,0);a.imm(5,desc+1);hcall(2);a.expect(3,0x80610101);
-    for(unsigned i=0;i<units.size();++i) {
+    if(mounted) {
+        // Descriptors and count were written by the guest, not the fixture builder.
+        a.imm(21,0);a.imm(22,desc);
+        const auto next=a.pc;a.imm(4,0);a.emit(0x7ec5b378); // mr r5,r22
+        hcall(2);a.expect(3,0);
+        a.emit(0x3ab50001); // addi r21,r21,1
+        const auto poll=a.pc;a.lw(3,error);a.expect(3,0);a.lw(3,aus);a.cmp(3,21);
+        auto ready=a.placeholder(0x41820000);a.imm(3,200);a.syscall(141);a.jump(poll);
+        a.condpatch(ready,a.pc);a.emit(0x3ad60028);a.lw(3,mount_count);a.cmp(21,3);a.bne(next);
+    } else for(unsigned i=0;i<units.size();++i) {
         a.imm(4,0);a.imm(5,desc+40*i);hcall(2);a.expect(3,0);
         wait(aus,i+1);
     }
-    hcall(3);a.expect(3,0);wait(seqdone,1);a.lw(3,pics);a.expect(3,units.size());
+    hcall(3);a.expect(3,0);wait(seqdone,1);a.lw(3,pics);
+    if(mounted){a.lw(7,mount_count);a.cmp(3,7);a.bne(fail);}else a.expect(3,units.size());
     // SEQDONE was observed, but let the callback return and park before close.
     const auto retry=a.pc;hcall(5);a.imm(7,0);a.cmp(3,7);
     auto closed=a.placeholder(0x41820000);a.expect(3,0x80610103);a.imm(3,200);a.syscall(141);a.jump(retry);
@@ -149,6 +172,52 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
 }
 }
 int main(int argc,char** argv) try {
+    if(argc==6 && std::string_view(argv[1])=="--disc-player") {
+        // Only a newly assembled player is embedded. The PAMF is a separate disc
+        // file; only guest LV2 reads expose it to the emulator. Pixels are an
+        // external assertion in the presenter, never injected into guest RAM.
+        auto readfile=[](const std::filesystem::path& path){
+            std::ifstream in(path,std::ios::binary);check(bool(in),"missing fixture input");
+            return B(std::istreambuf_iterator<char>(in),{});
+        };
+        auto write=[](const std::filesystem::path& path,const B& bytes) {
+            std::ofstream out(path,std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());check(bool(out.flush()),"fixture write");
+        };
+        auto player=readfile(argv[2]);check(!player.empty(),"empty assembled player");
+        const auto generated=make_elf(true,{},true,player);
+        auto root=std::filesystem::path(argv[5]),game=root/"PS3_GAME",usr=game/"USRDIR";
+        std::filesystem::create_directories(usr);write(usr/"EBOOT.BIN",generated);write(game/"PARAM.SFO",sample_sfo());
+        std::filesystem::copy_file(argv[3],usr/"open.pam",std::filesystem::copy_options::overwrite_existing);
+        auto ref=readfile(argv[4]);
+        auto verify=[&](bool playable,unsigned selected_index) {
+            size_t shown=0;
+            HybridModuleManager mods;auto cpu=load_elf(generated,&mods);cpu.sysutil.disc=std::make_shared<Bdvd>(root);
+            cpu.sysutil.present_frame=[&](std::span<const uint8_t> image,uint32_t w,uint32_t h){
+                check(w==128 && h==72 && image.size()==w*h*4 && shown+image.size()<=ref.size(),"wrong disc movie frame");
+                check(std::equal(image.begin(),image.end(),ref.begin()+shown),"disc movie pixels differ");
+                shown+=image.size();
+            };
+            auto rc=execute(cpu,5000000,&mods);
+            if(!playable) {
+                check(rc==9 && !shown && !cpu.load(aus) && !cpu.load(flips),"unselected bytes reached the screen");
+                return;
+            }
+            check(rc==42 && shown==18*128*72*4 && shown==ref.size() &&
+                  cpu.load(aus)==18 && cpu.load(pics)==18 && cpu.load(flips)==18 &&
+                  cpu.load(0x7400+32)==selected_index,"disc player did not deliver all 18 pictures from its selection");
+            std::cout<<"mounted two-track PAMF: AVC index "<<selected_index<<", 18 video flips, "<<shown<<" matching ARGB bytes\n";
+        };
+        verify(true,0); // preserve an independently generated, unmodified primary input
+        auto file=readfile(argv[3]);
+        check(file.size()>2048 && file[0x87]==2 && file[0x88]==0x1b && file[0xb8]==0x80,"unexpected source layout");
+        std::swap_ranges(file.begin()+0x88,file.begin()+0xb8,file.begin()+0xb8);
+        write(usr/"open.pam",file);verify(true,1); // directory order changed, video payload did not
+        file[0xbc]=0xe7; // selected AVC id now has no matching PES
+        write(usr/"open.pam",file);verify(false,1);
+        std::filesystem::copy_file(argv[3],usr/"open.pam",std::filesystem::copy_options::overwrite_existing);
+        return 0;
+    }
     check(argc>=4 && argc<=6,"expected codec, generated input, YUV, optional ARGB and ELF output");
     const bool show=argc>=5;
     bool avc=std::string_view(argv[1])=="avc";
