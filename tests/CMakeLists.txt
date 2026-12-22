@@ -208,6 +208,17 @@ foreach(jit 0 1)
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}" TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 42"
         FAIL_REGULAR_EXPRESSION "PPU exit: 35|Stopped at PC=")
 endforeach()
+nova_test(offline_net_state integration/TestOfflineNetwork.cpp)
+add_executable(offline_net_fixture_generator integration/MakeOfflineNetGuest.cpp)
+add_test(NAME offline_net_fixture COMMAND offline_net_fixture_generator)
+set_tests_properties(offline_net_fixture PROPERTIES FIXTURES_SETUP open_offline_net WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+foreach(jit 0 1)
+    add_test(NAME offline_net_guest_jit${jit} COMMAND "${CMAKE_COMMAND}" -E env NOVA_JIT=${jit}
+        "$<TARGET_FILE:nova>" --elf open-offline-net.elf)
+    set_tests_properties(offline_net_guest_jit${jit} PROPERTIES FIXTURES_REQUIRED open_offline_net
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}" TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 42"
+        FAIL_REGULAR_EXPRESSION "PPU exit: 35|Stopped at PC=")
+endforeach()
 nova_test(threads integration/TestPPUThreads.cpp)
 nova_test(gcm unit/rsx/TestMapping.cpp)
 nova_test(rsx_sleep_poll integration/TestRSXSleepPoll.cpp)
