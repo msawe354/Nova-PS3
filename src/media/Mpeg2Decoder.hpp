@@ -10,6 +10,7 @@ struct Yuv420Picture {
     int width, height;
     std::optional<uint64_t> pts; // Raw PES presentation time in 90 kHz ticks, if supplied.
     std::vector<uint8_t> samples;
+    std::optional<uint64_t> user_data; // Exact input tag for this picture, never inferred from output order.
 };
 class Mpeg2Decoder {
 public:
@@ -18,7 +19,8 @@ public:
     ~Mpeg2Decoder();
     // Input in decoding order. Output runs synchronously; do not re-enter.
     // Discard the decoder after any error. Each call may produce 0..N pictures.
-    void push(const Mpeg2AccessUnit& unit);
+    static bool supports_user_data() noexcept;
+    void push(const Mpeg2AccessUnit& unit, std::optional<uint64_t> user_data = {});
     void finish(); // Drain delayed pictures, then close the sequence.
 private:
     struct Impl;

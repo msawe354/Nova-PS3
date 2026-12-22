@@ -42,7 +42,12 @@ It supports the no-timestamp convention exercised in the
 [PSL1GHT sample](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/samples/video/vdectest/source/main.c):
 both words of each timestamp are all ones. Explicit timestamps and nonzero
 codec-specific data are rejected, not silently discarded. The opaque user-data
-value is read as a big-endian 64-bit value; it is not yet associated with a
-reordered output picture. Guest buffer permissions are checked before writing
+value is read as a big-endian 64-bit value. With FFmpeg headers exposing
+`AV_CODEC_FLAG_COPY_OPAQUE`, the caller can pass this value with each picture AU;
+the decoder returns it on the corresponding output in display order (including
+after EOS). It uses no guessed FIFO ordering, map keyed by PTS or reordering
+of timestamps. A consumer requiring tags can check `supports_user_data()`: a
+tagged submission on an older build explicitly fails; untagged decode still
+works. Tests match FFprobe’s coded packet offsets for the displayed pictures. Guest buffer permissions are checked before writing
 any part of a picture. There is no handle allocator, callback/command queue,
 or import resolver entry claiming the complete cellVdec lifecycle.
