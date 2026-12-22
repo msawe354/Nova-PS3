@@ -19,6 +19,27 @@ std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
             cpu.store(out,cpu.stack); cpu.store(out+4,cpu.stack_size); r[3]=0;
             return {};
         }
+        case 184: case 187: case 188: {
+            auto& scheduler=cpu.sysutil.scheduler;
+            auto* worker=scheduler?scheduler->find(r[3]):nullptr;
+            if(!worker) {r[3]=0x80010005; return {};}
+            const auto arg=r[4];
+            if(r[11]==184) {
+                if(arg>1) {r[3]=0x80010002; return {};}
+                worker->spu.notify_signal(unsigned(arg),uint32_t(r[5]));
+            } else if(r[11]==187) {
+                if(arg>3) {r[3]=0x80010002; return {};}
+                worker->spu.signals.config=uint32_t(arg);
+            } else {
+                if(!arg) {r[3]=0x8001000d; return {};}
+                try {
+                    cpu.translate(arg,8,MemoryManager::Write); // preflight both halves of BE u64
+                    cpu.store(arg,0);
+                    cpu.store(arg+4,worker->spu.signals.config);
+                } catch(const std::out_of_range&) {r[3]=0x8001000d; return {};}
+            }
+            r[3]=0;return {};
+        }
         case 190: {
             auto& scheduler=cpu.sysutil.scheduler;
             auto worker=scheduler?scheduler->find(r[3]):nullptr;

@@ -1,4 +1,4 @@
-# Raw SPU signal notification channels
+# SPU signal notification channels
 
 A guest PPU store to either raw problem-state signal register makes its
 SPU read channel available, including when the value is zero. Each
@@ -13,6 +13,20 @@ store instructions, the raw MMIO aperture, and both guest signal channels.
 It checks isolation across SPUs, simultaneous signals, a stalled read,
 both modes, separate event ACK, and zero payload. This does not implement
 MFC peer-SPE signal-send commands.
+
+For the existing managed SPURS worker IDs, LV2 calls 184/187/188 write a
+signal or set/get the OR modes. A managed configuration read writes **eight**
+bytes (big-endian), with both words checked before the write. Sending to an
+unrelated or missing ID cannot wake this worker. Ordinary task dispatch and
+temporary borrowing of an idle workload keep the same externally addressed
+SNR bank: pending data, OR modes and separately acknowledged signal events
+are neither discarded nor rewound when the old task registers/LS return.
+This does not add the general-purpose SPU thread creation syscalls.
+
+The open managed test creates and joins an SPU task ELF: it reads a
+pre-dispatch SNR1, observes and acknowledges its event, waits on empty SNR2,
+then returns the PPU's combined value 42. It also covers invalid pointers,
+configuration width, and signal ownership across an idle-workload switch.
 
 Sources: IBM/Sony/Toshiba [Cell Broadband Engine Architecture v1.02](
 https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf),

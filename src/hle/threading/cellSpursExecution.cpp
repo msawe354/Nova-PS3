@@ -230,7 +230,9 @@ void SpursScheduler::launch_tasks(Group& g) {
                 worker.running=false;
             }
             auto& w=g.workers[best];
-            w.spu=Spu{};
+            Spu fresh;
+            Worker::retain_signals(fresh,w.suspended?*w.suspended:w.spu);
+            w.spu=std::move(fresh);
             w.spu.ls.swap(task.image);
             std::vector<uint8_t>().swap(task.image);
             w.spu.reg[1][0]=0x3fff0;

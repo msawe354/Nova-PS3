@@ -18,6 +18,13 @@ struct SpursScheduler {
         std::optional<Spu> suspended;
         uint32_t taskset{},task_id{};
         unsigned traced{};
+        // SNRs belong to the externally addressed worker ID, not the task.
+        // Keep channel payload/count and independently acknowledged edges together.
+        static void retain_signals(Spu& to,const Spu& from) {
+            constexpr uint32_t signal_events=0x300;
+            to.signals=from.signals;
+            to.events=(to.events&~signal_events)|(from.events&signal_events);
+        }
     };
     struct Group {
         struct EventFlag {
@@ -207,6 +214,7 @@ struct SpursScheduler {
                     if(task.detached) tasks.erase(w.task_id);
                     w.taskset=0;
                     if(w.suspended) {
+                        Worker::retain_signals(*w.suspended,w.spu);
                         w.spu=std::move(*w.suspended);
                         w.suspended.reset();
                         w.running=true;
