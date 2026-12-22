@@ -26,6 +26,16 @@ uint32_t Lv2::spu_call(Ppu& p) {
         raw[a].reset();
         p.raw_spu[a].reset();
         return 0;
+    case 196: case 197:
+        if(a>=raw_limit || !raw[a]) return 0x80010005;
+        if(p.gpr[11]==196) {
+            if(b>3) return invalid;
+            raw[a]->signals.config=uint32_t(b);
+        } else {
+            if(!b || !p.pages.allows(b,4,MemoryManager::Write)) return fault;
+            p.store(b,raw[a]->signals.config);
+        }
+        return 0;
     case 163:
         if(a>=raw_limit || !raw[a]) return 0x80010005;
         if(!b || !p.pages.allows(b,4,MemoryManager::Write)) return fault;

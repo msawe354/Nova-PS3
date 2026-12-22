@@ -5,7 +5,7 @@ find_path(NOVA_VULKAN_HEADERS vulkan/vulkan_raii.hpp
 add_library(nova_vulkan STATIC gpu/vulkan/VulkanRenderer.cpp)
 target_include_directories(nova_vulkan PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${NOVA_VULKAN_HEADERS})
 target_link_libraries(nova_core PRIVATE nova_vulkan ${CMAKE_DL_LIBS})
-target_sources(nova_core PRIVATE rsx/shaders/vertex/VertexProgramTranslator.cpp
+target_sources(nova_core PRIVATE rsx/shaders/DrawShaderCache.cpp rsx/shaders/vertex/VertexProgramTranslator.cpp
     rsx/shaders/fragment/FragmentProgramTranslator.cpp)
 target_include_directories(nova_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_subdirectory(cpu)
@@ -23,7 +23,7 @@ add_subdirectory(jit)
 
 add_subdirectory(hle)
 target_sources(nova_core PRIVATE storage/trophies/TrophyDatabase.cpp)
-target_sources(nova_core PRIVATE media/MpegProgramStream.cpp media/Mpeg2AccessUnits.cpp)
+target_sources(nova_core PRIVATE media/MpegProgramStream.cpp media/Mpeg2AccessUnits.cpp media/PamfProgram.cpp)
 target_sources(nova_core PRIVATE filesystem/SysCacheArchive.cpp)
 target_sources(nova_core PRIVATE rsx/display/FlipHandler.cpp)
 target_sources(nova_core PRIVATE rsx/commands/SurfaceCommands.cpp)

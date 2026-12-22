@@ -77,7 +77,9 @@ struct Builder {
         emit(body,62,{io(3,i,position),data});
     }
     Id texture(unsigned unit,Id uv) {
-        if(!fragment || unit!=0) throw std::runtime_error("unsupported GCM texture unit");
+        if(!fragment || unit>=16) throw std::runtime_error("unsupported GCM texture unit");
+        if(sampler && shader.textures!=(1u<<unit))
+            throw std::runtime_error("unsupported GCM simultaneous texture units");
         if(!sampler) {
             image_type=next++;sampled=next++;
             emit(globals,25,{image_type,f32,1,0,0,0,1,0});
@@ -85,7 +87,7 @@ struct Builder {
             sampler=variable(0,sampled);
             emit(decorations,71,{sampler,34,0});
             emit(decorations,71,{sampler,33,0});
-            shader.textures=1;
+            shader.textures=1u<<unit;
         }
         Id image=op(61,{sampler},sampled);
         return op(87,{image,op(79,{uv,uv,0,1},vec2)});

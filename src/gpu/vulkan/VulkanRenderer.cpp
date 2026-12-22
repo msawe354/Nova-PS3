@@ -259,7 +259,7 @@ struct DrawResources {
 };
 }
 
-size_t draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex> vertices,
+size_t draw_vulkan(PipelineView shaders,std::span<const Context::InlineVertex> vertices,
                    const Texture& tex,Frame& frame) {
     const auto texels=tex.pixels();
     if(!frame.width || !frame.height || frame.width>4096 || frame.height>4096 ||

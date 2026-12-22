@@ -5,6 +5,21 @@
 #include <stdexcept>
 
 namespace nova::rsx {
+namespace {
+// Binary16 expands exactly into binary32. Keep signed zero, infinities and
+// the significand payload (including NaNs); do not depend on host half support.
+float half_to_float(uint16_t word) {
+    const uint32_t sign=uint32_t(word&0x8000)<<16,exp=(word>>10)&31,f=word&1023;
+    uint32_t bits=sign;
+    if(exp==31) bits|=0x7f800000u|(f<<13);
+    else if(exp) bits|=((exp+112)<<23)|(f<<13);
+    else if(f) {
+        const unsigned leading=std::bit_width(f)-1;
+        bits|=((leading+103)<<23)|((f^(1u<<leading))<<(23-leading));
+    }
+    return std::bit_cast<float>(bits);
+}
+}
 void decode_inline(Context& ctx) {
     // Inline records omit the address and stride of memory-backed arrays.
     // Consume all supplied attributes in slot order, including unused inputs.
@@ -81,11 +96,11 @@ std::array<float,4> vertex_attribute(Ppu& p,const Context& ctx,unsigned slot,uin
     if(slot>=16) throw std::runtime_error("invalid GCM attribute index");
     const auto format=ctx.registers[0x1740/4+slot],address=ctx.registers[0x1680/4+slot];
     const unsigned count=(format>>4)&15,type=format&15,stride=(format>>8)&255;
-    if(count<1 || count>4 || (type!=2 && type!=4) || (format>>16)>1 ||
+    if(count<1 || count>4 || (type!=2 && type!=3 && type!=4) || (format>>16)>1 ||
        (address&0x70000000u)) throw std::runtime_error("unsupported GCM vertex format");
     const bool main=address>>31;
     const auto offset=(address&0xfffffff)+uint64_t(index)*stride;
-    const auto width=type==2?4u:1u;
+    const auto width=type==2?4u:type==3?2u:1u;
     if(offset+count*width>(main?IoMap::limit:Context::bytes))
         throw std::runtime_error("GCM vertex read outside memory");
     // Most attributes require a single translation. Split at a guest page
@@ -102,6 +117,7 @@ std::array<float,4> vertex_attribute(Ppu& p,const Context& ctx,unsigned slot,uin
     std::array<float,4> value{0,0,0,1};
     for(unsigned i=0;i<count;i++) {
         if(type==4) value[i]=data[i]/255.f;
+        else if(type==3) value[i]=half_to_float((uint16_t(data[2*i])<<8)|data[2*i+1]);
         else {
             uint32_t bits;
             std::memcpy(&bits,data.data()+4*i,4);

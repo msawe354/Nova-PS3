@@ -7,6 +7,7 @@
 #include <optional>
 #include <vector>
 namespace nova::rsx {
+struct DrawShaderMemo;
 struct Context {
     static constexpr uint32_t local=0xc0000000,bytes=249u<<20;
     uint32_t base{},io{},size{},backing{};
@@ -39,6 +40,8 @@ struct Context {
     std::vector<uint8_t> scanout;
     std::array<uint32_t,2048> registers{};
     VertexProgram vertex;
+    std::shared_ptr<const DrawShaderMemo> shader_memo;
+    uint64_t shader_translations{},shader_cache_hits{},vertex_translations{},fragment_translations{};
     // One bounded, exactly revalidated texture per guest context.
     std::optional<TextureMemo> texture_memo;
     TextureWork texture_work;

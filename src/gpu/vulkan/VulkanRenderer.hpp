@@ -29,7 +29,7 @@ struct Frame {
     std::vector<uint8_t> stencil_values;
     uint32_t alpha_reference{};
 };
-size_t draw_vulkan(const Pipeline&,std::span<const Context::InlineVertex>,const Texture&,Frame&);
+size_t draw_vulkan(PipelineView,std::span<const Context::InlineVertex>,const Texture&,Frame&);
 #ifdef _WIN32
 void present_vulkan(std::span<const uint8_t>,unsigned width,unsigned height);
 #endif

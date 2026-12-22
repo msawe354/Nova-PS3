@@ -455,6 +455,43 @@ void alpha_cutout() {
         if(std::string_view(e.what())!="unsupported GCM ARGB8 alpha reference") throw;
     }
 }
+void pick_texture_unit() {
+    Scene s(8,4,true);
+    constexpr unsigned a=texture+0x8000,io=page+0x4000,ea=13*page+0x4000;
+    auto configure=[&](unsigned unit,unsigned address,unsigned format,unsigned pitch) {
+        unsigned m=32*unit;
+        s.packet({0xc1a00+m,address,format,0x303,0x41a0c+m,0x80000000,0x41a10+m,0xaae4,
+                  0x41a14+m,0x01010000,0x41a18+m,(s.w<<16)|s.h,0x41840+4*unit,pitch});
+    };
+    configure(7,a,0x1a421,24);configure(15,io,0x1a522,44);
+    const unsigned colors[]={0xffff0000,0xff00ff00,0xff0000ff,0xffffffff};
+    constexpr uint16_t packed[]={0xf800,0x07e0,0x001f,0xffff};
+    for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++) {
+        const unsigned idx=(x+y)%4,addr=s.c.local+a+24*y+2*x;
+        auto* half=s.p.memory.data()+s.p.translate(addr,2,MemoryManager::Write);
+        half[0]=packed[idx]>>8;half[1]=packed[idx]&255;
+        s.p.store(ea+44*y+4*x,transparent_color+x+16*y);
+    }
+    auto program=[&](unsigned first,unsigned second) {
+        for(unsigned i=0;i<2;++i) {
+            const std::array q={(23u<<24)|((i?second:first)<<17)|(4u<<13)|(15u<<9)|i,
+                                 (7u<<18)|(0xe4u<<9)|1,0u,0u};
+            for(unsigned j=0;j<4;++j) s.p.store(s.c.local+fp+16*i+4*j,std::rotl(q[j],16));
+        }
+    };
+    s.packet({0x41a0c,0}); // No fallback to unit 0.
+    for(unsigned unit:{7u,15u,7u}) {
+        program(unit,unit);s.draw();
+        for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++)
+            check(s.pixel(x,y)==(unit==7?colors[(x+y)%4]:transparent_color+x+16*y),
+                  "TEX used wrong unit's address, format or pitch");
+    }
+    program(7,15);
+    try {(void)shaders_for_draw(s.p,s.c);throw std::runtime_error("accepted unsupported two-sampler shader");}
+    catch(const std::runtime_error& e) {
+        if(std::string_view(e.what())!="unsupported GCM simultaneous texture units") throw;
+    }
+}
 void bench(bool partial,bool dense) {
     Scene s(1280,720,true);
     s.c.texture_partial=partial;
@@ -507,7 +544,7 @@ int main(int argc,char** argv) try {
         replace_mapping();
         packed_textures();
         block_texture();
-        block_alpha(false);block_alpha(true);swizzled_argb();textured_quad();alpha_cutout();
+        block_alpha(false);block_alpha(true);swizzled_argb();textured_quad();alpha_cutout();pick_texture_unit();
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

@@ -92,3 +92,24 @@ FFprobe is an oracle only. Nova’s native parser is fed at most 1, 37, or
 must follow the expected coded offset in display order. The decoder reads the
 AU snapshots from guest RAM and writes decoded YUV back to it; every sample is compared against a separate reference decode.
 Neither an encoder nor any media assets are shipped or used by the backend.
+
+## Single-track PAMF input
+
+    build/video/src/nova_mpeg2_yuv --pamf my-generated.pam > frames.yuv
+
+Accepts the tested PAMF 0041 subset: one grouping period, one group, one
+ordinary video PES stream (MPEG-2 or Annex B AVC); exact sector lengths and
+bounded nested and entry-table extents. It identifies the codec/stream ID from
+the header and exposes only the declared program-stream payload. AVC is
+reassembled across PES boundaries before decoding. This diagnostic returns
+pixels, not synchronized playback: it does not implement AVC PES timing,
+seeking, multitrack/audio support or guest cellPamf/cellDmux imports.
+
+The external [PAMFtool](https://github.com/ravenDS/PAMFtool/releases/tag/v1.6.0)
+(GPLv3, not a Nova dependency) is used **only** as an optional independent muxer
+on clips generated from lavfi. With the AVC reference options, set
+`-DNOVA_PAMF_ORACLE=/absolute/path/to/PAMFtool` and run
+`ctest -R pamf_generated_reference`. The external program needs the .NET 8
+runtime. Tests compare all decoded planes of MPEG-2 and H.264 clips generated
+with and without entry-point tables. No PAMFtool code, binaries, source media,
+console material or test output is included in the repository.

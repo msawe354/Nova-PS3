@@ -2,7 +2,6 @@
 #include "cpu/ppu/PPU.hpp"
 
 namespace nova::rsx {
-Shader translate_vertex(const Context&);
 namespace {
 unsigned operands(unsigned opcode) {
     switch(opcode) {
@@ -17,6 +16,7 @@ unsigned operands(unsigned opcode) {
 bool has_data(Quad q) {
     for(unsigned i=1;i<=operands((q[0]>>24)&63);++i) if((q[i]&3)==2) return true;
     return false;
+}
 }
 Shader translate_fragment(const Context& ctx,std::span<const Quad> code) {
     Builder b(true);
@@ -67,7 +67,6 @@ Shader translate_fragment(const Context& ctx,std::span<const Quad> code) {
     b.output(0,color);
     return b.finish();
 }
-}
 
 std::vector<Quad> fragment_code(Ppu& p,const Context& ctx) {
     uint32_t token=ctx.registers[0x8e4/4];
@@ -94,8 +93,7 @@ std::vector<Quad> fragment_code(Ppu& p,const Context& ctx) {
 }
 Pipeline translate(const Context& ctx,std::span<const Quad> fragments) {
     Pipeline result{translate_vertex(ctx),translate_fragment(ctx,fragments)};
-    if(result.fragment.inputs&~result.vertex.outputs)
-        throw std::runtime_error("invalid GCM missing shader varying");
+    static_cast<PipelineView>(result).check_interface();
     return result;
 }
 }

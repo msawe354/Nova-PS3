@@ -199,6 +199,11 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         case 0:
             if(!(events&event_mask)) return false;
             data={events&event_mask};return true;
+        case 3: case 4: {
+            auto& signal=signals.pending[channel-3];
+            if(!signal) return false;
+            data={*signal};signal.reset();return true;
+        }
         case 8: data={decrementer_value};return true;
         case 11: data={event_mask};return true;
         case 12: data={mfc.mask};return true;
@@ -220,6 +225,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
     } else if(code==0xf) {
         switch(channel) {
         case 0: data={U32((events&event_mask)!=0)};return true;
+        case 3: case 4: data={U32(signals.pending[channel-3].has_value())};return true;
         case 7:case 8:case 11:case 12:case 13:case 14:case 15: data={1};return true;
         case 21: data={free_queue_slots(mfc)};return true;
         case 23: data={U32(!mfc.status)};return true;

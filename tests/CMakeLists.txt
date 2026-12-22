@@ -121,6 +121,7 @@ nova_test(savedata integration/TestSaveData.cpp)
 nova_test(spu_channels unit/spu/TestSPUChannels.cpp)
 nova_test(spu_decrementer integration/TestSPUDecrementer.cpp)
 nova_test(spu_reservation_event integration/TestSPUReservationEvent.cpp)
+nova_test(raw_spu_signals integration/TestRawSPUSignals.cpp)
 nova_test(mfc_lists unit/spu/TestMFCLists.cpp)
 nova_test(spu_integer unit/spu/TestSPUInteger.cpp)
 nova_test(spu_local_quads unit/spu/TestSPULocalQuads.cpp)
@@ -148,7 +149,11 @@ if(NOVA_VULKAN_TESTS)
     if(NOVA_PPC64_COMPILER_TESTS)
         add_test(NAME compiled_rsx_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
             "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
-        set_tests_properties(compiled_rsx_scene PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+        add_test(NAME compiled_pad_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
+            "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>" pad)
+        add_test(NAME compiled_pad_pacing COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
+            "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>" paced)
+        set_tests_properties(compiled_rsx_scene compiled_pad_scene compiled_pad_pacing PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
     endif()
     nova_test(rsx_texture_reuse rendering/TestRSXTextureReuse.cpp)
     set_tests_properties(rsx_texture_reuse PROPERTIES TIMEOUT 60
@@ -258,4 +263,19 @@ if(NOVA_AVC_REFERENCE_TEST)
         "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}" "-DCHECK=$<TARGET_FILE:avc_guest_decode_tests>" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestAvcReference.cmake")
     set_tests_properties(avc_guest_reference PROPERTIES TIMEOUT 30)
+endif()
+
+nova_test(pamf_bounds integration/TestPamfBounds.cpp)
+set(NOVA_PAMF_ORACLE "" CACHE FILEPATH "Optional external PAMFtool (v1.6 tested) to mux generated clips")
+if(NOVA_PAMF_ORACLE)
+    if(NOT NOVA_AVC_REFERENCE_TEST OR NOT EXISTS "${NOVA_PAMF_ORACLE}")
+        message(FATAL_ERROR "NOVA_PAMF_ORACLE needs an existing executable and NOVA_AVC_REFERENCE_TEST=ON")
+    endif()
+    set_tests_properties(mpeg2_native_reference PROPERTIES FIXTURES_SETUP generated_mpeg2_clip)
+    set_tests_properties(avc_guest_reference PROPERTIES FIXTURES_SETUP generated_avc_clip)
+    add_test(NAME pamf_generated_reference COMMAND "${CMAKE_COMMAND}" "-DFFMPEG=${NOVA_FFMPEG}"
+        "-DPAMFTOOL=${NOVA_PAMF_ORACLE}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestPamfOracle.cmake")
+    set_tests_properties(pamf_generated_reference PROPERTIES FIXTURES_REQUIRED "generated_mpeg2_clip;generated_avc_clip"
+        TIMEOUT 60)
 endif()

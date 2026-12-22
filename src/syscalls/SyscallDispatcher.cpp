@@ -60,7 +60,7 @@ std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
         case 330: case 331:
             r[3]=mapper_call(cpu);
             return {};
-        case 169: case 160: case 161: case 163:
+        case 169: case 160: case 161: case 163: case 196: case 197:
             r[3]=spu_call(cpu);
             return {};
         case 801: case 802: case 803: case 804: case 805: case 806: case 807:

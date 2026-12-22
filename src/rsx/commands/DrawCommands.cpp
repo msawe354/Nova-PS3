@@ -69,8 +69,10 @@ void decode_bc(const uint8_t* block,unsigned kind,uint8_t* image,unsigned w,unsi
 // Guest rows are counted in units (texels or 4x4 compressed blocks).
 // The Vulkan upload and its dirty rectangle are always expressed in RGBA8 texels.
 template<unsigned UnitBytes,unsigned Side=1,bool Swizzled=false>
-Texture load_layout(Ppu& p,Context& ctx) {
-    auto r=[&](int m){return ctx.registers[m/4];};
+Texture load_layout(Ppu& p,Context& ctx,unsigned unit) {
+    // The control-3 (pitch) bank advances 4 bytes per unit; the other
+    // texture methods form distinct 32-byte descriptors.
+    auto r=[&](unsigned m) {return ctx.registers[(m+unit*(m==0x1840?4:32))/4];};
     unsigned format=r(0x1a04),location=format&3,kind=(format>>8)&255;
     unsigned pitch=r(0x1840)&0xfffff,remap=r(0x1a10),address=r(0x1a00);
     Texture t;
@@ -223,13 +225,13 @@ Texture load_layout(Ppu& p,Context& ctx) {
     ++ctx.texture_work.decoded;
     return t;
 }
-Texture load_texture(Ppu& p,Context& ctx) {
-    switch((ctx.registers[0x1a04/4]>>8)&255) {
-    case 0x85:return load_layout<4,1,true>(p,ctx);
-    case 0xa6:return load_layout<8,4>(p,ctx);
-    case 0xa7:case 0xa8:return load_layout<16,4>(p,ctx);
-    case 0xa2:case 0xa3:case 0xa4:return load_layout<2>(p,ctx);
-    case 0xa5:case 0xbe:return load_layout<4>(p,ctx);
+Texture load_texture(Ppu& p,Context& ctx,unsigned unit) {
+    switch((ctx.registers[(0x1a04+32*unit)/4]>>8)&255) {
+    case 0x85:return load_layout<4,1,true>(p,ctx,unit);
+    case 0xa6:return load_layout<8,4>(p,ctx,unit);
+    case 0xa7:case 0xa8:return load_layout<16,4>(p,ctx,unit);
+    case 0xa2:case 0xa3:case 0xa4:return load_layout<2>(p,ctx,unit);
+    case 0xa5:case 0xbe:return load_layout<4>(p,ctx,unit);
     default:throw std::runtime_error("unsupported GCM texture layout");
     }
 }
@@ -294,7 +296,7 @@ void draw_vertices(Ppu& p,Context& ctx) {
         if(f.alpha_reference>255) throw std::runtime_error("unsupported GCM ARGB8 alpha reference");
     }
     f.mode=r(0x1808);
-    auto shaders=translate(ctx,fragment_code(p,ctx));
+    const auto shaders=shaders_for_draw(p,ctx);
     for(unsigned i=0;i<16;i++) if((shaders.vertex.inputs&(1u<<i)) && !(r(0x1740+4*i)&240))
         throw std::runtime_error("unsupported GCM missing vertex attribute");
     if(!ctx.vertex_indices.empty()) {
@@ -307,7 +309,7 @@ void draw_vertices(Ppu& p,Context& ctx) {
         }
     }
     Texture tex;
-    if(shaders.fragment.textures) tex=load_texture(p,ctx);
+    if(shaders.fragment.textures) tex=load_texture(p,ctx,std::countr_zero(shaders.fragment.textures));
     f.rgba.resize(f.w*f.h*4);
     for(unsigned y=f.y;y<f.y+f.h;y++) {
         auto row=p.translate(Context::local+offset+y*pitch+4*f.x,4*f.w,MemoryManager::Read);

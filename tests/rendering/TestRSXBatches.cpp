@@ -1,6 +1,11 @@
 #include "cpu/ppu/PPU.hpp"
 #include "rsx/RSXContext.hpp"
 #include "rsx/geometry/QuadElements.hpp"
+#include "rsx/shaders/ShaderProgram.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
 #include <iostream>
 
 using namespace nova;
@@ -305,6 +310,141 @@ struct Scene {
         program({Quad{(14u<<24)|(1u<<13)|dst|1,always|id|1,id|1,0}});
         for(auto rel:relations) vertex(rel.vp,0x00ffff00);
     }
+    void shader_reuse() {
+        geometry();
+        const auto draw=[&]{packet({0x41808,5,0x41814,0x02000001,0x41808,0});};
+        const auto all=[&](unsigned color) {
+            for(unsigned i=0;i<64;++i) check(p.load(Context::local+i*4)==color,"stale cached shader output");
+        };
+        draw();draw();all(0xffff0000);
+        check(c->shader_translations==1 && c->shader_cache_hits==1,"unchanged shaders rebuilt");
+        p.store(Context::local+fp+16,0);p.store(Context::local+fp+20,0x00003f80u);
+        draw();all(0xff00ff00);
+        check(c->shader_translations==2 && c->vertex_translations==1 && c->fragment_translations==2,
+              "embedded FP constant was not reread or rebuilt the unchanged VP");
+        // VP position from attribute zero, color from guest constant zero.
+        constexpr unsigned v=(0x1b<<8)|2,k=(0x1b<<8)|3;
+        constexpr unsigned write_output=(1u<<30)|(63<<15),mov=1u<<22,mask=15u<<13;
+        const std::array<uint32_t,4> fp_color={(1u<<24)|(1u<<13)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|1,0,0};
+        for(unsigned i=0;i<4;++i) p.store(Context::local+fp+4*i,std::rotl(fp_color[i],16));
+        packet({0x41e9c,0,0x200b80,write_output,mov|(v>>9),(v&511)<<23,mask,
+                write_output,mov|(k>>9),(k&511)<<23,mask|5,0x41efc,0,0x101f00,0x3f800000,0,0,0x3f800000});
+        draw();all(0xffff0000);
+        packet({0x41efc,0,0x101f00,0,0,0x3f800000,0x3f800000});draw();all(0xff0000ff);
+        check(c->shader_translations==4 && c->vertex_translations==3 && c->fragment_translations==3,
+              "guest VP constants reused stale SPIR-V or rebuilt an unchanged FP");
+        // Incomplete upload must not invalidate the committed instruction.
+        packet({0x41e9c,1,0xc0b80,write_output,mov,3u<<23});draw();all(0xff0000ff);
+        check(c->shader_cache_hits==2,"partial VP instruction invalidated committed shader");
+        packet({0x40b8c,mask|5});draw();all(0);
+        check(c->shader_translations==5,"completed VP rewrite kept a stale shader");
+        // Only the low bits of the pixel reference change, not shader semantics.
+        packet({0xc0304,1,0x206,0});draw();all(0);
+        packet({0x4030c,1});draw();all(0);
+        check(c->shader_translations==6 && c->shader_cache_hits==3,"alpha state cache mismatch");
+        packet({0x40a30,std::bit_cast<uint32_t>(2.f)});draw();
+        check(c->shader_translations==7,"viewport transform omitted from shader cache key");
+        packet({0x408e4,page|2,0x41808,5,0x41814,0x02000001});
+        reject([&]{surface_method(p,*c,0x1808,0);},"unmapped GCM fragment address");
+        check(c->shader_cache_hits==3,"invalid guest fragment mapping hit shader cache");
+        // A new FP requiring an unwritten varying cannot borrow a valid VS/FP
+        // pair or replace it on a failed link.
+        surface_method(p,*c,0x8e4,fp|1);
+        p.store(Context::local+fp,std::rotl((1u<<24)|(2u<<13)|(15u<<9)|1,16));
+        reject([&]{(void)shaders_for_draw(p,*c);},"invalid GCM missing shader varying");
+        p.store(Context::local+fp,std::rotl(fp_color[0],16));
+        (void)shaders_for_draw(p,*c);
+        check(c->shader_translations==7 && c->shader_cache_hits==4,
+              "failed stage-interface validation published a partial cache");
+    }
+    void shader_benchmark() {
+        geometry();
+        constexpr unsigned id=0xe4<<9,always=7<<18;
+        for(unsigned extra:{0u,24u}) {
+            if(extra) {
+                // Extend the one-literal MOV with 24 MADs of its register.
+                p.store(Context::local+fp,std::rotl((1u<<24)|(15u<<9),16));
+                for(unsigned n=0;n<extra;++n) {
+                    const std::array q={(4u<<24)|(15u<<9)|unsigned(n+1==extra),always|id,id,id};
+                    for(unsigned i=0;i<4;++i) p.store(Context::local+fp+32+n*16+4*i,std::rotl(q[i],16));
+                }
+            }
+            for(unsigned changing:{0u,1u,2u}) {
+                constexpr unsigned iterations=2000;
+                unsigned checksum=0;
+                auto time=[&](bool cache) {
+                    const auto start=std::chrono::steady_clock::now();
+                    for(unsigned i=0;i<iterations;++i) {
+                        if(changing) p.store(Context::local+fp+16,i%2?0x00003f80u:0u);
+                        if(changing==2) c->registers[0xa30/4]=std::bit_cast<uint32_t>(i%2?4.f:3.f);
+                        if(cache) checksum+=unsigned(shaders_for_draw(p,*c).fragment.words.size());
+                        else checksum+=unsigned(translate(*c,fragment_code(p,*c)).fragment.words.size());
+                    }
+                    return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                };
+                std::array<double,11> plain,cache;
+                for(unsigned pair=0;pair<12;++pair) {
+                    if(pair%2) {double a=time(true),b=time(false);cache[pair-1]=a;plain[pair-1]=b;}
+                    else {double a=time(false),b=time(true);if(pair){plain[pair-1]=a;cache[pair-1]=b;}}
+                }
+                auto fresh=translate(*c,fragment_code(p,*c));
+                const auto& cached=shaders_for_draw(p,*c);
+                check(fresh.vertex.words==cached.vertex.words && fresh.fragment.words==cached.fragment.words &&
+                      checksum,"benchmark returned different SPIR-V");
+                std::sort(plain.begin(),plain.end());std::sort(cache.begin(),cache.end());
+                std::cout<<"synthetic_shader_lookup FP_instructions="<<extra+1<<" changing="<<changing
+                         <<" draws="<<iterations<<" paired_samples=11 direct_median_ms="<<plain[5]
+                         <<" memo_median_ms="<<cache[5]<<'\n';
+            }
+        }
+    }
+    void half_array_values() {
+        // Numeric oracle: evaluate sign, significand and exponent with ldexp;
+        // no bit-level float widening algorithm is shared with the decoder.
+        packet({0x41680,0x80010000u,0x41740,0x213});
+        for(unsigned k=0;k<65536;k+=2) p.store(0x10000+2*k,(k<<16)|(k+1));
+        for(unsigned k=0;k<65536;++k) {
+            const auto v=vertex_attribute(p,*c,0,k);
+            const unsigned e=(k>>10)&31,f=k&1023;
+            const bool negative=(k>>15)!=0;
+            check(v[1]==0 && v[2]==0 && v[3]==1,"missing binary16 attribute components");
+            if(e==31 && f) {
+                check(std::isnan(v[0]) && std::signbit(v[0])==negative,"binary16 NaN class/sign lost");continue;
+            }
+            float want=e==31?std::numeric_limits<float>::infinity():
+                (e?std::ldexp(float(1024+f),int(e)-25):std::ldexp(float(f),-24));
+            if(negative) want=-want;
+            check(std::bit_cast<uint32_t>(v[0])==std::bit_cast<uint32_t>(want),"binary16 widening mismatch");
+        }
+    }
+    void half_split_mapping() {
+        packet({0x41680,0x80000000u|(page-2),0x41740,0x33});
+        p.store(page-4,0xdead3800);p.store(2*page,0x3e00c000);
+        reject([&]{(void)vertex_attribute(p,*c,0,0);},"unmapped GCM vertex byte");
+        p.sysutil.gcm.regions.push_back({2*page,page,page});
+        check(vertex_attribute(p,*c,0,0)==std::array<float,4>{0.5f,1.5f,-2.f,1.f},
+              "binary16 array crossed into the wrong mapped page");
+        c->inline_words={0x38003e00,0xc0000000};
+        reject([&]{decode_inline(*c);},"unsupported GCM inline attribute format");
+    }
+    void half_array_draw() {
+        geometry();
+        constexpr unsigned v=(0x1b<<8)|2,output=(1u<<30)|(63<<15),mov=1u<<22,mask=15u<<13;
+        packet({0x41e9c,0,0x200b80,output,mov|(v>>9),(v&511)<<23,mask,
+                output,mov|(1u<<8)|(v>>9),(v&511)<<23,mask|5});
+        const std::array<uint32_t,4> pass={(1u<<24)|(1u<<13)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|1,0,0};
+        for(unsigned i=0;i<4;i++) p.store(Context::local+fp+4*i,std::rotl(pass[i],16));
+        // Half XY / two bytes guest padding. Z and W must default to 0 and 1.
+        constexpr unsigned pos=0x9000,col=0x8200;
+        for(unsigned i=0;i<3;++i) {
+            uint16_t x=i==1?0x4200:0xbc00,y=i==2?0x4200:0xbc00;
+            p.store(pos+6*i,(unsigned(x)<<16)|y);
+        }
+        p.store(Context::local+col,0x34003800);p.store(Context::local+col+4,0x3c00dead);
+        packet({0x81680,pos|0x80000000u,col,0x81740,0x623,0x33,
+                0x41808,5,0x41814,0x02000000,0x41808,0,0x4e920,0});
+        for(unsigned i=0;i<64;++i) check(p.load(Context::local+4*i)==0xff4080ff,"wrong F16 geometry/color");
+    }
     void draws() {
         geometry();
         // Split a triangle across packets; no packet contains a whole one.
@@ -334,9 +474,12 @@ struct Scene {
     }
 };
 }
-int main(int argc,char**) try {
+int main(int argc,char** argv) try {
+    if(argc==2 && std::string_view(argv[1])=="--bench-shader-cache") {Scene{}.shader_benchmark();return 0;}
     Scene{}.index_tests();
     Scene{}.depth_clear();
+    Scene{}.half_array_values();
+    Scene{}.half_split_mapping();
     if(argc>1) {
         Scene{}.draws();
         Scene{}.depth_draw();
@@ -344,6 +487,8 @@ int main(int argc,char**) try {
         Scene{}.blend_equations();
         Scene{}.quad_draws();
         Scene{}.shader_vector_math();
+        Scene{}.shader_reuse();
+        Scene{}.half_array_draw();
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

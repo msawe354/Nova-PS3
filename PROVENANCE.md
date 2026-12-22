@@ -656,3 +656,52 @@ fragments before attachment updates. Changing only the reference does not
 generate new shader code. Guest color/depth/stencil readbacks cover all eight
 tests, disabled state, fractional rounding and out-of-range rejection. Other
 render-target formats are not inferred; this is not a gameplay result.
+
+### Unprotected single-track PAMF input
+The 0041 envelope (2048-byte size units, nested groups, stream coding/ID,
+entry-table extents) was independently implemented from the public
+[layout declarations](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellPamf.h)
+and verified using solely synthetic MPEG-2/AVC clips muxed by the separately
+installed [PAMFtool v1.6.0](https://github.com/ravenDS/PAMFtool/releases/tag/v1.6.0).
+The external GPLv3 program is not linked, bundled or copied.
+
+### RSX bounded per-stage SPIR-V reuse
+
+The RSX draw path still fetches guest fragment instructions and inline constants
+through the current mapping every draw. A one-entry-per-stage context cache
+checks exact input bytes: committed vertex words, valid bits, start, constants,
+viewport, fragment words/literals, color export, and active alpha-test function.
+Only a changed stage is translated. Its interface with the other stage is checked
+before publishing the pair. This is separate from the Vulkan pipeline cache.
+Guest FIFO tests change FP literals, VP constants, complete/incomplete instruction
+uploads, viewport and alpha state; invalid mappings and a mismatched varying
+must not hit or poison the cache. Pixels are compared in guest memory.
+
+Optional `rsx_batches_tests --bench-shader-cache` compares the actual uncached
+and cached CPU shader-preparation paths for 2,000 calls per sample, eleven
+alternating pairs after warmup, with matching SPIR-V. On the test machine:
+stable one-/25-instruction FP: 3.05→0.47 and 7.26→1.38 ms; changing only FP:
+2.57→1.41 and 6.43→5.01 ms. Changing FP plus VP viewport on *every* lookup is
+a negative control: 3.54→4.26 and 5.66→6.21 ms. These synthetic costs exclude
+Vulkan submission and display and do not predict game FPS. The cache is not
+persistent and does not claim asynchronous shader compilation.
+
+### RSX memory-backed half-float vertex arrays
+
+The open NV30/40 [vertex register format](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv30-40_3d.xml)
+uses the [NV vertex type enumeration](https://github.com/envytools/envytools/blob/master/rnndb/graph/nv_3ddefs.xml);
+Mesa's [NV30 vertex format table](https://github.com/chaotic-cx/mesa-mirror/blob/main/src/gallium/drivers/nouveau/nv30/nv30_format.c)
+maps the half-float array type. Type 3 is now read as guest big-endian
+IEEE binary16 components and widened to binary32; missing components retain
+the existing (0,0,0,1) convention. All 65,536 half values are compared
+with a numeric ldexp oracle or checked for NaN class/sign. A mapped array
+crossing nonadjacent IO pages and an open 8×8 draw with separately backed
+half XY and RGB attributes exercise the actual frontend/Vulkan path.
+Immediate FIFO half packing, other vertex formats and gameplay FPS are not claimed.
+
+Fragment texture instructions can select one arbitrary guest sampler (0–15) per
+program, including multiple reads of the same unit. Register banks follow the
+public [PSL1GHT NV40 definitions](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
+and [texture command emission](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
+A synthetic guest test switches between units 7 and 15 with unit 0 disabled
+and checks local RGB565 versus mapped ARGB8 pixels and independent pitches.
