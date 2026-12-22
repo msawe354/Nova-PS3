@@ -1,4 +1,5 @@
 #include "hle/HLEModule.hpp"
+#include "audio/AudioSink.hpp"
 #include "kernel/LV2Kernel.hpp"
 namespace nova {void advance_audio(Ppu&,uint64_t);}
 
@@ -46,11 +47,22 @@ int main() {
     if(p.load(base+4)!=1 || call(stop) || !call(stop)) return 18;
     if(call(close) || !call(close) || !call(config,0,512)) return 8;
     if(call(open,256,128) || call(config,0,512) || p.load(p.load(540))) return 9;
-    if(call(0xca5ac370) || p.pages.available()!=free) return 10;
+    struct FinishProbe final : nova::AudioSink {
+        unsigned finishes{};
+        void submit(const nova::StereoBlock&) override {}
+        void finish_stopped_output() override {++finishes;}
+    };
+    const auto sink=std::make_shared<FinishProbe>();p.sysutil.audio.sink=sink;
+    if(call(0xca5ac370) || p.pages.available()!=free || sink->finishes!=1) return 10;
+    // An explicit quit with a still-playing port is an abort, not a drain.
+    if(call(init) || call(open,256,128)) return 19;
+    p.sysutil.audio.sink=sink;
+    if(call(start) || call(0xca5ac370) || sink->finishes!=1 || p.pages.available()!=free) return 20;
     if(call(init)) return 11;
     p.store(260,8); p.store(268,32);
     if(call(open,256,128) || !call(open,256,128)) return 12;
+    p.sysutil.audio.sink=sink;
     p.gpr[3]=0x11;
     nova::resolve_hle("cellSysmodule",0x112a5ee9)(p);
-    if(p.gpr[3] || p.pages.available()!=free || !call(init)) return 13;
+    if(p.gpr[3] || p.pages.available()!=free || !call(init) || sink->finishes!=1) return 13;
 }

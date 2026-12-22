@@ -2,6 +2,7 @@
 #include <SDL.h>
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
@@ -52,6 +53,20 @@ struct QueuedSink final : AudioSink {
         ++stats.accepted;
         stats.peak_bytes=std::max(stats.peak_bytes,uint32_t(SDL_GetQueuedAudioSize(device)));
         if(!started) {SDL_PauseAudioDevice(device,0);started=true;}
+    }
+    void finish_stopped_output() override {
+        // SDL_CloseAudioDevice stops the device; it does not empty SDL's
+        // software queue for us. Wait only for already accepted output, never
+        // on the hot submit path or an abrupt close/failed device. This is not
+        // a hardware presentation timestamp.
+        using namespace std::chrono;
+        const auto queued=SDL_GetQueuedAudioSize(device);
+        if(!started || !queued) return;
+        const auto ms=(1000ULL*std::min(queued,limit)+191999)/192000;
+        const auto until=steady_clock::now()+milliseconds(ms+32);
+        while(steady_clock::now()<until && SDL_GetAudioDeviceStatus(device)==SDL_AUDIO_PLAYING &&
+              SDL_GetQueuedAudioSize(device))
+            SDL_Delay(1);
     }
     std::optional<AudioQueueStats> queue_stats() const override {return stats;}
     ~QueuedSink() override {SDL_CloseAudioDevice(device);}

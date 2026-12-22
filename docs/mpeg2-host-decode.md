@@ -317,6 +317,8 @@ export: it uses a fixed test display, at most 512 KiB of input, at most
 stereo blocks. It does not yet consume arbitrary original PTS/DTS or handle
 variable-rate streams. For manual playback configure `NOVA_SDL_AUDIO=ON`
 and set `NOVA_AUDIO=sdl` before boot, or use the existing Windows audio
-backend. The automated result verifies the normal mixer output, not speakers.
+backend. If SDL is enabled, `mounted_movie_sdl` additionally checks all 135
+music blocks at the actual SDL file-output backend. Neither this result nor
+the normal mixer capture measures physical speaker output.
 No decoder ABI is invented and no title compatibility, physical display,
 general-purpose media player or game FPS is inferred.

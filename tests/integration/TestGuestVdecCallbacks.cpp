@@ -179,6 +179,24 @@ B make_elf(bool avc,const std::vector<B>& units,bool show,std::span<const uint8_
 }
 }
 int main(int argc,char** argv) try {
+    if(argc==4 && std::string_view(argv[1])=="--verify-sdl-movie") {
+        std::ifstream device(argv[2],std::ios::binary),wav(argv[3],std::ios::binary);
+        check(device && wav,"missing SDL capture or reference");
+        StereoBlock block;std::array<uint8_t,sizeof(block)> want;unsigned count=0,idle=0;
+        while(device.read(reinterpret_cast<char*>(block.data()),sizeof(block))) {
+            if(std::all_of(block.begin(),block.end(),[](int16_t x){return !x;})) {
+                check(++idle<8192,"unbounded idle SDL recording");continue;
+            }
+            check(bool(wav.read(reinterpret_cast<char*>(want.data()),want.size())),"extra device block");
+            for(size_t i=0;i<block.size();++i)
+                check(uint16_t(block[i])==(uint16_t(want[2*i])|(uint16_t(want[2*i+1])<<8)),"wrong SDL block or sample");
+            ++count;
+        }
+        check(device.eof() && !device.gcount() && count==135 && wav.peek()==EOF,
+              "missing tail of guest film on SDL output");
+        std::cout<<"SDL disk backend: all 135 non-silent movie blocks in order, including final block\n";
+        return 0;
+    }
     if(argc==7 && std::string_view(argv[1])=="--disc-player") {
         // Only a newly assembled player is embedded. The PAMF is a separate disc
         // file; only guest LV2 reads expose it to the emulator. Pixels are an

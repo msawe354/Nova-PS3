@@ -164,7 +164,11 @@ uint32_t dispatch(Ppu& p,uint32_t id) {
         return 0;
     }
     if(!a.initialized) return inactive;
-    if(id==0xca5ac370) { release_audio(p); return 0; }
+    if(id==0xca5ac370) {
+        if(a.sink && std::ranges::none_of(a.ports,[](const auto& port){return port.started!=0;}))
+            a.sink->finish_stopped_output();
+        release_audio(p); return 0;
+    }
     if(id==0xcd7bc431) return open_port(p);
     if(id==0x04af134e) return p.event_queues.create_audio(p,p.gpr[3],p.gpr[4]);
     if(id==0x377e0cd9 || id==0xff3626fd)

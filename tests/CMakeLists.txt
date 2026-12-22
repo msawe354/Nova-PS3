@@ -263,4 +263,10 @@ if(NOVA_MOUNTED_MOVIE_TEST)
         "-DPLAYER=$<TARGET_FILE:guest_vdec_callbacks_tests>" "-DNOVA=$<TARGET_FILE:nova>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestMountedMovie.cmake")
     set_tests_properties(mounted_movie_disc PROPERTIES FIXTURES_REQUIRED mounted_movie_source TIMEOUT 90)
+    if(NOVA_SDL_AUDIO)
+        set_tests_properties(mounted_movie_disc PROPERTIES FIXTURES_SETUP generated_movie_disc)
+        add_test(NAME mounted_movie_sdl COMMAND "${CMAKE_COMMAND}" "-DNOVA=$<TARGET_FILE:nova>"
+            "-DVERIFY=$<TARGET_FILE:guest_vdec_callbacks_tests>" -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestMountedMovieSDL.cmake")
+        set_tests_properties(mounted_movie_sdl PROPERTIES FIXTURES_REQUIRED generated_movie_disc TIMEOUT 20)
+    endif()
 endif()

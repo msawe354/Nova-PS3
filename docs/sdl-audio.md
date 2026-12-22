@@ -32,3 +32,18 @@ left-channel impulse, unsubscribes, waits on an unrelated queue, then exits.
 The SDL capture checks that exactly one such sample was played, not just that
 the program exited successfully. An active device does not make a deadlocked
 guest runnable or invent a wake-up event.
+
+When the guest explicitly quits audio after stopping/closing all its ports,
+the SDL backend gives its already accepted software queue a bounded opportunity
+to drain before closing the device. The bound is the queued byte duration
+(48 kHz, 16-bit stereo) plus 32 ms, capped by the configured queue limit.
+Hot submission, shutdown with an active port, and abort/destruction do not
+wait for playback. This is not a speaker latency or hardware-clock guarantee.
+
+With the optional mounted-movie fixture enabled, `mounted_movie_sdl` boots the
+same original disc through the frontend and records SDL's file-output device.
+All 135 non-silent blocks, including the last, must match the source PCM in
+order. Whole silence blocks emitted by the file device between submissions
+are not counted as music; every source block in this particular fixture has
+a nonzero tone. See [the SDL queued-byte API](https://wiki.libsdl.org/SDL2/SDL_GetQueuedAudioSize)
+and [device closure semantics](https://wiki.libsdl.org/SDL2/SDL_CloseAudioDevice).
