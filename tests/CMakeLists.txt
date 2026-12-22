@@ -21,6 +21,21 @@ if(NOVA_PPC64_COMPILER_TESTS)
     find_program(NOVA_PPC64_CLANG NAMES clang clang-19 REQUIRED)
     find_program(NOVA_PPC64_LLD NAMES ld.lld ld.lld-19 REQUIRED)
     find_program(NOVA_COMPILER_TEST_NODE node REQUIRED)
+    set(demo_dir "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/compiled_rsx")
+    set(demo_elf "${CMAKE_BINARY_DIR}/NOVA-Open-Pad-Demo.elf")
+    set(demo_flags --target=powerpc64-none-elf -mcpu=ppc64 -mabi=elfv2 -ffreestanding -fno-builtin
+        -fno-pic -fno-stack-protector -fno-vectorize -fno-slp-vectorize -O2 -DNOVA_SEED=0
+        -DNOVA_TEST_PAD_SCENE=1 -DNOVA_OPEN_DEMO=1)
+    add_custom_command(OUTPUT "${demo_elf}"
+        COMMAND "${NOVA_PPC64_CLANG}" ${demo_flags} -c "${demo_dir}/start.S" -o "${CMAKE_CURRENT_BINARY_DIR}/open-demo-start.o"
+        COMMAND "${NOVA_PPC64_CLANG}" ${demo_flags} -c "${demo_dir}/scene.c" -o "${CMAKE_CURRENT_BINARY_DIR}/open-demo-scene.o"
+        COMMAND "${NOVA_PPC64_LLD}" -m elf64ppc --build-id=none --strip-all -z max-page-size=4096
+            -T "${demo_dir}/scene.ld" "${CMAKE_CURRENT_BINARY_DIR}/open-demo-start.o"
+            "${CMAKE_CURRENT_BINARY_DIR}/open-demo-scene.o" -o "${demo_elf}"
+        DEPENDS "${demo_dir}/start.S" "${demo_dir}/scene.c" "${demo_dir}/scene.ld"
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/open-demo-start.o" "${CMAKE_CURRENT_BINARY_DIR}/open-demo-scene.o"
+        VERBATIM)
+    add_custom_target(nova_open_pad_demo DEPENDS "${demo_elf}")
     add_test(NAME compiled_ppc64_guest COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPpc.cjs"
         "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
     add_test(NAME compiled_ppc64_projection COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPpc.cjs"
@@ -131,6 +146,11 @@ nova_test(rsx_batches rendering/TestRSXBatches.cpp)
 option(NOVA_VULKAN_TESTS "Run physical Vulkan device tests" OFF)
 if(NOVA_VULKAN_TESTS)
     if(NOVA_PPC64_COMPILER_TESTS)
+        add_test(NAME open_demo_build COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --config "$<CONFIG>" --target nova_open_pad_demo)
+        set_tests_properties(open_demo_build PROPERTIES FIXTURES_SETUP built_open_demo TIMEOUT 60)
+        add_test(NAME open_demo_controls COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestOpenDemoControls.cjs"
+            "$<TARGET_FILE:nova>" "${demo_elf}")
+        set_tests_properties(open_demo_controls PROPERTIES FIXTURES_REQUIRED built_open_demo TIMEOUT 30)
         add_test(NAME compiled_rsx_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
             "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
         add_test(NAME compiled_pad_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"

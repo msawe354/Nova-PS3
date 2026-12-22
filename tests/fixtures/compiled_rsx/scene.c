@@ -10,9 +10,13 @@ extern const u32 flip_descriptor[];
 #ifdef NOVA_TEST_PAD_SCENE
 extern u32 pad_init(u32),pad_data(u32,u32*),pad_end(void);
 #endif
-#ifdef NOVA_TEST_PACED
+#if defined(NOVA_TEST_PACED) || defined(NOVA_OPEN_DEMO)
 extern u32 wait_for_vblank_poll(void);
+#ifdef NOVA_OPEN_DEMO
+enum { game_steps=600, displays=2, flip_mode=2 }; // about 20 seconds, or Start
+#else
 enum { game_steps=180, displays=2, flip_mode=2 };
+#endif
 #else
 enum { game_steps=3, displays=1, flip_mode=1 };
 #endif
@@ -57,9 +61,19 @@ unsigned nova_scene(unsigned seed) {
 #endif
     for(u32 frame=0;frame<game_steps;frame++) {
 #ifdef NOVA_TEST_PAD_SCENE
-        if(pad_data(0,pad)) return 12;
-        if(pad[0]==8) buttons=pad[2]>>16;
-        else if(pad[0]!=0) return 13;
+        const u32 status=pad_data(0,pad);
+#ifdef NOVA_OPEN_DEMO
+        if(status==0x80121107u) buttons=0; // No device yet; stay visible, poll again.
+        else
+#endif
+        {
+            if(status) return 12;
+            if(pad[0]==8) buttons=pad[2]>>16;
+            else if(pad[0]!=0) return 13;
+        }
+#ifdef NOVA_OPEN_DEMO
+        if(buttons&8) return pad_end()?14:42;
+#endif
         const u32 horizontal=buttons&0xa0;
         if(horizontal==0x80 && slot>0) slot--;
         if(horizontal==0x20 && slot<2) slot++;
@@ -84,7 +98,7 @@ unsigned nova_scene(unsigned seed) {
             ONE(0xe920,0); // No intervening draw on the repeat flip.
             control[0]=end*4;
             for(u32 spin=0;flip_count!=frame*displays+repeat+1;spin++) {
-#ifdef NOVA_TEST_PACED
+#if defined(NOVA_TEST_PACED) || defined(NOVA_OPEN_DEMO)
                 if(spin>750 || wait_for_vblank_poll()) return 15;
 #else
                 if(spin>50000) return 15;
@@ -108,7 +122,7 @@ unsigned nova_scene(unsigned seed) {
                     }
                     previous=probe;
                 }
-#elif defined(NOVA_TEST_PAD_SCENE)
+#elif defined(NOVA_TEST_PAD_SCENE) && !defined(NOVA_OPEN_DEMO)
                 // Encode the position observed in guest video memory, not the input.
                 if(pixel!=bg) observed_path=observed_path*3+probe;
 #endif
@@ -119,6 +133,8 @@ unsigned nova_scene(unsigned seed) {
     if(pad_end()) return 14;
 #ifdef NOVA_TEST_PACED
     return changes==game_steps-1 ? 42 : 76;
+#elif defined(NOVA_OPEN_DEMO)
+    return 42;
 #else
     return 100+observed_path;
 #endif

@@ -11,7 +11,7 @@ publication checks](PROVENANCE.md) for limitations.
 The launcher only starts the local NOVA core and
 the NOVA Vulkan diagnostic.
 
-[Архитектура и тесты](docs/architecture/overview.md) · [От диска до кадра](docs/architecture/boot_sequence.md) · [План реализации](ROADMAP.md)
+[Архитектура и тесты](docs/architecture/overview.md) · [От диска до кадра](docs/architecture/boot_sequence.md) · [План реализации](ROADMAP.md) · [Открытое демо с управлением](docs/architecture/open_demo.md)
 
 ## Сборка для Windows x64
 
