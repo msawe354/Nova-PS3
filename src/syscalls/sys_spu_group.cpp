@@ -127,6 +127,17 @@ uint32_t Lv2::spu_group_call(Ppu& p) {
     case 175:
         if(g.state!=State::suspended)return bad_state;
         g.state=State::running;s->active=true;return 0;
+    case 177:
+        if(g.state!=State::running && g.state!=State::suspended)return bad_state;
+        // External termination is a different join cause from an SPU's
+        // thread/group exit. Do not invent individual mailbox exit values.
+        for(auto& t:g.threads) {
+            t->worker.running=false;
+            t->worker.spu.stopped=true;
+        }
+        g.state=State::ended;g.cause=4;g.status=U(r[4]);
+        if(g.joiner)p.threads.reschedule=true;
+        return 0;
     case 178:
         if(g.joiner)return busy;
         if(g.state!=State::running && g.state!=State::suspended && g.state!=State::ended)return bad_state;

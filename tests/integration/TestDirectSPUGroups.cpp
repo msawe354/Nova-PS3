@@ -73,10 +73,11 @@ void imported_images(Driver& d) {
         d.val(table+40,16);d.val(table+44,0);
     }
 }
-enum class Scenario { threads, group_exit, imported, yielding, replace, suspend };
+enum class Scenario { threads, group_exit, imported, yielding, replace, suspend, terminate };
 void make(Scenario mode,const char* file){
     const bool group_exit=mode==Scenario::group_exit,imported=mode==Scenario::imported,
                yield=mode==Scenario::yielding,replace=mode==Scenario::replace,suspend=mode==Scenario::suspend;
+    const bool terminate=mode==Scenario::terminate;
     constexpr U observed_resume=0x2640;
     Driver d;word(d.data,0,0x7f454c46);word(d.data,4,0x02020100);
     word(d.data,16,0x00020015);word(d.data,20,1);word(d.data,28,entry);
@@ -99,7 +100,7 @@ void make(Scenario mode,const char* file){
     if(yield)b.emit(0x100);
     b.li(19,2048);b.emit((0x1cu<<24)|(1023u<<14)|(19u<<7)|19);
     b.emit((0x108u<<21)|(0xffffu<<7)|19);
-    if(suspend){
+    if(suspend || terminate){
         // A visible DMA marker lets the guest prove the delayed producer
         // did not execute while suspended, independently of PPU join status.
         b.li(24,0xa000);b.li(25,42);b.emit((0x24u<<24)|(24u<<7)|25);
@@ -127,7 +128,7 @@ void make(Scenario mode,const char* file){
         d.li(3,ids+4*i);d.lw(4,group);d.li(5,i);d.li(6,imgs+16*i);d.li(7,ta);d.li(8,args);
         d.sc(172);d.ok();
     }
-    for(U attempt=0;attempt<2;attempt++){
+    for(U attempt=0;attempt<(terminate?3u:2u);attempt++){
     if(replace){
         for(U i=0;i<8;i++){d.li(9,1+16*attempt+i);d.sw(9,newargs+4*i);}
         d.lw(3,ids);d.li(4,newargs);d.sc(166);d.ok();
@@ -136,8 +137,18 @@ void make(Scenario mode,const char* file){
         d.lw(3,ids);d.li(4,0x2ff0);d.sc(166);d.err(0x8001000d);
         d.li(9,0);d.sw(9,newargs+4);
     }
-    if(suspend){d.li(9,77);d.sw(9,observed_resume);}
+    if(suspend || terminate){d.li(9,77);d.sw(9,observed_resume);}
     d.lw(3,group);d.sc(173);d.ok();
+    if(terminate && attempt<2){
+        if(attempt){d.lw(3,group);d.sc(174);d.ok();}
+        d.lw(3,group);d.li(4,99+attempt);d.sc(177);d.ok();
+        d.lw(3,group);d.li(4,cause);d.li(5,status);d.sc(178);d.ok();
+        d.val(cause,4);d.val(status,99+attempt);d.val(observed_resume,77);
+        for(U i=0;i<2;i++){
+            d.lw(3,ids+4*i);d.li(4,out);d.sc(165);d.err(0x8001000f);
+        }
+        continue;
+    }
     if(suspend){
         d.lw(3,group);d.sc(174);d.ok();
         d.lw(3,group);d.sc(171);d.err(0x8001000a);
@@ -152,7 +163,7 @@ void make(Scenario mode,const char* file){
     d.lw(3,group);d.li(4,cause);d.li(5,status);d.sc(178);d.ok();
     d.val(cause,group_exit?1:2);d.val(status,group_exit?42:0);
     if(!group_exit)for(U i=0;i<2;i++){d.lw(3,ids+4*i);d.li(4,out+4*i);d.sc(165);d.ok();d.val(out+4*i,i?7:replace?39+16*attempt:42);}
-    if(suspend)d.val(observed_resume,42);
+    if(suspend || terminate)d.val(observed_resume,42);
     if(replace)for(U i=0;i<4;i++){
         d.val(observed+16*i,1+16*attempt+2*i);d.val(observed+16*i+4,2+16*attempt+2*i);
         d.val(observed+16*i+8,0);d.val(observed+16*i+12,0);
@@ -177,5 +188,6 @@ int main()try{
     make(Scenario::yielding,"direct-spu-yield.elf");
     make(Scenario::replace,"direct-spu-replace-args.elf");
     make(Scenario::suspend,"direct-spu-suspend.elf");
+    make(Scenario::terminate,"direct-spu-terminate.elf");
 }
 catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

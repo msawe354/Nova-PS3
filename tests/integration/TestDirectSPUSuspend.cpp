@@ -2,7 +2,9 @@
 #include "scheduler/guest/SpursScheduler.hpp"
 #include <iostream>
 
-int main(){
+int main(int argc,char** argv){
+    const bool terminate=argc==2 && std::string_view(argv[1])=="--terminate";
+    if(argc>1 && !terminate)return 9;
     nova::Ppu p(65536);nova::Lv2 lv2;
     auto& s=*(p.sysutil.scheduler=std::make_shared<nova::SpursScheduler>());
     using S=nova::SpursScheduler::DirectGroup::State;
@@ -26,6 +28,14 @@ int main(){
     s.tick(&p,32);
     if(a.threads.front()->worker.spu.pc || a.threads.front()->exit_status || s.active ||
        b.state!=S::ended || b.threads.front()->exit_status!=11 || p.load(0x100)!=99)return 4;
+    if(terminate){
+        if(call(177,11,0x87654321) || !p.threads.reschedule || a.state!=S::ended)return 7;
+        p.threads.schedule(p);
+        if(p.id!=1 || a.state!=S::joined || a.threads.front()->exit_status ||
+           p.load(0x100)!=4 || p.load(0x104)!=0x87654321 || b.threads.front()->exit_status!=11)return 8;
+        std::cout<<"external termination delivered cause=4 and the caller's status to the waiting PPU\n";
+        return 0;
+    }
     if(call(171,11)!=0x8001000a || call(175,11) || !s.active || call(175,11)==0)return 5;
     s.tick(&p,32);p.threads.schedule(p);
     if(p.id!=1 || a.state!=S::joined || a.threads.front()->exit_status!=42 ||

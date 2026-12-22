@@ -125,3 +125,19 @@ with the group suspended, observes that the delayed producer has not written
 its DMA marker, resumes the group, and then verifies both SPU exit results and
 the marker. A second start repeats the test. A separate handoff test has
 a second PPU resume a joined-on group after a different group finished.
+
+### External group termination
+
+PPU syscall 177 can end a running or suspended ordinary group.
+Its join reports the documented `SPU_THREAD_GROUP_JOIN_TERMINATED`
+(cause 4) with the caller's 32-bit status, not the SPU-originated group-exit
+or all-threads-exited causes. A PPU already waiting is made runnable. No
+individual exit status is fabricated for a worker interrupted before its
+own thread-exit instruction. See [PSL1GHT's join causes and group control
+API](https://github.com/ps3dev/PSL1GHT/blob/57d5fc47aede/ppu/include/sys/spu.h).
+
+The open `direct_spu_terminate_jit0/1` program terminates the group once
+while running and once while suspended, checks that its DMA producer has not
+run to completion, and performs a normal third start and join. The handoff
+test terminates a suspended group from a different PPU and verifies that the
+joiner receives the entire status word without disturbing the neighboring group.
