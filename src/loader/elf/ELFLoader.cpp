@@ -1,5 +1,6 @@
 #include "loader/elf/ELFLoader.hpp"
 #include "loader/elf/PSL1GHTImports.hpp"
+#include "cpu/ppu/PPUTls.hpp"
 
 namespace nova {
 Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) {
@@ -107,6 +108,28 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
             psl1ght=true;
         }
     }
+    if(psl1ght) {
+        bool seen_tls=false;
+        for(U i=0;i<count;++i) {
+            const U h=table+56*i;
+            if(field(h,4)!=7) continue;
+            const U pos=field(h+8,8),va=cpu.tls.source,len=cpu.tls.initialized,mem=cpu.tls.size;
+            const U align=std::max<U>(1,field(h+48,8));
+            if(seen_tls || field(h+4,4)!=4 || !std::has_single_bit(align) || align>1048576 || mem>cpu.memory.size() ||
+               va>=mapper || mem>mapper-va || pos>image.size() || len>image.size()-pos)
+                throw std::runtime_error("invalid PSL1GHT PT_TLS layout");
+            // Supported static templates start naturally aligned. Reject
+            // nonzero first-byte offsets rather than misalign local-exec data.
+            if(va%align || (len && pos%align)) throw std::runtime_error("unsupported PT_TLS alignment");
+            if(len) {
+                const auto* src=file_segment(va,len);
+                if(!src || !(src->rights&4) || pos!=src->pos+(va-src->addr))
+                    throw std::runtime_error("PT_TLS initializer outside file-backed readable segment");
+            }
+            cpu.tls.alignment=align;
+            seen_tls=true;
+        }
+    }
     if(descriptor) {
         pc=cpu.load(start);
         cpu.gpr[2]=cpu.load(start+4);
@@ -131,6 +154,7 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
         cpu.gpr[8]=cpu.tls.source;
         cpu.gpr[9]=cpu.tls.initialized;
         cpu.gpr[10]=cpu.tls.size;
+        if(psl1ght && cpu.tls.size) setup_static_tls(cpu);
     }
     if(pc%4 || std::none_of(code.begin(),code.end(),[&](auto range) {
         return pc>=range.first && pc<range.second && range.second-pc>=4;

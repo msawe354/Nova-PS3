@@ -1,4 +1,5 @@
 #include "hle/HLEModule.hpp"
+#include "cpu/ppu/PPUTls.hpp"
 #include <algorithm>
 #include <chrono>
 namespace nova {
@@ -105,21 +106,27 @@ HostCall resolve_user(uint32_t nid) {
     default: return mapper_function(nid);
     }
 }
-void initialize_tls(Ppu& cpu) {
+void setup_static_tls(Ppu& cpu) {
     auto& tls=cpu.tls;
     if(!tls.thread_pointer) {
-        if(tls.size>cpu.memory.size() || tls.initialized>tls.size)
-            throw std::runtime_error("invalid TLS size");
-        if(tls.initialized) cpu.pages.require(tls.source,tls.initialized,MemoryManager::Read);
-        uint64_t bytes=(std::max<uint64_t>(tls.size,0x7000)+0x100+65535)&~65535ULL;
-        auto base=cpu.pages.allocate(bytes,65536);
+        if(tls.size>cpu.memory.size() || tls.initialized>tls.size ||
+           !std::has_single_bit(tls.alignment) || tls.alignment>1048576)
+            throw std::runtime_error("invalid static TLS layout");
+        const auto source=tls.initialized?cpu.backing(tls.source,tls.initialized,MemoryManager::Read):0;
+        const auto prefix=tls_block_offset(tls.alignment);
+        const uint64_t granule=tls.alignment<=65536?65536:1048576;
+        const uint64_t bytes=(std::max<uint64_t>(tls.size,ppu_tp_bias)+prefix+granule-1)&~(granule-1);
+        const auto base=cpu.pages.allocate(bytes,granule);
         if(!base) throw std::runtime_error("no memory for TLS");
         auto area=cpu.memory.data()+base;
         std::fill_n(area,bytes,0);
-        if(tls.initialized) std::copy_n(cpu.memory.data()+tls.source,tls.initialized,area+0x100);
-        tls.thread_pointer=base+0x7100;
+        if(tls.initialized) std::copy_n(cpu.memory.data()+source,tls.initialized,area+prefix);
+        tls.thread_pointer=base+prefix+ppu_tp_bias;
     }
     cpu.gpr[13]=tls.thread_pointer;
+}
+void initialize_tls(Ppu& cpu) {
+    setup_static_tls(cpu);
     cpu.gpr[3]=0;
 }
 }

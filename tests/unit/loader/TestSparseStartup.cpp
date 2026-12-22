@@ -64,8 +64,36 @@ void verify_mapper_flags(unsigned flags,uint32_t dst,uint32_t expected) {
     }
 }
 
+void verify_initial_tls() {
+    const unsigned h=head+5*56;
+    auto t=fixture();
+    // Reuse an empty program-header slot for a static TLS template. Its
+    // initialized part is backed by a real read-only high ELF segment.
+    t.store(h,7); t.store(h+4,4); t.store(h+12,0x400); t.store(h+20,data);
+    t.store(h+36,4); t.store(h+44,32); t.store(h+52,1024);
+    // lwz r3,-0x7000(r13); guest process_exit(r3)
+    t.store(text,0x806d9000);
+    auto cpu=load_elf(t.memory);
+    require(cpu.gpr[13]!=0 && cpu.gpr[3]==1,"initial TLS / argc");
+    auto block=cpu.gpr[13]-0x7000;
+    require(block%1024==0 && cpu.load(block)==low && cpu.load(block+4)==0 &&
+            cpu.load(block+28)==0,"aligned TLS image and zero-fill");
+    cpu.store(block,42); require(cpu.load(data)==low,"TLS is private, not template");
+    require(execute(cpu,3)==42,"ELF guest TLS-relative load");
+    // An all-zero template need not be present in a LOAD (e.g. .tbss).
+    t.store(h+12,0x600); t.store(h+20,data+0x4000); t.store(h+36,0); t.store(h+52,8);
+    auto zero=load_elf(t.memory);
+    require(zero.load(zero.gpr[13]-0x7000)==0 && execute(zero,3)==0,".tbss-only TLS");
+    auto bad=[&](unsigned off,unsigned value) {
+        auto copy=t; copy.store(off,value); denied([&]{load_elf(copy.memory);});
+    };
+    bad(h+36,4); bad(h+4,6); bad(h+44,65*1024*1024); bad(h+52,24); bad(h+12,0x700);
+    bad(head+6*56,7);
+}
+
 }
 int main() try {
+    verify_initial_tls();
     verify_mapper_flags(0x40f,data+0x80,0);
     verify_mapper_flags(0x20f,data+0x80,0);
     verify_mapper_flags(0x400,data+0x80,0);

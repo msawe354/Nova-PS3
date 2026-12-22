@@ -65,3 +65,30 @@ existing HLE string operation through an inferred import and rejects malformed
 ranges, record counts and targets. Windows has not been tested for this change.
 
 Release regression: 83/83 CTest passed on Linux x86-64 with Mesa lavapipe and FFmpeg.
+
+## Static TLS for the first PPU
+
+The default user thread may reference thread-local data before any HLE TLS
+call. With the original ELF, after a working spinlock initialization the
+guest's newlib __getreent loads through r13 minus 0x7000; an unset r13
+caused an unmapped read. A TLS template is not a stack address or an ordinary
+data segment alias. The loader now sets up a private, aligned block from
+the declared file-backed initialization image, zeros the remaining bytes,
+and initializes r13 without replacing startup arguments. A pure .tbss template
+has no file bytes to map. Malformed sizes, offsets, bounds, permissions and
+unsupported alignment are rejected. Only naturally aligned static templates
+up to 1 MiB alignment are supported; this is not dynamic TLS or a DTV.
+
+References: [ELF gABI §7.7](https://gabi.xinuos.com/elf/07-pheader.html#thread-local-storage),
+[PowerPC64 TLS ABI note](https://sourceware.org/legacy-ml/libc-alpha/2003-02/msg00211.html),
+and the [PSL1GHT startup code](https://github.com/ps3dev/PSL1GHT/blob/57d5fc4/ppu/crt/crt0.S).
+The open regression reads initialized and zero-fill data via r13 in guest
+code and verifies that the read-only original image is not the thread's storage.
+
+With published loader and 330 reservation handling combined locally with the
+spinlock implementation on integration base 3ded777, the unchanged ClassiCube
+ELF advanced beyond __getreent in both interpreter and JIT. Guest code
+initialized/locked lightweight mutexes, requested a 1 MiB RAM object, and
+reached syscall 337 (sysMMapperSearchAndMap) at PC 0xf5858. This combined run
+did not render a game frame; the loader/TLS branch in isolation does not
+include the separately developed spinlock implementation.

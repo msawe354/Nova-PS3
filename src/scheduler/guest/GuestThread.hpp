@@ -16,7 +16,7 @@ struct ThreadState {
     std::array<double,32> fpr{};
     std::array<std::array<uint8_t,16>,32> vr{};
     Address pc{}, lr{}, ctr{};
-    struct { Address source{},initialized{},size{},thread_pointer{}; } tls;
+    struct { Address source{},initialized{},size{},thread_pointer{},alignment{1}; } tls;
     Word cr{};
 
     bool summary_overflow{},overflow{},carry{};

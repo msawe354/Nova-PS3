@@ -1,3 +1,4 @@
+#include "cpu/ppu/PPUTls.hpp"
 #include "cpu/ppu/PPU.hpp"
 #include "audio/AudioTiming.hpp"
 #include "scheduler/guest/SpursScheduler.hpp"
@@ -44,7 +45,6 @@ void sleep_to_guest_deadline(uint64_t wake,uint64_t now) {
     std::this_thread::sleep_for(std::chrono::microseconds(wake-now));
 }
 }
-void initialize_tls(Ppu&);
 void GuestScheduler::create(Ppu& p) {
     auto& r=p.gpr;
     auto out=r[3],descriptor=r[4],arg=r[5],priority=r[6],size=r[7],flags=r[8];
@@ -71,7 +71,7 @@ void GuestScheduler::create(Ppu& p) {
     auto saved=p.tls;
     auto old13=r[13];
     p.tls=child.tls;
-    try {initialize_tls(p);}
+    try {setup_static_tls(p);}
     catch(...) {p.tls=saved;p.pages.release(child.stack);throw;}
     child.tls=p.tls;
     child.gpr[13]=r[13];
@@ -84,7 +84,7 @@ void GuestScheduler::finish(Ppu& p) {
     p.ended=true;
     p.exit_code=p.gpr[3];
     if(p.stack) p.pages.release(p.stack);
-    if(p.tls.thread_pointer) p.pages.release(p.tls.thread_pointer-0x7100);
+    if(p.tls.thread_pointer) p.pages.release(p.tls.thread_pointer-ppu_tp_bias-tls_block_offset(p.tls.alignment));
     reschedule=true;
 }
 void GuestScheduler::join(Ppu& p) {
