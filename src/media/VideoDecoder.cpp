@@ -1,4 +1,4 @@
-#include "media/Mpeg2Decoder.hpp"
+#include "media/VideoDecoder.hpp"
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/error.h>
@@ -65,17 +65,23 @@ Yuv420Picture copy_picture(const AVFrame& frame) {
 }
 }
 
-struct Mpeg2Decoder::Impl {
+struct VideoDecoder::Impl {
     AvPtr<AVCodecContext, avcodec_free_context> ctx;
     AvPtr<AVFrame, av_frame_free> frame{av_frame_alloc()};
     AvPtr<AVPacket, av_packet_free> packet{av_packet_alloc()};
     Output output;
     bool closed{};
 
-    explicit Impl(Output sink) : output(std::move(sink)) {
+    explicit Impl(VideoCodec format, Output sink) : output(std::move(sink)) {
         if(!output) throw std::invalid_argument("missing MPEG picture sink");
-        const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_MPEG2VIDEO);
-        if(!codec) throw std::runtime_error("FFmpeg MPEG-2 decoder unavailable");
+        AVCodecID id;
+        switch(format) {
+        case VideoCodec::Mpeg2: id = AV_CODEC_ID_MPEG2VIDEO; break;
+        case VideoCodec::AvcAnnexB: id = AV_CODEC_ID_H264; break;
+        default: throw std::invalid_argument("unsupported host video codec");
+        }
+        const AVCodec* codec = avcodec_find_decoder(id);
+        if(!codec) throw std::runtime_error("FFmpeg decoder unavailable for selected video codec");
         ctx.reset(avcodec_alloc_context3(codec));
         if(!ctx || !frame || !packet) throw std::bad_alloc();
         ctx->pkt_timebase = {1, 90000};
@@ -85,33 +91,33 @@ struct Mpeg2Decoder::Impl {
         ctx->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
 #endif
         ctx->err_recognition = AV_EF_EXPLODE;
-        check(avcodec_open2(ctx.get(), codec, nullptr), "open MPEG-2 decoder");
+        check(avcodec_open2(ctx.get(), codec, nullptr), "open video decoder");
     }
     void receive(bool draining) {
         while(true) {
             int rc = avcodec_receive_frame(ctx.get(), frame.get());
             if((!draining && rc == AVERROR(EAGAIN)) || (draining && rc == AVERROR_EOF)) return;
-            check(rc, "receive MPEG-2 picture");
+            check(rc, "receive video picture");
             auto picture = copy_picture(*frame);
             av_frame_unref(frame.get());
             output(std::move(picture));
         }
     }
 };
-Mpeg2Decoder::Mpeg2Decoder(Output output) : impl_(std::make_unique<Impl>(std::move(output))) {}
-Mpeg2Decoder::~Mpeg2Decoder() = default;
-bool Mpeg2Decoder::supports_user_data() noexcept {
+VideoDecoder::VideoDecoder(VideoCodec codec, Output output) : impl_(std::make_unique<Impl>(codec,std::move(output))) {}
+VideoDecoder::~VideoDecoder() = default;
+bool VideoDecoder::supports_user_data() noexcept {
 #ifdef AV_CODEC_FLAG_COPY_OPAQUE
     return true;
 #else
     return false;
 #endif
 }
-void Mpeg2Decoder::push(const Mpeg2AccessUnit& unit, std::optional<uint64_t> user_data) {
+void VideoDecoder::push(const VideoAccessUnit& unit, std::optional<uint64_t> user_data) {
     auto& d = *impl_;
-    if(d.closed) throw std::logic_error("closed MPEG-2 sequence");
+    if(d.closed) throw std::logic_error("closed video sequence");
     if(unit.bytes.empty() || unit.bytes.size() > max_packet)
-        throw std::invalid_argument("invalid MPEG-2 access-unit size");
+        throw std::invalid_argument("invalid video access-unit size");
     const auto pts = stamp(unit.pts), dts = stamp(unit.dts);
     // av_new_packet provides the mandatory zero padding after the coded data.
     check(av_new_packet(d.packet.get(), static_cast<int>(unit.bytes.size())), "allocate MPEG packet");
@@ -131,14 +137,14 @@ void Mpeg2Decoder::push(const Mpeg2AccessUnit& unit, std::optional<uint64_t> use
     }
     int sent = avcodec_send_packet(d.ctx.get(), d.packet.get());
     av_packet_unref(d.packet.get());
-    check(sent, "submit MPEG-2 access unit");
+    check(sent, "submit video access unit");
     d.receive(false); // Fully consume available output before the next send.
 }
-void Mpeg2Decoder::finish() {
+void VideoDecoder::finish() {
     auto& d = *impl_;
-    if(d.closed) throw std::logic_error("closed MPEG-2 sequence");
+    if(d.closed) throw std::logic_error("closed video sequence");
     d.closed = true;
-    check(avcodec_send_packet(d.ctx.get(), nullptr), "end MPEG-2 sequence");
+    check(avcodec_send_packet(d.ctx.get(), nullptr), "end video sequence");
     d.receive(true);
 }
 }

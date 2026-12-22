@@ -194,3 +194,16 @@ if(NOVA_SDL_AUDIO)
     set_tests_properties(sdl_audio_elf_playback PROPERTIES FIXTURES_REQUIRED open_audio_guest TIMEOUT 10)
     set_tests_properties(sdl_audio_guest_pcm sdl_audio_queue_cap sdl_audio_unavailable PROPERTIES TIMEOUT 10)
 endif()
+
+option(NOVA_AVC_REFERENCE_TEST "Generate an AVC B-picture fixture with external FFmpeg/libx264" OFF)
+if(NOVA_AVC_REFERENCE_TEST)
+    if(NOT NOVA_MPEG2_DECODE OR NOT NOVA_FFMPEG_TESTS)
+        message(FATAL_ERROR "NOVA_AVC_REFERENCE_TEST requires NOVA_MPEG2_DECODE and NOVA_FFMPEG_TESTS")
+    endif()
+    add_executable(avc_guest_decode_tests integration/TestAvcGuestDecode.cpp)
+    target_link_libraries(avc_guest_decode_tests PRIVATE nova_mpeg2_decode nova_core)
+    add_test(NAME avc_guest_reference COMMAND "${CMAKE_COMMAND}"
+        "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}" "-DCHECK=$<TARGET_FILE:avc_guest_decode_tests>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestAvcReference.cmake")
+    set_tests_properties(avc_guest_reference PROPERTIES TIMEOUT 30)
+endif()

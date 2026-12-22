@@ -519,7 +519,7 @@ Abort pairs the events without delivering a reply. This observed NOVA
 ordering is not an independent comparison with PS3 hardware.
 
 ### Optional host MPEG-2 picture decoder
-The separately enabled host adapter uses the public
+The separately enabled host MPEG-2/AVC picture adapter uses the public
 [FFmpeg send/receive API](https://ffmpeg.org/doxygen/7.1/group__lavc__encdec.html)
 through locally installed libavcodec/libavutil. Packed ARGB/RGBA use the
 [libswscale color conversion API](https://ffmpeg.org/doxygen/7.1/group__libsws.html).

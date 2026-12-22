@@ -66,3 +66,21 @@ alternate across 25 moving images. All scanout bytes must match the direct
 container reference, including the supplied alpha. The test preconfigures the
 display context; it does not boot a guest movie player, benchmark game FPS, or
 open a physical window. These are CPU-produced pictures, not RSX triangle draws.
+
+## H.264/AVC access units
+
+The same opt-in host library also accepts complete AVC picture access units
+through `VideoDecoder(VideoCodec::AvcAnnexB, sink)`. The tested subset is
+8-bit YUV420p Main profile, with SPS/PPS in-band, in Annex B format.
+It uses the H.264 decoder in the installed libavcodec, not a test subprocess.
+This is **not** an AVC elementary stream splitter, avcC/MP4/PAMF demuxer or
+a complete guest API. The MPEG-2 program-stream tool still selects MPEG-2.
+
+For the independent reference, enable `-DNOVA_AVC_REFERENCE_TEST=ON` with the
+two video options above, build `avc_guest_decode_tests`, and run
+`ctest -R avc_guest_reference`. A locally installed external FFmpeg with
+libx264 generates an 18-picture 128×72 Main-profile sequence with B pictures.
+FFprobe supplies AU boundaries in decoding order and byte offsets in display
+order. Nova reads those AU bytes from guest RAM and writes the decoded YUV
+back to it; every sample is compared against a separate reference decode.
+Neither an encoder nor any media assets are shipped or used by the backend.
