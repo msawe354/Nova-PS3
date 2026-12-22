@@ -12,7 +12,7 @@
 namespace {
 constexpr uint32_t header_nid=0xca8181c1,extents_nid=0x44f5c9e3,header2_nid=0x90fc9a59,filter_nid=0x01067e22;
 constexpr uint32_t init_nid=0xb8436ee5,count_nid=0x37f723f7,index_nid=0x041cc708,
-    select_nid=0x461534b4,type_nid=0x9ab20793;
+    select_nid=0x461534b4,type_nid=0x9ab20793,info_nid=0x67fd273b,reader_filter_nid=0x71df326a;
 constexpr unsigned video_filter=0x760,audio_filter=0x770;
 void check(bool ok,const char* what) {if(!ok) throw std::runtime_error(what);}
 void direct() {
@@ -100,6 +100,29 @@ void reader_checks() {
     check(!call(select_nid,copy,1) && call(index_nid,copy)==1 && !call(index_nid,reader),
           "copied guest readers shared mutable state");
     check(!call(type_nid,copy,type,ch) && p.memory[type]==1 && p.memory[ch]==7,"wrong MPEG-2 selection");
+    constexpr unsigned fmt=0xa20;
+    std::fill_n(p.memory.begin()+fmt,40,0xa5);
+    check(!call(info_nid,reader,fmt,40) && p.load(fmt)==1 && p.load(fmt+4)==0x02a50001 &&
+          p.memory[fmt+8]==0xa5,"LPCM guest enums, ABI padding or output extent");
+    check(!call(reader_filter_nid,reader,fmt) && p.load(fmt)==0xbd && p.load(fmt+4)==0x4a &&
+          !p.load(fmt+8) && !p.load(fmt+12),"selected LPCM filter ID");
+    const auto no_write=p.memory;
+    check(call(info_nid,reader,fmt,7)==0x80610503 && p.memory==no_write &&
+          call(info_nid,copy,p.memory.size()-7,24)==0x80610503 && p.memory==no_write,
+          "undersized output wrote a partial record");
+    // An independent feature-rich descriptor checks extended SAR, crop units,
+    // color signaling, CABAC/deblocking fields and the rate enum as guest bytes.
+    p.memory[h+0xb8]=0x1b;
+    const std::array<uint8_t,26> header{100,40,0xc5,255,0,4,0,3,0,10,0,9,0,2,0,3,0,4,0,5,0xb0,1,13,1,0xd2,9};
+    std::copy(header.begin(),header.end(),p.memory.begin()+h+0xc8);
+    const std::array<uint8_t,32> avc_info{100,40,1,1,4,255,0,4,0,3,0,160,0,144,0,2,0,3,0,4,0,5,5,1,1,13,1,1,1,1,2,9};
+    check(!call(info_nid,copy,fmt,32) && std::equal(avc_info.begin(),avc_info.end(),p.memory.begin()+fmt),
+          "AVC ABI fields differ");
+    p.memory[h+0xb8]=2;p.memory[h+0xc8]=0x48;
+    std::fill_n(p.memory.begin()+fmt,40,0xa5);
+    const std::array<uint8_t,24> m2v_info{1,1,1,5,255,0xa5,0,4,0,3,0,160,0,144,0,2,0,3,5,1,1,13,1,0xa5};
+    check(!call(info_nid,copy,fmt,24) && std::equal(m2v_info.begin(),m2v_info.end(),p.memory.begin()+fmt) &&
+          p.memory[fmt+24]==0xa5,"MPEG-2 ABI fields or padding differ");
     const auto before=p.memory;
     check(call(select_nid,copy,2)==0x80610503 && p.memory==before,"invalid selection changed reader");
     check(call(type_nid,reader,type,UINT32_MAX)==0x80610503 && p.memory==before,"wrong partial result");
@@ -117,9 +140,9 @@ void reader_checks() {
 // Emit an original small PPU ELF. Its import table is consumed by the normal
 // ELF loader. In mounted mode, the guest itself reads the header and first
 // pack word, then closes its descriptor. The host does not fill those buffers.
-void fixture(const char* filename,const char* own_pam,bool mounted=false) {
+void fixture(const char* filename,const char* own_pam,bool mounted=false,bool external=false) {
     constexpr unsigned entry=0x800,fail=0x1200,proc=0x400,imports=0x440,name=0x4a0,
-        nids=0x180,stubs=0x1b0,code=0x1e0,prefix=0x1600,reader=0x1800,type=0x790,ch=0x791,out=0x580,sysmod=0x650,
+        nids=0x180,stubs=0x1b0,code=0x1e0,prefix=0x1600,reader=0x1800,fmt=0x1900,direct_filter=0x1940,type=0x790,ch=0x791,out=0x580,sysmod=0x650,
         path=0x700,fd=0x740,count=0x748,word=0x750,disk_size=0x758;
     nova::Ppu image(0x1a00);
     image.store(0,0x7f454c46);image.store(4,0x02020100);image.store(16,0x00020015);
@@ -128,11 +151,11 @@ void fixture(const char* filename,const char* own_pam,bool mounted=false) {
     image.store(100,image.memory.size());image.store(108,image.memory.size());
     image.store(120,0x60000002);image.store(140,proc);image.store(164,32);
     image.store(proc,32);image.store(proc+4,0x1b434cec);image.store(proc+24,imports);image.store(proc+28,imports+88);
-    image.store(imports,0x2c000001);image.store(imports+4,9);image.store(imports+16,name);
+    image.store(imports,0x2c000001);image.store(imports+4,11);image.store(imports+16,name);
     image.store(imports+20,nids);image.store(imports+24,stubs);
     std::memcpy(image.memory.data()+name,"cellPamf",9);
-    constexpr std::array<uint32_t,9> ids{header_nid,extents_nid,header2_nid,filter_nid,
-        init_nid,count_nid,index_nid,select_nid,type_nid};
+    constexpr std::array<uint32_t,11> ids{header_nid,extents_nid,header2_nid,filter_nid,
+        init_nid,count_nid,index_nid,select_nid,type_nid,info_nid,reader_filter_nid};
     for(unsigned i=0;i<ids.size();++i) {
         image.store(nids+4*i,ids[i]);image.store(stubs+4*i,code+4*i);image.store(code+4*i,0x4e800020);
     }
@@ -209,11 +232,22 @@ void fixture(const char* filename,const char* own_pam,bool mounted=false) {
     };
     filter_selected(video_filter);
     check_word(video_filter,0xe0);check_word(video_filter+8,own_pam?1:0);
+    imm(3,reader);imm(4,fmt);imm(5,32);bl(code+36);check_r3(0);
+    imm(3,reader);imm(4,direct_filter);bl(code+40);check_r3(0);check_word(direct_filter,0xe0);
+    if(external) {
+        check_word(fmt,0x4d1e0100);check_word(fmt+8,128); // Main@3.0, 128 coded samples wide
+        check_word(fmt+12,80u<<16);check_word(fmt+20,4u<<16); // 80 - 2*4 = 72 displayed rows
+    }
     if(own_pam) {
         imm(3,reader);imm(4,1);bl(code+28);check_r3(0);
         imm(3,reader);bl(code+24);check_r3(1);
         filter_selected(audio_filter);
         check_word(audio_filter,0xbd);check_word(audio_filter+4,0x40);
+        imm(3,reader);imm(4,fmt);imm(5,8);bl(code+36);check_r3(0);
+        check_word(fmt,1);emit(0x88600000|(fmt+4));check_r3(2);
+        emit(0xa0600000|(fmt+6));check_r3(1); // lhz bit-depth enum = 16-bit
+        imm(3,reader);imm(4,direct_filter);bl(code+40);check_r3(0);
+        check_word(direct_filter,0xbd);check_word(direct_filter+4,0x40);
     }
     module(2,0);module(0,0x80012003);
     auto quit=[&](uint32_t result){imm(3,result);imm(11,3);emit(0x44000002);};
@@ -229,7 +263,7 @@ void stream_from_disc(const char* own_clip,const std::filesystem::path& root,boo
     {std::ofstream out(game/"PARAM.SFO",std::ios::binary);
      out.write(reinterpret_cast<const char*>(info.data()),info.size());check(bool(out),"cannot write test SFO");}
     const auto elf=root/"open.elf";const auto file=elf.string();
-    fixture(file.c_str(),own_clip,true);
+    fixture(file.c_str(),own_clip,true,packets);
     std::ifstream in(elf,std::ios::binary);std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in),{}};
     check(!bytes.empty(),"missing generated ELF");
     nova::HybridModuleManager modules;auto cpu=nova::load_elf(bytes,&modules);
@@ -284,13 +318,43 @@ void minimal_disc() {
     stream_from_disc(input.c_str(),root/"mounted");
 }
 
+void formats(const char* path,const char* oracle,bool avc) {
+    std::ifstream in(path,std::ios::binary|std::ios::ate),ref(oracle);
+    const auto size=in.tellg();check(size>2048 && ref,"missing format oracle");in.seekg(0);
+    nova::Ppu p(65536);constexpr unsigned h=1024,reader=4096,out=8192;
+    in.read(reinterpret_cast<char*>(p.memory.data()+h),2048);check(bool(in),"short format header");
+    auto call=[&](unsigned nid,uint64_t a,uint64_t b,uint64_t c,uint64_t d=0){
+        p.gpr[3]=a;p.gpr[4]=b;p.gpr[5]=c;p.gpr[6]=d;nova::resolve_hle("cellPamf",nid)(p);return p.gpr[3];};
+    check(!call(init_nid,reader,h,uint64_t(size),2) && !call(info_nid,reader,out,32),"guest format query failed");
+    auto u16=[&](unsigned i){return (unsigned(p.memory[out+i])<<8)|p.memory[out+i+1];};
+    unsigned w=0,ht=0,level=0;bool main=false;
+    for(std::string line;std::getline(ref,line);) {
+        if(line.starts_with("width="))w=std::stoul(line.substr(6));
+        else if(line.starts_with("height="))ht=std::stoul(line.substr(7));
+        else if(line.starts_with("level="))level=std::stoul(line.substr(6));
+        else if(line=="profile=Main")main=true;
+    }
+    check(w && ht && main,"missing independent profile or dimensions");
+    if(avc) {
+        check(p.memory[out]==77 && p.memory[out+1]==level && p.memory[out+2]==1 &&
+              u16(10)-2*(u16(14)+u16(16))==w && u16(12)-2*(u16(18)+u16(20))==ht,
+              "guest AVC profile/level/cropped sample dimensions disagree with original ES");
+    } else {
+        check(p.memory[out]==1 && level==8 && u16(14)==w && u16(16)==ht &&
+              u16(10)==((w+15)/16)*16 && u16(12)==((ht+15)/16)*16,
+              "guest MPEG-2 profile/level/sample dimensions disagree with original ES");
+    }
+    std::cout<<"Guest format: "<<w<<"x"<<ht<<" Main, coded "<<u16(10)<<"x"<<u16(12)<<"\n";
+}
+
 }
 int main(int argc,char** argv) try {
     if(argc==1) {direct();reader_checks();}
     else if((argc==3 || argc==4) && std::string_view(argv[1])=="--fixture")
-        fixture(argv[2],argc==4?argv[3]:nullptr);
+        fixture(argv[2],argc==4?argv[3]:nullptr,false,argc==4);
     else if(argc==3 && std::string_view(argv[1])=="--mounted") stream_from_disc(argv[2],"pamf-open-external-disc",true);
     else if(argc==2 && std::string_view(argv[1])=="--mini") minimal_disc();
+    else if(argc==5 && std::string_view(argv[1])=="--format") formats(argv[2],argv[3],std::string_view(argv[4])=="avc");
     else return 2;
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

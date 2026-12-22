@@ -8,7 +8,7 @@ namespace nova::media {
 // One group with a single video and optional LPCM stream; table order is
 // preserved. Reading stops at the last track, before EP tables or padding.
 struct PamfDirectory {
-    struct Track { uint8_t type{},channel{}; }; // guest types: AVC=0, M2V=1, LPCM=3
+    struct Track { uint8_t type{},channel{}; std::array<uint8_t,32> info{}; }; // guest types: AVC=0, M2V=1, LPCM=3
     PamfExtent extent;
     uint32_t count{};
     std::array<Track,2> tracks{};

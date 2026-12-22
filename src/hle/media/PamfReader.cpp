@@ -1,6 +1,7 @@
 // Guest reader for open PAMF 0041, one group, AVC/M2V and optional stereo LPCM.
 // State is stored in the guest's 128-byte ABI object, never keyed by a host pointer.
 #include "hle/HLEModule.hpp"
+#include "hle/media/PamfReaderSupport.hpp"
 #include "media/PamfDirectory.hpp"
 #include "memory/GuestSpan.hpp"
 #include <array>
@@ -68,12 +69,65 @@ uint32_t select_index(Ppu& p) {
 }
 uint32_t type_channel(Ppu& p) {
     auto s=selected(p,p.gpr[3]);
-    const auto [type,ch]=s.dir.tracks[s.index];
+    const auto type=s.dir.tracks[s.index].type,ch=s.dir.tracks[s.index].channel;
     std::optional<W> a,b;
     if(p.gpr[4])a.emplace(p,p.gpr[4],1);
     if(p.gpr[5])b.emplace(p,p.gpr[5],1);
     if(a)write_guest(p,*a,std::span(&type,1));
     if(b)write_guest(p,*b,std::span(&ch,1));
+    return 0;
+}
+uint32_t reader_filter(Ppu& p) {
+    const auto s=selected(p,p.gpr[3]);
+    const auto& t=s.dir.tracks[s.index];
+    return write_pamf_filter(p,t.type,t.channel,p.gpr[4]);
+}
+uint32_t stream_info(Ppu& p) {
+    const auto s=selected(p,p.gpr[3]);
+    const auto& t=s.dir.tracks[s.index];
+    const auto& src=t.info;
+    const bool avc=t.type==0,lpcm=t.type==3;
+    const unsigned length=lpcm?8:avc?32:24;
+    if(uint32_t(p.gpr[5])<length)return invalid;
+    W target(p,p.gpr[4],length);
+    std::array<uint8_t,32> data{};
+    auto u16=[&](unsigned at,unsigned value){data[at]=uint8_t(value>>8);data[at+1]=uint8_t(value);};
+    if(lpcm) {
+        data[3]=src[3]&15; // PS3 enum value, not the number 48000
+        data[4]=src[2]&15;
+        u16(6,src[4]>>6); // bit-depth enum, not bits per word
+    } else {
+        const bool signal=src[2]&0x40;
+        const unsigned rate=src[2]&15;
+        if(avc) {
+            data[0]=src[0];data[1]=src[1];data[2]=(src[2]>>7);data[3]=signal;
+            data[4]=uint8_t(rate-1);data[5]=src[3];
+        } else {
+            data[0]=src[0]==0x48?1:src[0]==0x44?3:255;
+            data[1]=src[2]>>7;data[2]=signal;data[3]=uint8_t(rate);data[4]=src[3];
+        }
+        if(src[3]==255) std::copy_n(src.begin()+4,4,data.begin()+6); // extended SAR only
+        u16(10,src[9]*16u);u16(12,src[11]*16u);
+        std::copy_n(src.begin()+12,avc?8:4,data.begin()+14); // crop units or M2V sample dimensions
+        if(signal) {
+            const unsigned i=avc?22:18;
+            data[i]=src[20]>>5;data[i+1]=(src[20]>>4)&1;
+            std::copy_n(src.begin()+21,3,data.begin()+i+2);
+        }
+        if(avc) {
+            data[27]=src[24]>>7;data[28]=(src[24]>>6)&1;
+            data[29]=(src[24]>>4)&3;data[30]=src[24]&3;data[31]=src[25];
+        }
+    }
+    // Padding is not an ABI field; preserve it and all bytes beyond the object.
+    unsigned i=0;
+    target.write(p,[&](auto part) {
+        for(auto& b:part) {
+            if(avc || (i!=5 && (lpcm || i!=23))) b=data[i];
+            ++i;
+        }
+        return true;
+    });
     return 0;
 }
 template<uint32_t(*op)(Ppu&)> void checked(Ppu& p) {
@@ -84,6 +138,8 @@ template<uint32_t(*op)(Ppu&)> void checked(Ppu& p) {
 }
 HostCall pamf_reader_function(uint32_t nid) {
     switch(nid) {
+    case 0x67fd273b:return checked<stream_info>;
+    case 0x71df326a:return checked<reader_filter>;
     case 0xb8436ee5:return checked<init>;
     case 0x461534b4:return checked<select_index>;
     case 0x9ab20793:return checked<type_channel>;

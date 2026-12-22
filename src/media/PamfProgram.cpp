@@ -62,6 +62,7 @@ PamfDirectory read_pamf_directory(MpegProgramStream::Read& source,uint64_t known
         } else {
             throw PamfDirectoryError(0x80610508,"unsupported PAMF stream coding type");
         }
+        std::copy_n(t.begin()+16,32,result.tracks[i].info.begin());
     }
     if(!video) throw PamfDirectoryError(0x80610502,"missing PAMF video track");
     return result;
@@ -71,7 +72,7 @@ PamfProgram::PamfProgram(MpegProgramStream::Read read,uint64_t file_size):source
     const auto dir=read_pamf_directory(source_,file_size);
     offset_=dir.extent.offset;size_=dir.extent.bytes;
     for(unsigned i=0;i<dir.count;++i) {
-        const auto [type,ch]=dir.tracks[i];
+        const auto type=dir.tracks[i].type,ch=dir.tracks[i].channel;
         if(type==3) audio_=uint8_t(0x40|ch);
         else {id_=uint8_t(0xe0|ch);codec_=type==1?Codec::Mpeg2:Codec::Avc;}
     }

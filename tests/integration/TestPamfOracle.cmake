@@ -83,3 +83,15 @@ execute_process(COMMAND "${FFPROBE}" -v error -skip_initial_bytes 2048 -f mpeg -
     OUTPUT_FILE "${dir}/frame-clocks.txt" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CLOCKS}" --pamf "${dir}/av.pam" "${dir}/video-clocks.csv" "${dir}/frame-clocks.txt"
     COMMAND_ERROR_IS_FATAL ANY)
+
+foreach(codec IN ITEMS avc mpeg)
+    if(codec STREQUAL avc)
+        set(es "${dir}/avc/own.s00_avc.264")
+    else()
+        set(es "${dir}/mpeg/own.s00_m2v.m2v")
+    endif()
+    execute_process(COMMAND "${FFPROBE}" -v error -select_streams v:0 -show_entries stream=profile,level,width,height
+        -of default=nw=1 "${es}" OUTPUT_FILE "${dir}/${codec}.format" COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND "${GUESTMETA}" --format "${dir}/${codec}-with-ep.pam" "${dir}/${codec}.format" "${codec}"
+        COMMAND_ERROR_IS_FATAL ANY)
+endforeach()

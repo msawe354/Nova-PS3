@@ -206,3 +206,14 @@ and each decoded frame's PTS in display order against separate FFprobe reads of
 the generated multiplexed input. An independent stress fixture covers a zero
 PTS, a 33-bit timestamp, a clocked AU whose start code crosses packet boundaries,
 and irrelevant second-stream clocks. Malformed/dense timestamp input is rejected.
+
+`cellPamfReaderGetStreamInfo` (0x67fd273b) now returns the selected track's
+guest-format record: 32 bytes for AVC, 24 for MPEG-2, and 8 for the supported
+stereo LPCM. Codec enum values are not Hz or literal sample widths. Coded
+macroblock dimensions must not be treated as display dimensions; the generated
+AVC fixture is 128×80 coded and 128×72 after cropping. The generated MPEG-2
+fixture is 112×80 coded but 98×66 samples. Tests compare both to FFprobe of the
+original elementary streams, exercise extended aspect ratios and color fields,
+preserve ABI padding, and reject a too-small or unwritable result buffer before
+any field changes. `cellPamfReaderGetEsFilterId` (0x71df326a) returns the filter
+for that same selection, without requiring a separate type/channel call.

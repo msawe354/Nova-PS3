@@ -563,3 +563,9 @@ Only the tested one-group open subset is supported; fixture code is original.
 AVC timestamp association follows ITU-T H.222.0 section 2.4.3.7 (first AVC
 access unit commencing in a PES), cross-checked against external FFprobe on
 generated multiplexed and split-boundary input, never a game file.
+
+Guest stream-info descriptors follow the publicly declared CellPamfAvcInfo,
+CellPamfM2vInfo and CellPamfLpcmInfo fields and enums in the module references
+above. Profile, level and visible dimensions were independently checked by
+FFprobe of each original generated elementary stream. No codec library source
+or third-party ABI implementation is included.
