@@ -2,6 +2,7 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/error.h>
+#include <libavutil/buffer.h>
 }
 #include <cerrno>
 #include <cstring>
@@ -37,7 +38,15 @@ Yuv420Picture copy_picture(const AVFrame& frame) {
     const int w = frame.width, h = frame.height;
     if(w <= 0 || h <= 0 || int64_t(w) * h > max_pixels)
         throw std::runtime_error("invalid MPEG picture dimensions");
-    Yuv420Picture out{w, h, {}, {}};
+    Yuv420Picture out{w, h, {}, {}, {}};
+#ifdef AV_CODEC_FLAG_COPY_OPAQUE
+    if(frame.opaque_ref) {
+        uint64_t tag;
+        if(frame.opaque_ref->size != sizeof(tag)) throw std::runtime_error("invalid MPEG picture tag");
+        std::memcpy(&tag, frame.opaque_ref->data, sizeof(tag));
+        out.user_data = tag;
+    }
+#endif
     if(frame.pts != AV_NOPTS_VALUE) out.pts = static_cast<uint64_t>(frame.pts);
     const int cw = (w + 1) / 2, ch = (h + 1) / 2;
     out.samples.resize(size_t(w) * h + 2 * size_t(cw) * ch);
@@ -72,6 +81,9 @@ struct Mpeg2Decoder::Impl {
         ctx->pkt_timebase = {1, 90000};
         ctx->max_pixels = max_pixels;
         ctx->thread_count = 1;
+#ifdef AV_CODEC_FLAG_COPY_OPAQUE
+        ctx->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
+#endif
         ctx->err_recognition = AV_EF_EXPLODE;
         check(avcodec_open2(ctx.get(), codec, nullptr), "open MPEG-2 decoder");
     }
@@ -88,7 +100,14 @@ struct Mpeg2Decoder::Impl {
 };
 Mpeg2Decoder::Mpeg2Decoder(Output output) : impl_(std::make_unique<Impl>(std::move(output))) {}
 Mpeg2Decoder::~Mpeg2Decoder() = default;
-void Mpeg2Decoder::push(const Mpeg2AccessUnit& unit) {
+bool Mpeg2Decoder::supports_user_data() noexcept {
+#ifdef AV_CODEC_FLAG_COPY_OPAQUE
+    return true;
+#else
+    return false;
+#endif
+}
+void Mpeg2Decoder::push(const Mpeg2AccessUnit& unit, std::optional<uint64_t> user_data) {
     auto& d = *impl_;
     if(d.closed) throw std::logic_error("closed MPEG-2 sequence");
     if(unit.bytes.empty() || unit.bytes.size() > max_packet)
@@ -99,6 +118,17 @@ void Mpeg2Decoder::push(const Mpeg2AccessUnit& unit) {
     std::memcpy(d.packet->data, unit.bytes.data(), unit.bytes.size());
     d.packet->pts = pts;
     d.packet->dts = dts;
+    if(user_data) {
+#ifdef AV_CODEC_FLAG_COPY_OPAQUE
+        // Attach to a ref-counted packet, never to a frame in submission order:
+        // MPEG reference pictures can be held past later B pictures and EOS.
+        d.packet->opaque_ref = av_buffer_alloc(sizeof(uint64_t));
+        if(!d.packet->opaque_ref) throw std::bad_alloc();
+        std::memcpy(d.packet->opaque_ref->data, &*user_data, sizeof(uint64_t));
+#else
+        throw std::runtime_error("this FFmpeg build cannot propagate MPEG picture tags");
+#endif
+    }
     int sent = avcodec_send_packet(d.ctx.get(), d.packet.get());
     av_packet_unref(d.packet.get());
     check(sent, "submit MPEG-2 access unit");

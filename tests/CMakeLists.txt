@@ -13,6 +13,8 @@ if(NOVA_NODE AND NOVA_GIT)
         "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestFrameMetrics.cjs")
     add_test(NAME paired_frame_runs COMMAND "${NOVA_NODE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestPairedFrameRuns.cjs")
+    add_test(NAME compatibility_database COMMAND "${NOVA_NODE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompatibilityDatabase.cjs")
 endif()
 nova_test(ppu unit/ppu/TestPPUInteger.cpp)
 nova_test(ppu_xer differential/PPUXerAddition.cpp)
@@ -92,6 +94,7 @@ set_tests_properties(audio_guest PROPERTIES FIXTURES_REQUIRED open_audio_guest
     FAIL_REGULAR_EXPRESSION "PPU exit: 9|Stopped at PC=")
 nova_test(savedata integration/TestSaveData.cpp)
 nova_test(spu_channels unit/spu/TestSPUChannels.cpp)
+nova_test(spu_decrementer integration/TestSPUDecrementer.cpp)
 nova_test(mfc_lists unit/spu/TestMFCLists.cpp)
 nova_test(spu_integer unit/spu/TestSPUInteger.cpp)
 nova_test(spurs integration/TestGuestThreading.cpp)
@@ -171,7 +174,7 @@ if(NOVA_MPEG2_DECODE)
         target_link_libraries(vdec_guest_memory_tests PRIVATE nova_mpeg2_decode nova_core)
         add_test(NAME mpeg2_native_reference COMMAND "${CMAKE_COMMAND}"
             "-DFFMPEG=${NOVA_FFMPEG}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
-            "-DGUEST=$<TARGET_FILE:vdec_guest_memory_tests>"
+            "-DGUEST=$<TARGET_FILE:vdec_guest_memory_tests>" "-DFFPROBE=${NOVA_FFPROBE}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestNativeMpeg2.cmake")
         set_tests_properties(mpeg2_native_reference PROPERTIES TIMEOUT 30)
     endif()
