@@ -8,10 +8,14 @@
 #include <xinput.h>
 #endif
 namespace nova {
+#ifdef NOVA_HAS_SDL_GAMEPAD
+bool sample_sdl_pad(Ppu&,unsigned,PadSample&);
+#endif
 uint8_t pad_axis(int16_t value,bool inverted) {
     return uint8_t(std::min(255,(32768+(inverted?-int(value):int(value)))>>8));
 }
 void set_pad_sampler(Ppu& p,PadSampler provider) {
+    p.sysutil.sdl_pads.reset();
     p.sysutil.pad_sampler=std::move(provider);
     p.sysutil.pad_connections={};
     p.sysutil.pad_samples={};
@@ -19,7 +23,7 @@ void set_pad_sampler(Ppu& p,PadSampler provider) {
 namespace {
 constexpr uint32_t rumbling=1u<<31;
 constexpr uint32_t invalid=0x80121102,not_initialized=0x80121104,no_device=0x80121107;
-bool sample_host(unsigned port,PadSample& out) {
+bool sample_host(Ppu& p,unsigned port,PadSample& out) {
 #ifdef _WIN32
     XINPUT_STATE state{};
     if(port>=4 || XInputGetState(port,&state)!=ERROR_SUCCESS) {
@@ -52,16 +56,18 @@ bool sample_host(unsigned port,PadSample& out) {
     static const auto deadzone=xinput_deadzone(std::getenv("NOVA_PAD_DEADZONE"));
     xinput_sticks(out,g.sThumbLX,g.sThumbLY,g.sThumbRX,g.sThumbRY,deadzone);
     return true;
+#elif defined(NOVA_HAS_SDL_GAMEPAD)
+    return sample_sdl_pad(p,port,out);
 #else
     return false;
 #endif
 }
 bool sample(Ppu& p,unsigned port,PadSample& out) {
     const auto& input=p.sysutil.pad_sampler;
-    const auto connected=input?input(port,out):sample_host(port,out);
+    const auto connected=input?input(port,out):sample_host(p,port,out);
     auto& state=p.sysutil.pad_connections[port];
-    if(connected!=state.connected || (connected && out.keyboard!=state.keyboard)) {
-        state={connected,out.keyboard,true};
+    if(connected!=state.connected || (connected && (out.keyboard!=state.keyboard || out.source_id!=state.source_id))) {
+        state={connected,out.keyboard,true,out.source_id};
         p.sysutil.pad_samples[port]={};
     }
     return connected;
@@ -187,6 +193,7 @@ HostCall pad_function(uint32_t id) {
     };
     if(id==0x4d9b75d5) return [](Ppu& p){
         stop_motors(p);
+        p.sysutil.sdl_pads.reset();
         p.sysutil.pad_samples={};p.sysutil.pad_settings={};p.sysutil.pad_connections={};
         p.gpr[3]=p.sysutil.ports?0:0x80121104;
         p.sysutil.ports=0;

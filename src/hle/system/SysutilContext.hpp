@@ -35,7 +35,8 @@ struct SysutilContext {
     std::optional<unsigned> process_exit;
     struct Display { uint8_t resolution=2,format=0,aspect=2; uint32_t pitch=5120; } display;
     PadSampler pad_sampler;
-    struct PadConnection {bool connected{},keyboard{},changed{};};
+    std::shared_ptr<SdlPadHost> sdl_pads;
+    struct PadConnection {bool connected{},keyboard{},changed{};uint32_t source_id{};};
     std::array<PadConnection,7> pad_connections{};
     std::array<uint32_t,7> pad_settings{};
     std::array<std::array<uint32_t,10>,7> pad_samples{};

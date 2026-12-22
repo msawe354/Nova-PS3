@@ -527,3 +527,12 @@ and the left/right recommended thresholds in the public
 It is not a PS3 hardware calibration. TestPadDeadzone sends original synthetic
 stick values through NOVA's real cellPad reporting and checks the unchanged off
 path exhaustively; these tests do not exercise a physical Windows controller.
+
+## Optional Linux SDL2 GameController
+
+This backend uses the public [SDL2 controller API](https://wiki.libsdl.org/SDL2/CategoryGameController)
+and [virtual joysticks](https://wiki.libsdl.org/SDL2/SDL_JoystickAttachVirtual).
+Host instance IDs, not compacting device indices, distinguish hotplug and port
+replacement. The CTest creates its own virtual devices and drives an original
+PPU import; it skips if a pre-existing physical/virtual controller is present.
+No input recordings, device names, USB identifiers or hardware claims are used.
