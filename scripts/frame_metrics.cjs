@@ -8,7 +8,12 @@ function frameMetrics(warmupSeconds, sampleSeconds) {
     return {
         tick(line) {
             const match = tickPattern.exec(line);
-            if (!match) return false;
+            if (!match) {
+                // Ignore unrelated output, but not a damaged record from our own channel.
+                if (!/^NOVA_FRAME_TICK(?:\s|$)/.test(line)) return false;
+                invalid = true;
+                return true;
+            }
             const us = Number(match[1]);
             if (!Number.isSafeInteger(us) || (last !== undefined && us < last)) {
                 invalid = true;
@@ -18,6 +23,10 @@ function frameMetrics(warmupSeconds, sampleSeconds) {
                 origin = us;
                 start = origin + warmupSeconds * 1000000;
                 end = start + sampleSeconds * 1000000;
+                if (!Number.isSafeInteger(end)) {
+                    invalid = true;
+                    return true;
+                }
             }
             last = us;
             if (us < start || us >= end) return true;  // Half-open measurement window.
@@ -32,6 +41,7 @@ function frameMetrics(warmupSeconds, sampleSeconds) {
             }
             return true;
         },
+        failed() { return invalid; },
         started() { return origin !== undefined; },
         covered() { return origin !== undefined && last >= end && !invalid; },
         summary() {

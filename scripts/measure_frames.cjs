@@ -33,6 +33,7 @@ let timer = setTimeout(()=>terminate('startup-timeout'),180000);
 createInterface({input:proc.stderr,crlfDelay:Infinity}).on('line',line=>{
     const started = metrics.started();
     if (!metrics.tick(line)) return;
+    if (metrics.failed()) { terminate('invalid-telemetry'); return; }
     if (!started && metrics.started()) {
         clearTimeout(timer);
         timer = setTimeout(()=>terminate('sample-timeout'),(+warmup + +duration + 2) * 1000);

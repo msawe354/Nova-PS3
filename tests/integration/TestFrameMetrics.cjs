@@ -30,3 +30,45 @@ feed(disorder,[[300,1],[299,0],[1000300,1]]);
 assert.equal(disorder.summary().status,'invalid-telemetry');
 assert.equal(disorder.summary().drawFlipRateHz,null);
 assert.equal(frameMetrics(0,1).summary().status,'no-flips');
+
+// A reserved-but-corrupt tick must not disappear into unrelated process logs.
+for(const broken of ['NOVA_FRAME_TICK','NOVA_FRAME_TICK 17 2','NOVA_FRAME_TICK -1 0',
+    'NOVA_FRAME_TICK 12345678901234567 0','NOVA_FRAME_TICK\t40 1','NOVA_FRAME_TICK 10 1 trailing']) {
+    for(const beforeValid of [false,true]) {
+        const tracker=frameMetrics(0,1);
+        if(!beforeValid) feed(tracker,[[0,1]]);
+        assert.equal(tracker.tick(broken),true);
+        assert.equal(tracker.failed(),true);
+        if(beforeValid) feed(tracker,[[0,1]]);
+        feed(tracker,[[1000000,0]]);
+        const s=tracker.summary();
+        assert.equal(s.status,'invalid-telemetry');
+        assert.equal(s.drawFlipRateHz,null);
+        assert.equal(s.drawFlipIntervalP95Ms,null);
+    }
+}
+const other=frameMetrics(0,1);
+assert.equal(other.tick('NOVA_FRAME_TICKER active'),false);
+assert.equal(other.failed(),false);
+const unsafeEnd=frameMetrics(0,1);
+feed(unsafeEnd,[[Number.MAX_SAFE_INTEGER-2,1]]);
+assert.equal(unsafeEnd.summary().status,'invalid-telemetry');
+
+// Exercise the real reporter's line reader and child lifecycle. Only substitute
+// its emulator executable, with a bounded portable Node child that emits one bad tick.
+const {spawnSync}=require('node:child_process');
+const reporter=require.resolve('../../scripts/measure_frames.cjs');
+const fake="console.error('NOVA_FRAME_TICK 1 broken'); setTimeout(()=>{},1500)";
+const shim=`
+const cp=require('node:child_process'), original=cp.spawn;
+cp.spawn=(exe,args,options)=>original(process.execPath,['-e',${JSON.stringify(fake)}],options);
+process.argv=[process.execPath,${JSON.stringify(reporter)},${JSON.stringify(__filename)},'0','1',process.execPath];
+require(${JSON.stringify(reporter)});
+`;
+const rejected=spawnSync(process.execPath,['-e',shim],{encoding:'utf8',timeout:7000});
+assert.equal(rejected.error,undefined);
+assert.equal(rejected.status,1);
+const report=JSON.parse(rejected.stdout);
+assert.equal(report.status,'invalid-telemetry');
+assert.equal(report.stop,'invalid-telemetry');
+assert.equal(report.guestFlipRateHz,null);
