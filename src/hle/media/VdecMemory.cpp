@@ -1,0 +1,62 @@
+#include "hle/media/VdecMemory.hpp"
+#include "memory/GuestSpan.hpp"
+#include <array>
+#include <cstring>
+#include <stdexcept>
+
+namespace nova::media {
+namespace {
+template<size_t N> std::array<uint8_t, N> descriptor(const Ppu& p, uint64_t address, unsigned align) {
+    if(address % align) throw std::invalid_argument("misaligned vdec descriptor");
+    GuestSpan<MemoryManager::Read> source(p, address, N);
+    std::array<uint8_t, N> result;
+    size_t offset = 0;
+    source.read(p, [&](auto part) {
+        std::memcpy(result.data() + offset, part.data(), part.size());
+        offset += part.size();
+    });
+    return result;
+}
+uint32_t word(const uint8_t* p) {
+    return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3];
+}
+uint64_t wide(const uint8_t* p) {
+    return uint64_t(word(p)) << 32 | word(p + 4);
+}
+}
+VdecGuestAu read_vdec_au(const Ppu& p, uint64_t address) {
+    auto raw = descriptor<40>(p, address, 8);
+    const uint32_t ptr = word(raw.data()), bytes = word(raw.data() + 4);
+    if(!bytes || bytes > 16 * 1024 * 1024)
+        throw std::invalid_argument("invalid vdec compressed picture size");
+    // The publicly exercised no-timestamp sentinel has both words all ones.
+    // Do not guess how guest-supplied split timestamps should be interpreted.
+    if(wide(raw.data() + 8) != UINT64_MAX || wide(raw.data() + 16) != UINT64_MAX)
+        throw std::invalid_argument("explicit guest vdec timestamps not implemented");
+    if(wide(raw.data() + 32)) throw std::invalid_argument("unsupported vdec codec-specific data");
+    GuestSpan<MemoryManager::Read> source(p, ptr, bytes);
+    VdecGuestAu result{{{}, {}, {}}, wide(raw.data() + 24)};
+    result.unit.bytes.reserve(bytes);
+    source.read(p, [&](auto part) {
+        result.unit.bytes.insert(result.unit.bytes.end(), part.begin(), part.end());
+    });
+    return result;
+}
+void write_vdec_picture(Ppu& p, uint64_t format, uint64_t buffer, const Yuv420Picture& pic) {
+    const auto raw = descriptor<12>(p, format, 4);
+    if(word(raw.data()) != 3 || word(raw.data() + 4) > 1)
+        throw std::invalid_argument("unsupported vdec picture format or color matrix");
+    if(pic.width <= 0 || pic.height <= 0 || int64_t(pic.width) * pic.height > 4096LL * 2304)
+        throw std::invalid_argument("invalid decoded picture dimensions");
+    const size_t expected = size_t(pic.width) * pic.height
+        + 2 * size_t((pic.width + 1) / 2) * ((pic.height + 1) / 2);
+    if(pic.samples.size() != expected) throw std::invalid_argument("incomplete decoded picture");
+    GuestSpan<MemoryManager::Write> target(p, buffer, expected);
+    size_t offset = 0;
+    target.write(p, [&](auto part) {
+        std::memcpy(part.data(), pic.samples.data() + offset, part.size());
+        offset += part.size();
+        return true;
+    });
+}
+}

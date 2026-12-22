@@ -162,8 +162,11 @@ if(NOVA_MPEG2_DECODE)
     target_link_libraries(mpeg2_decoder_state_tests PRIVATE nova_mpeg2_decode)
     add_test(NAME mpeg2_decoder_state COMMAND mpeg2_decoder_state_tests)
     if(NOVA_FFMPEG_TESTS)
+        add_executable(vdec_guest_memory_tests integration/TestVdecGuestMemory.cpp)
+        target_link_libraries(vdec_guest_memory_tests PRIVATE nova_mpeg2_decode nova_core)
         add_test(NAME mpeg2_native_reference COMMAND "${CMAKE_COMMAND}"
             "-DFFMPEG=${NOVA_FFMPEG}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
+            "-DGUEST=$<TARGET_FILE:vdec_guest_memory_tests>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestNativeMpeg2.cmake")
         set_tests_properties(mpeg2_native_reference PROPERTIES TIMEOUT 30)
     endif()

@@ -40,7 +40,7 @@ option(NOVA_MPEG2_DECODE "Build optional host MPEG-2 decoder and YUV diagnostic 
 if(NOVA_MPEG2_DECODE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(NOVA_AV REQUIRED IMPORTED_TARGET libavcodec>=59 libavutil>=57)
-    add_library(nova_mpeg2_decode STATIC media/Mpeg2Decoder.cpp)
+    add_library(nova_mpeg2_decode STATIC media/Mpeg2Decoder.cpp hle/media/VdecMemory.cpp)
     target_include_directories(nova_mpeg2_decode PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(nova_mpeg2_decode PRIVATE PkgConfig::NOVA_AV)
     add_executable(nova_mpeg2_yuv "${PROJECT_SOURCE_DIR}/tools/nova_mpeg2_yuv.cpp")

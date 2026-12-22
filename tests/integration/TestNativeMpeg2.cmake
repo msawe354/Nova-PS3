@@ -35,3 +35,5 @@ file(SIZE "${dir}/unsupported.yuv" bad_bytes)
 if(rc EQUAL 0 OR NOT error MATCHES "expected 8-bit YUV420p" OR NOT bad_bytes EQUAL 0)
     message(FATAL_ERROR "4:2:2 was not rejected cleanly: rc=${rc}, bytes=${bad_bytes}, ${error}")
 endif()
+
+execute_process(COMMAND "${GUEST}" "${ps}" "${dir}/oracle.yuv" COMMAND_ERROR_IS_FATAL ANY)

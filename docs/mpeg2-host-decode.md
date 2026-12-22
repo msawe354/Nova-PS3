@@ -12,7 +12,7 @@ Build on a host with pkg-config and the development packages for libavcodec
 (major 59+) and libavutil (57+), in addition to Nova's regular prerequisites:
 
     cmake -S . -B build/video -DNOVA_MPEG2_DECODE=ON -DNOVA_FFMPEG_TESTS=ON
-    cmake --build build/video --target nova_mpeg2_yuv mpeg2_decoder_state_tests
+    cmake --build build/video --target nova_mpeg2_yuv mpeg2_decoder_state_tests vdec_guest_memory_tests
     ctest --test-dir build/video -R 'mpeg2_(decoder_state|native_reference)' --output-on-failure
     build/video/src/nova_mpeg2_yuv my-generated.ps > frames.yuv
 
@@ -31,3 +31,18 @@ No codec sources, libraries or media inputs are redistributed here. See
 [its licensing guidance](https://ffmpeg.org/legal.html): licensing depends on
 the FFmpeg build, including whether GPL or nonfree components were enabled.
 Consult the terms of the actual linked build before redistribution.
+
+## Guest memory bridge (not an HLE registration)
+
+The optional library can snapshot a 40-byte guest access-unit descriptor and
+its compressed data, and copy a decoded picture into guest RAM using planar
+picture format 3. The bridge follows the public
+[PSL1GHT structures](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/ppu/include/codec/vdec.h).
+It supports the no-timestamp convention exercised in the
+[PSL1GHT sample](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/samples/video/vdectest/source/main.c):
+both words of each timestamp are all ones. Explicit timestamps and nonzero
+codec-specific data are rejected, not silently discarded. The opaque user-data
+value is read as a big-endian 64-bit value; it is not yet associated with a
+reordered output picture. Guest buffer permissions are checked before writing
+any part of a picture. There is no handle allocator, callback/command queue,
+or import resolver entry claiming the complete cellVdec lifecycle.
