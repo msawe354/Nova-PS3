@@ -38,8 +38,41 @@ template<class F> void denied(F f) {
     try { f(); } catch(const std::exception&) {return;}
     throw std::runtime_error("unexpected successful access or load");
 }
+// Build an ordinary open PPC64 ELF that actually calls syscall 330 with the
+// documented unrestricted access selector and a guest VA for the result.
+void verify_mapper_flags(unsigned flags,uint32_t dst,uint32_t expected) {
+    auto src=fixture();
+    src.store(head+56+36,0xa0); src.store(head+56+44,0xa0);
+    src.store(head+2*56+12,text+0x80); src.store(head+2*56+20,low+0x80);
+    std::copy_n(src.memory.data()+text+16,32,src.memory.data()+text+0x80);
+    const uint32_t call[]={0x3c601000,0x38800000u|flags,0x38a00000,
+                           0x3cc00000u|(dst>>16),0x60c60000u|(dst&0xffff),
+                           0x3960014a,0x44000002,0x39600003,0x44000002};
+    for(unsigned j=0;j<std::size(call);++j) src.store(text+j*4,call[j]);
+    auto cpu=load_elf(src.memory);
+    const auto free=cpu.pages.available();
+    require(execute(cpu,16)==expected,"mapper return code");
+    require(cpu.pages.available()==free,"reserving VA incorrectly consumed RAM");
+    if(expected) {
+        require(cpu.vm.reservations.empty() && cpu.load(data+0x80)==0x11223344,"failed reservation changed state");
+    } else {
+        const auto va=cpu.load(dst);
+        auto it=cpu.vm.reservations.find(va);
+        require(it!=cpu.vm.reservations.end() && it->second.bytes==0x10000000 &&
+                it->second.page==((flags&0x400)?1048576u:65536u),"reservation size/page/output");
+        denied([&]{cpu.load(va);}); // virtual reservation is not a mapped memory object
+    }
+}
+
 }
 int main() try {
+    verify_mapper_flags(0x40f,data+0x80,0);
+    verify_mapper_flags(0x20f,data+0x80,0);
+    verify_mapper_flags(0x400,data+0x80,0);
+    verify_mapper_flags(0x40f,data+0x20,0x8001000d);
+    verify_mapper_flags(0x40f,data,0x8001000d);
+    verify_mapper_flags(0x4ff,data+0x80,0x80010002);
+    verify_mapper_flags(0x403,data+0x80,0x80010002);
     auto e=fixture();
     auto p=load_elf(e.memory);
     require(p.pc==low && p.gpr[2]==0 && p.gpr[3]==1 && p.stack_size==0x40000 &&

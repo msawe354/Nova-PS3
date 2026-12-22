@@ -15,10 +15,17 @@ uint32_t Lv2::mapper_call(Ppu& cpu) {
         return 0;
     }
     auto size=r[3],flags=r[4],alignment=r[5],out=r[6];
-    if(!size || size%granularity || (flags!=0x400 && flags!=0x200)) return invalid;
+    // PSL1GHT sys/memory.h: PAGE_SIZE and ACCESS_RIGHT_ANY are
+    // independent fields. Only unrestricted/default access is implemented;
+    // do not accidentally treat a restriction or an unknown bit as ANY.
+    const auto access=flags&0xf,page=flags&~uint64_t(0xf);
+    if(!size || size%granularity || (access!=0 && access!=0xf) ||
+       (page!=0x400 && page!=0x200)) return invalid;
     if(!alignment) alignment=granularity;
     if(alignment<granularity || alignment>0x80000000 || (alignment&(alignment-1))) return invalid;
-    if(!out || !cpu.pages.allows(out,4,MemoryManager::Write)) return fault;
+    if(!out) return fault;
+    try { cpu.backing(out,4,MemoryManager::Write); }
+    catch(const std::out_of_range&) { return fault; }
     auto align=[&](uint64_t a){return (a+alignment-1)&~(alignment-1);};
     uint64_t candidate=align(std::max<uint64_t>(0x30000000,cpu.memory.size()));
     if(size>limit) return nomem;
@@ -28,7 +35,7 @@ uint32_t Lv2::mapper_call(Ppu& cpu) {
     }
     if(candidate>limit-size) return nomem;
     // Only reserve virtual space. Reads and writes still fault until backed.
-    reservations.emplace(candidate,VirtualAddressSpace::Reservation{uint32_t(size),flags==0x400?1048576u:65536u});
+    reservations.emplace(candidate,VirtualAddressSpace::Reservation{uint32_t(size),page==0x400?1048576u:65536u});
     cpu.store(out,uint32_t(candidate));
     return 0;
 }
