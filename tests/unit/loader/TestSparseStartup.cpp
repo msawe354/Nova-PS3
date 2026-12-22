@@ -1,0 +1,77 @@
+#include "loader/elf/ELFLoader.hpp"
+#include "memory/GuestSpan.hpp"
+#include "spu/SPU.hpp"
+#include <iostream>
+
+namespace {
+using namespace nova;
+using M=MemoryManager;
+constexpr uint32_t low=0x10000,data=0x10000000,text=0x500,head=64;
+// Our own instructions and data, not an SDK or a game binary.
+Ppu fixture() {
+    Ppu e(0x600);
+    e.store(0,0x7f454c46); e.store(4,0x02020100);
+    e.store(16,0x00020015); e.store(20,1); e.store(28,data);
+    e.store(36,head); e.store(52,0x00400038); e.store(56,7u<<16);
+    auto ph=[&](unsigned i,uint32_t type,uint32_t flags,uint32_t pos,
+                 uint32_t va,uint32_t files,uint32_t bytes) {
+        auto h=head+i*56;
+        e.store(h,type); e.store(h+4,flags); e.store(h+12,pos); e.store(h+20,va);
+        e.store(h+36,files); e.store(h+44,bytes);
+    };
+    ph(0,1,4,0x400,data,24,32);  // deliberately out of virtual address order
+    ph(1,1,5,text,low,48,48);
+    ph(2,0x60000001,0,text+16,low+16,32,32);
+    ph(3,1,6,0x440,data+0x80,4,0x20);
+    ph(4,1,6,0x444,data+0xa0,4,0x20);
+    ph(5,1,6,0x600,0,0,0);
+    ph(6,1,5,0x460,data+0x100000,4,8);
+    e.store(0x400,low); e.store(0x404,low);
+    e.store(text,0x3860002a); e.store(text+4,0x39600003); e.store(text+8,0x44000002);
+    e.store(text+16,32); e.store(text+20,0x13bcc5f6); e.store(text+24,0x9000);
+    e.store(text+36,0x40000);
+    e.store(0x440,0x11223344); e.store(0x444,0xaabbccdd); e.store(0x460,0x60000000);
+    return e;
+}
+void require(bool ok,const char* s) { if(!ok) throw std::runtime_error(s); }
+template<class F> void denied(F f) {
+    try { f(); } catch(const std::exception&) {return;}
+    throw std::runtime_error("unexpected successful access or load");
+}
+}
+int main() try {
+    auto e=fixture();
+    auto p=load_elf(e.memory);
+    require(p.pc==low && p.gpr[2]==0 && p.gpr[3]==1 && p.stack_size==0x40000 &&
+        p.gpr[1]+0x100==p.stack+p.stack_size && p.load(p.load(p.gpr[4]+4))==0x2f617070,"crt start/stack/argv");
+    require(p.memory.size()==64u*1024*1024 && p.image_ranges.size()==4,"sparse image quota");
+    require(!p.pages.allows(p.backing(data,4,M::Read),4,M::Read),"backing low alias");
+    require(p.pages.available()==p.memory.size()-(1+1+2+4)*65536,"64 KiB RAM accounting");
+    require(p.load(data+0x80)==0x11223344 && p.load(data+0x84)==0,"data/BSS");
+    p.store(data+0x9c,0x55667788);
+    require(p.load(data+0x9e)==0x7788aabb,"adjacent spans");
+    require(p.fetch(data+0x100000)==0x60000000 && p.can_fetch(data+0x100000),"sparse executable");
+    denied([&]{p.fetch(data);}); denied([&]{p.store(data,0);}); denied([&]{p.load(data+0x20);});
+    denied([&]{p.load(data+0x7f);}); denied([&]{p.load(data+0x10000);});
+    require(GuestSpan<M::Read>::valid(p,data+0x9e,4) && !GuestSpan<M::Write>::valid(p,data,1),"VFS scatter/gather");
+    Spu spu;
+    spu.transfer(Spu::Dma::Get,p,data+0x80,0,4);
+    require(spu.ls[0]==0x11 && spu.ls[3]==0x44,"SPU DMA read");
+    denied([&]{spu.transfer(Spu::Dma::Put,p,data,0,4);});
+    require(execute(p,3)==42,"guest execution");
+    // Keep existing direct SysV entry behavior when code is at e_entry.
+    e.store(28,low);
+    require(load_elf(e.memory).gpr[1]==0,"direct entry changed");
+    auto bad=[&](uint32_t off,uint32_t v) {
+        auto copy=fixture(); copy.store(off,v); denied([&]{load_elf(copy.memory);});
+    };
+    bad(0x404,low+4); bad(0x40c,1); bad(text+20,0); bad(28,data+12);
+    bad(head+2*56,0); bad(head+2*56+12,text+12); bad(head+36,8);
+    bad(head+4,6); bad(text+36,0xfffffff0); bad(head+5*56+36,4);
+    bad(head+3*56+20,data+4); bad(head+3*56+44,65*1024*1024);
+    bad(head+6*56+20,0x30000000); bad(head+6*56+16,0xffffffff);
+    auto over=fixture(); over.store(head+6*56+44,64*1024*1024);
+    denied([&]{load_elf(over.memory);}); // exceeds remaining actual RAM
+    auto invalid=fixture(); invalid.store(0x400,data+0x100004); invalid.store(0x404,data+0x100004);
+    denied([&]{load_elf(invalid.memory);}); // executable segment's zero-fill is not file-backed entry
+} catch(const std::exception& e) {std::cerr<<e.what()<<'\n'; return 1;}

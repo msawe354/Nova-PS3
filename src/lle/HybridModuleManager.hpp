@@ -11,7 +11,8 @@ class HybridModuleManager {
     std::map<Key,Guest> exports;
     std::map<uint64_t,Key> imports;
 public:
-    void read_parameters(const Ppu& cpu,uint32_t param);
+    void read_parameters(const Ppu& cpu,uint32_t param,
+                         const std::map<uint32_t,unsigned>& inferred_counts={});
     void add_export(std::string module,uint32_t nid,uint32_t entry,uint32_t toc);
     void bind(uint32_t stub,std::string module,uint32_t nid);
     bool invoke(Ppu& cpu,HleTiming* timing=nullptr) const;

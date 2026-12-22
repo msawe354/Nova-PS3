@@ -24,10 +24,41 @@ struct Ppu : ThreadState {
     VirtualAddressSpace vm;
     mutable ReservationTable reservations;
     ReservationTable::Ticket reserved;
-    Address translate(Address a,Address n,MemoryManager::Access access) const {
+    // High static image VAs are not physical RAM or LV2 mapper objects. The
+    // loader reserves real RAM (inaccessible via its low address) for them.
+    struct ImageRange { uint32_t end,physical,rights; };
+    std::map<uint32_t,ImageRange> image_ranges;
+    Address backing(Address a,Address n,MemoryManager::Access access) const {
         if(a>=0x30000000 && access!=MemoryManager::Execute)
-            a=vm.physical(a,n,access==MemoryManager::Write);
-        else pages.require(a,n,access);
+            return vm.physical(a,n,access==MemoryManager::Write);
+        if(a>=0x10000000 && a<0x30000000 && !image_ranges.empty()) {
+            auto i=image_ranges.upper_bound(uint32_t(a));
+            if(i!=image_ranges.begin()) {
+                --i;
+                const auto offset=a-i->first;
+                const auto physical=i->second.physical+offset;
+                for(;;) {
+                    const auto& range=i->second;
+                    if(a>=range.end || !(range.rights&access)) break;
+                    if(n<=range.end-a) return physical;
+                    n-=range.end-a;
+                    a=range.end;
+                    const auto next=uint64_t(range.physical)+range.end-i->first;
+                    if(++i==image_ranges.end() || i->first!=a || i->second.physical!=next) break;
+                }
+            }
+            throw std::out_of_range("guest ELF image access denied");
+        }
+        pages.require(a,n,access);
+        return a;
+    }
+    bool can_fetch(Address pc) const {
+        if(pc<0x10000000 || image_ranges.empty()) return pages.allows(pc,4,MemoryManager::Execute);
+        try { backing(pc,4,MemoryManager::Execute); return true; }
+        catch(const std::out_of_range&) { return false; }
+    }
+    Address translate(Address a,Address n,MemoryManager::Access access) const {
+        a=backing(a,n,access);
         if(access==MemoryManager::Write) reservations.invalidate(a,n);
         return a;
     }

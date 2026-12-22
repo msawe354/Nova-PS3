@@ -50,5 +50,20 @@ int main()try{
           p.load(table+60)==alias+base+0x2a0,"guest virtual COPY address replaced by host/backing offset");
     p.vm.objects.at(8).read_only=true;snapshot();
     check(call(segments_id,alias+table,4,alias+base) && unchanged(),"read-only guest output changed");
+    // A compiler-linked PPU can place its embedded SPU image and its result
+    // descriptors in high static PT_LOAD segments, independent of LV2 mapper.
+    constexpr U image=0x10001000,out=0x20004000;
+    const U read=nova::MemoryManager::Read,write=nova::MemoryManager::Write;
+    p.image_ranges.emplace(image,nova::Ppu::ImageRange{image+0x400,base,read});
+    p.image_ranges.emplace(out,nova::Ppu::ImageRange{out+64,table,read|write});
+    check(!call(info_id,out,out+4,image) && p.load(out)==0x3010 && p.load(out+4)==4,
+          "embedded sparse image header or writable result rejected");
+    check(!call(segments_id,out,4,image) && p.load(out+12)==image+0x180 && p.load(out+60)==image+0x2a0,
+          "sparse COPY descriptors did not preserve virtual source addresses");
+    snapshot();
+    check(call(info_id,out,image,image) && unchanged(),"read-only second result partially changed first");
+    check(call(segments_id,out+4,4,image) && unchanged(),"descriptor array accepted a sparse hole");
+    p.image_ranges.at(image).end=image+0x2a8;
+    check(call(segments_id,out,4,image) && unchanged(),"truncated sparse COPY source modified outputs");
     std::cout<<"two public ELF imports, guest addresses, partial BSS, bounds and transactional errors verified\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
