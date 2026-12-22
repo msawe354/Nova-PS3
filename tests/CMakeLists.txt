@@ -91,6 +91,7 @@ set_tests_properties(audio_guest PROPERTIES FIXTURES_REQUIRED open_audio_guest
 nova_test(savedata integration/TestSaveData.cpp)
 nova_test(spu_channels unit/spu/TestSPUChannels.cpp)
 nova_test(spu_decrementer integration/TestSPUDecrementer.cpp)
+nova_test(spu_reservation_event integration/TestSPUReservationEvent.cpp)
 nova_test(mfc_lists unit/spu/TestMFCLists.cpp)
 nova_test(spu_integer unit/spu/TestSPUInteger.cpp)
 nova_test(spu_local_quads unit/spu/TestSPULocalQuads.cpp)

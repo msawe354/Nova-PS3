@@ -71,6 +71,9 @@ void resume_ordered(Spu& spu,Ppu& p,unsigned tag) {
 }
 }
 bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
+    // Sample invalidated tickets before reads, explicit ACK, or reacquisition.
+    // An external writer can store exactly the old bytes and still break a lock.
+    observe_reservation_loss();
     if(decrementer_running && (channel==0 || (channel==8 && code==0xd)))
         sample_decrementer(read_ticks());
     if(code==0x10d) {
@@ -121,6 +124,8 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
                 auto phys=cpu->translate(mfc.ea,128,MemoryManager::Read);
                 if(cmd==0xd0) {
                     transfer(Dma::Get,*cpu,mfc.ea,mfc.local,128);
+                    if(mfc.reservation && mfc.reservation->offset!=(phys&~127ull))
+                        events|=reservation_event;
                     mfc.reservation=cpu->reservations.reserve(phys,cpu->memory);
                     mfc.atomic_status=4;
                 } else {

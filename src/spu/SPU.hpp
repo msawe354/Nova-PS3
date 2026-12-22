@@ -51,7 +51,13 @@ struct Spu {
     U32 event_mask{},events{};
     U32 srr0{};
     bool interrupts_enabled{};
-    static constexpr U32 timer_event=0x20;
+    static constexpr U32 timer_event=0x20,reservation_event=0x400;
+    void observe_reservation_loss() {
+        if(mfc.reservation && !mfc.reservation->valid) {
+            events|=reservation_event;
+            mfc.reservation.reset(); // report this lost granule only once
+        }
+    }
     uint64_t (*read_ticks)()=timebase;
     uint64_t decrementer_sample{};
     U32 decrementer_value{};
