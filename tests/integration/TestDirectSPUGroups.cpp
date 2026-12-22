@@ -73,17 +73,18 @@ void imported_images(Driver& d) {
         d.val(table+40,16);d.val(table+44,0);
     }
 }
-void make(bool group_exit,const char* file,bool imported=false){
+void make(bool group_exit,const char* file,bool imported=false,bool yield=false){
     Driver d;word(d.data,0,0x7f454c46);word(d.data,4,0x02020100);
     word(d.data,16,0x00020015);word(d.data,20,1);word(d.data,28,entry);
     word(d.data,36,64);word(d.data,52,0x00400038);word(d.data,56,0x00010000);
     word(d.data,64,1);word(d.data,68,7);word(d.data,100,d.data.size());word(d.data,108,d.data.size());
     word(d.data,args,0xdeadbeef);word(d.data,args+4,5);word(d.data,args+8,20);word(d.data,args+12,17);
     word(d.data,cause,0xffffffff);word(d.data,status,0xffffffff);
-    SpuCode a;a.rd(3,5);a.emit((0x1fcu<<21)|(4u<<14)|(3u<<7)|6); // ROTQBYI: low uint32 of arg0
+    SpuCode a;if(yield){a.emit(0x100);a.emit(0x100);}a.rd(3,5);a.emit((0x1fcu<<21)|(4u<<14)|(3u<<7)|6); // ROTQBYI: low uint32 of arg0
     a.emit((0xc0u<<21)|(5u<<14)|(6u<<7)|6);a.exit(6,0x102);a.write(d,0);
     SpuCode b;
     // The guest PPU reaches its blocking join before this producer can exit.
+    if(yield)b.emit(0x100);
     b.li(19,2048);b.emit((0x1cu<<24)|(1023u<<14)|(19u<<7)|19);
     b.emit((0x108u<<21)|(0xffffu<<7)|19);
     if(group_exit){b.li(6,42);b.exit(6,0x101);}
@@ -93,7 +94,7 @@ void make(bool group_exit,const char* file,bool imported=false){
         b.emit((0xc0u<<21)|(4u<<14)|(7u<<7)|7);
         b.emit((0x1fcu<<21)|(4u<<14)|(7u<<7)|7); // place the preferred word at DMA low offset 12
         b.li(8,0x9000);b.emit((0x24u<<24)|(8u<<7)|7);
-        b.send(16,0x900c);b.send(18,0xf005400c);b.send(19,4);b.send(20,0);b.send(21,0xa2);b.exit(6,0x102);
+        b.send(16,0x900c);b.send(18,0xf005400c);b.send(19,4);b.send(20,0);b.send(21,0xa2);if(yield)b.emit(0x100);b.exit(6,0x102);
     }b.write(d,1);if(imported)imported_images(d);
     d.li(3,2);d.li(4,0);d.sc(169);d.ok();
     d.li(3,group);d.li(4,2);d.li(5,100);d.li(6,ga);d.sc(170);d.ok();
@@ -128,5 +129,5 @@ void make(bool group_exit,const char* file,bool imported=false){
     std::ofstream f(file,std::ios::binary);f.write(reinterpret_cast<const char*>(d.data.data()),d.data.size());if(!f)throw std::runtime_error("cannot write open fixture");
 }
 }
-int main()try{make(false,"direct-spu-threads.elf");make(true,"direct-spu-group-exit.elf");make(false,"direct-spu-embedded-elf.elf",true);}
+int main()try{make(false,"direct-spu-threads.elf");make(true,"direct-spu-group-exit.elf");make(false,"direct-spu-embedded-elf.elf",true);make(false,"direct-spu-yield.elf",false,true);}
 catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

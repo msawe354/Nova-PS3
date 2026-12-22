@@ -106,7 +106,7 @@ uint32_t Lv2::spu_group_call(Ppu& p) {
             fresh.signals.config=w.spu.signals.config;
             w.spu=std::move(fresh);t->exit_status.reset();s->start(w,t->entry);
         }
-        g.state=State::running;g.cause=g.status=0;return 0;
+        g.state=State::running;g.cause=g.status=g.next_slot=0;return 0;
     case 178:
         if(g.joiner)return busy;
         if(g.state!=State::running && g.state!=State::ended)return bad_state;
@@ -138,13 +138,23 @@ bool SpursScheduler::direct_ready(Ppu& p,U thread){
 void SpursScheduler::tick_direct(Ppu* p,unsigned quantum){
     for(auto& [id,g]:direct){
         if(g.state!=State::running)continue;
-        for(auto& slot:g.threads){
-            auto& t=*slot;auto& w=t.worker;
+        const auto slots=unsigned(g.threads.size());
+        for(unsigned i=0;i<slots;++i){
+            const unsigned slot=(g.next_slot+i)%slots;
+            auto& t=*g.threads[slot];auto& w=t.worker;
             if(!w.running)continue;
             unsigned n=std::clamp(quantum,1u,32u);
             do{w.spu.step(p);}while(!w.spu.stopped && !w.spu.waiting && --n);
             if(!w.spu.stopped)continue;
             const U code=w.spu.stop_code;
+            if(code==0x100){
+                // The public spu_thread_group_yield STOP is a scheduling
+                // request, not thread exit. The interpreter already advanced
+                // the PC; preserve channels, LS and registers for resumption.
+                w.spu.stopped=false;w.spu.stop_code=0;
+                g.next_slot=(slot+1)%slots;
+                break; // let other runnable groups take this scheduling pass
+            }
             if((code!=0x101 && code!=0x102) || !w.spu.outbox)
                 throw std::runtime_error("unsupported managed SPU stop/status "+std::to_string(code)+
                     " at PC "+std::to_string(w.spu.pc-4)+" (thread "+std::to_string(w.id)+")");
