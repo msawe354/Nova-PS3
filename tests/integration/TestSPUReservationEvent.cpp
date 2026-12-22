@@ -44,10 +44,19 @@ int main() try {
     g.wr(21,0xb4);g.rd(27,14);g.count(0,15);g.run();
     check(!g.s.reg[12][0] && g.s.reg[13][0]==lr && !g.s.reg[14][0] && !g.s.reg[15][0],
           "masked DMA loss or self-completion reported incorrectly");
-    // Requesting the same line again is not replacement by a different line.
+    // The Cell BE hardware handbook distinguishes local reservation resets
+    // from external snoops. Neither same- nor different-line GETLLAR writes
+    // main storage by itself, so neither should manufacture a fresh Lr.
     g.wr(21,0xd0);g.rd(27,6);g.wr(21,0xd0);g.rd(27,6);g.count(0,16);
-    g.wr(18,other);g.wr(21,0xd0);g.rd(27,6);g.rd(0,17);g.wr(2,lr);g.run();
-    check(!g.s.reg[16][0] && g.s.reg[17][0]==lr,"changed-line GETLLAR did not report prior loss");
+    g.wr(18,other);g.wr(21,0xd0);g.rd(27,6);g.count(0,17);g.run();
+    check(!g.s.reg[16][0] && !g.s.reg[17][0],"local GETLLAR replacement manufactured Lr");
+    // Matching immediate/queued unconditional stores consume a reservation
+    // without generating the external-snoop event.
+    for(W cmd:{0xb0u,0xb8u}) {
+        g.wr(21,cmd);if(cmd==0xb0) g.rd(27,6);
+        g.count(0,19);g.wr(21,0xd0);g.rd(27,6);g.run();
+        check(!g.s.reg[19][0],"matching atomic store manufactured Lr");
+    }
     // External loss must also vector an interrupt on a non-channel instruction.
     W saved=g.s.pc;g.store(other+4,7);
     for(unsigned j=0;j<4;++j) g.s.ls[j]=uint8_t(((0xdu<<21)|(15<<7)|18)>>(24-8*j)); // rdsrr0

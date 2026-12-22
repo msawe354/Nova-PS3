@@ -137,8 +137,8 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
                 auto phys=cpu->translate(mfc.ea,128,MemoryManager::Read);
                 if(cmd==0xd0) {
                     transfer(Dma::Get,*cpu,mfc.ea,mfc.local,128);
-                    if(mfc.reservation && mfc.reservation->offset!=(phys&~127ull))
-                        events|=reservation_event;
+                    // Replacing a valid ticket is a local atomic-unit action,
+                    // not a snoop from a writer (Cell BE Handbook 18.6.4).
                     mfc.reservation=cpu->reservations.reserve(phys,cpu->memory);
                     mfc.atomic_status=4;
                 } else {
