@@ -38,8 +38,69 @@ template<class F> void denied(F f) {
     try { f(); } catch(const std::exception&) {return;}
     throw std::runtime_error("unexpected successful access or load");
 }
+// Build an ordinary open PPC64 ELF that actually calls syscall 330 with the
+// documented unrestricted access selector and a guest VA for the result.
+void verify_mapper_flags(unsigned flags,uint32_t dst,uint32_t expected) {
+    auto src=fixture();
+    src.store(head+56+36,0xa0); src.store(head+56+44,0xa0);
+    src.store(head+2*56+12,text+0x80); src.store(head+2*56+20,low+0x80);
+    std::copy_n(src.memory.data()+text+16,32,src.memory.data()+text+0x80);
+    const uint32_t call[]={0x3c601000,0x38800000u|flags,0x38a00000,
+                           0x3cc00000u|(dst>>16),0x60c60000u|(dst&0xffff),
+                           0x3960014a,0x44000002,0x39600003,0x44000002};
+    for(unsigned j=0;j<std::size(call);++j) src.store(text+j*4,call[j]);
+    auto cpu=load_elf(src.memory);
+    const auto free=cpu.pages.available();
+    require(execute(cpu,16)==expected,"mapper return code");
+    require(cpu.pages.available()==free,"reserving VA incorrectly consumed RAM");
+    if(expected) {
+        require(cpu.vm.reservations.empty() && cpu.load(data+0x80)==0x11223344,"failed reservation changed state");
+    } else {
+        const auto va=cpu.load(dst);
+        auto it=cpu.vm.reservations.find(va);
+        require(it!=cpu.vm.reservations.end() && it->second.bytes==0x10000000 &&
+                it->second.page==((flags&0x400)?1048576u:65536u),"reservation size/page/output");
+        denied([&]{cpu.load(va);}); // virtual reservation is not a mapped memory object
+    }
+}
+
+void verify_initial_tls() {
+    const unsigned h=head+5*56;
+    auto t=fixture();
+    // Reuse an empty program-header slot for a static TLS template. Its
+    // initialized part is backed by a real read-only high ELF segment.
+    t.store(h,7); t.store(h+4,4); t.store(h+12,0x400); t.store(h+20,data);
+    t.store(h+36,4); t.store(h+44,32); t.store(h+52,1024);
+    // lwz r3,-0x7000(r13); guest process_exit(r3)
+    t.store(text,0x806d9000);
+    auto cpu=load_elf(t.memory);
+    require(cpu.gpr[13]!=0 && cpu.gpr[3]==1,"initial TLS / argc");
+    auto block=cpu.gpr[13]-0x7000;
+    require(block%1024==0 && cpu.load(block)==low && cpu.load(block+4)==0 &&
+            cpu.load(block+28)==0,"aligned TLS image and zero-fill");
+    cpu.store(block,42); require(cpu.load(data)==low,"TLS is private, not template");
+    require(execute(cpu,3)==42,"ELF guest TLS-relative load");
+    // An all-zero template need not be present in a LOAD (e.g. .tbss).
+    t.store(h+12,0x600); t.store(h+20,data+0x4000); t.store(h+36,0); t.store(h+52,8);
+    auto zero=load_elf(t.memory);
+    require(zero.load(zero.gpr[13]-0x7000)==0 && execute(zero,3)==0,".tbss-only TLS");
+    auto bad=[&](unsigned off,unsigned value) {
+        auto copy=t; copy.store(off,value); denied([&]{load_elf(copy.memory);});
+    };
+    bad(h+36,4); bad(h+4,6); bad(h+44,65*1024*1024); bad(h+52,24); bad(h+12,0x700);
+    bad(head+6*56,7);
+}
+
 }
 int main() try {
+    verify_initial_tls();
+    verify_mapper_flags(0x40f,data+0x80,0);
+    verify_mapper_flags(0x20f,data+0x80,0);
+    verify_mapper_flags(0x400,data+0x80,0);
+    verify_mapper_flags(0x40f,data+0x20,0x8001000d);
+    verify_mapper_flags(0x40f,data,0x8001000d);
+    verify_mapper_flags(0x4ff,data+0x80,0x80010002);
+    verify_mapper_flags(0x403,data+0x80,0x80010002);
     auto e=fixture();
     auto p=load_elf(e.memory);
     require(p.pc==low && p.gpr[2]==0 && p.gpr[3]==1 && p.stack_size==0x40000 &&
