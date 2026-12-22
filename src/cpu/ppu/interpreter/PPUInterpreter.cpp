@@ -349,11 +349,15 @@ void Ppu::step_fetched(Word op) {
             if(op&1) record(gpr[result_t?t:a]);
             break;
         }
-        case 58: case 62: { // ld, ldu, std, stdu
+        case 58: case 62: { // ld, ldu, lwa, std, stdu
             bool update=op&1, read=(op>>26)==58;
+            Address ptr=base+static_cast<std::int16_t>(op&0xfffc);
+            if(read && (op&3)==2) { // lwa: four bytes, sign-extended, no update
+                gpr[t]=static_cast<std::int32_t>(load(ptr));
+                break;
+            }
             if((op&2) || (update && (!a || (read && a==t))))
                 throw std::runtime_error("invalid DS form");
-            Address ptr=base+static_cast<std::int16_t>(op&0xfffc);
             translate(ptr,8,read?MemoryManager::Read:MemoryManager::Write);
             if(read) gpr[t]=(Address(load(ptr))<<32)|load(ptr+4);
             else { store(ptr,gpr[t]>>32); store(ptr+4,Word(gpr[t])); }

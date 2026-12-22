@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const {spawnSync}=require('node:child_process');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
-const [cc,ld,core]=process.argv.slice(2);
+const [cc,ld,core,workload="simulation"]=process.argv.slice(2);
 const src=path.join(__dirname,'../fixtures/compiled_ppc');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nova-c-guest-'));
 const env={...process.env};
@@ -15,7 +15,7 @@ function run(exe,args,extra={}) {
     return r;
 }
 // Independent host oracle: Math.imul explicitly selects modulo-2^32 multiplication.
-function expected(seed) {
+function simulation(seed) {
     let pos=[17,12],velocity=[1,-1],edges=[31,23],bins=Array(8).fill(0),hits=0,sum=17;
     for(let n=0;n<257;n++) {
         seed=(Math.imul(1664525,seed)+1013904223)>>>0;
@@ -32,11 +32,30 @@ function expected(seed) {
     }
     return (sum^(hits<<16)^bins[0]^bins[7])&0x7fffffff;
 }
+function projection(seed) {
+    const tx=(BigInt(seed)-17003n)*6217n, ty=(BigInt(seed)-9231n)*4657n;
+    const tiles=Array(4).fill(0n);let score=seed,visible=0;
+    for(let p=0;p<193;p++) {
+        seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+        const x=BigInt(((seed>>>5)&1023)-512),y=BigInt(((seed>>>15)&511)-256),depth=64+((seed>>>22)&1023);
+        // BigInt division truncates toward zero, also for negative coordinates.
+        const sx=(x*65536n+tx)*512n/(BigInt(depth)*65536n),sy=(y*65536n+ty)*384n/(BigInt(depth)*65536n);
+        if(sx < -512n || sx >=512n || sy < -384n || sy >=384n) continue;
+        const ix=Number(sx)+512,iy=Number(sy)+384;
+        tiles[Math.floor(iy/192)]|=1n<<BigInt((Math.floor(ix/16)+Math.floor(iy/48))%64);
+        score=(Math.imul(score,33)+ix*17+iy+depth)>>>0;
+        visible++;
+    }
+    for(const mask of tiles) score=(score+Number(BigInt.asUintN(32,mask ^ (mask>>32n))))>>>0;
+    return (score^visible)&0x7fffffff;
+}
 try {
-    const seeds=[1,7,32767], checksums=seeds.map(expected),native={};
+    assert.ok(['simulation','projection'].includes(workload));
+    const expected=workload==='simulation'?simulation:projection;
+    const seeds=workload==='simulation'?[1,7,32767]:[7,16381,26791],checksums=seeds.map(expected),native={};
     assert.equal(new Set(checksums).size,seeds.length);
     for(const opt of ['-O0','-O2']) {
-        run(cc,[...flags,opt,'-c',path.join(src,'simulation.c'),'-o','sim.o']);
+        run(cc,[...flags,opt,'-c',path.join(src,workload+'.c'),'-o','sim.o']);
         for(const seed of seeds) {
             run(cc,[...flags,'-DNOVA_SEED='+seed,'-c',path.join(src,'start.S'),'-o','start.o']);
             run(ld,['-m','elf64ppc','--build-id=none','-T',path.join(src,'guest.ld'),'start.o','sim.o','-o','open.elf']);
@@ -55,6 +74,6 @@ try {
             }
         }
     }
-    console.log(JSON.stringify({workload:'open freestanding PPC64 C simulation (no graphics or game)',ticks:257,
+    console.log(JSON.stringify({workload:'open freestanding PPC64 C '+workload+' (no graphics or game)',iterations:workload==='simulation'?257:193,
         seeds,checksums,runs:12,jitNativeInstructions:native}));
 } finally {fs.rmSync(dir,{recursive:true,force:true});}
