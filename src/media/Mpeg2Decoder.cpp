@@ -38,7 +38,7 @@ Yuv420Picture copy_picture(const AVFrame& frame) {
     const int w = frame.width, h = frame.height;
     if(w <= 0 || h <= 0 || int64_t(w) * h > max_pixels)
         throw std::runtime_error("invalid MPEG picture dimensions");
-    Yuv420Picture out{w, h, {}, {}, {}};
+    Yuv420Picture out{w, h, {}, {}, frame.color_range == AVCOL_RANGE_JPEG, {}};
 #ifdef AV_CODEC_FLAG_COPY_OPAQUE
     if(frame.opaque_ref) {
         uint64_t tag;
