@@ -48,6 +48,12 @@ bool transfer_list(Spu& spu,Ppu& p,Spu::Mfc::List& list) {
 // Start one captured data descriptor. The command registers are free for
 // subsequent guest writes as soon as WrCmd accepts the descriptor.
 void start_dma(Spu& spu,Ppu& p,const Spu::Mfc::Descriptor& d) {
+    if(d.cmd==0xb8) { // PUTQLLUC: 128 bytes, tag completion, no atomic-status response
+        p.translate(d.ea,128,MemoryManager::Read);
+        spu.transfer(Spu::Dma::Put,p,d.ea,d.local,128);
+        spu.mfc.reservation.reset();
+        return;
+    }
     const bool get=d.cmd>=0x40;
     if(!(d.cmd&4)) {
         spu.transfer(get?Spu::Dma::Get:Spu::Dma::Put,p,d.ea,d.local,d.size);
@@ -121,6 +127,13 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
                 if(((mfc.local|mfc.ea)&127) || mfc.local>ls.size()-128)
                     throw std::runtime_error("unaligned MFC atomic EA "+std::to_string(mfc.ea)+
                         " LSA "+std::to_string(mfc.local));
+                if(cmd==0xb8) {
+                    // Unlike the three immediate forms, the queued lock-line
+                    // store has an implicit same-tag fence (CBEA 7.8.4).
+                    Mfc::Descriptor d{cmd,mfc.tag,mfc.local,mfc.ea,128};
+                    if(mfc.lists[d.tag]) mfc.deferred.push_back(d); else start_dma(*this,*cpu,d);
+                    return true;
+                }
                 auto phys=cpu->translate(mfc.ea,128,MemoryManager::Read);
                 if(cmd==0xd0) {
                     transfer(Dma::Get,*cpu,mfc.ea,mfc.local,128);
@@ -131,7 +144,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
                 } else {
                     bool ok=cmd!=0xb4 || ReservationTable::matches(mfc.reservation,phys,cpu->memory);
                     if(ok) transfer(Dma::Put,*cpu,mfc.ea,mfc.local,128);
-                    if(cmd!=0xb8) mfc.atomic_status=cmd==0xb4?U32(!ok):2u;
+                    mfc.atomic_status=cmd==0xb4?U32(!ok):2u;
                     mfc.reservation.reset();
                 }
                 return true;

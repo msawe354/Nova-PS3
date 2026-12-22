@@ -129,5 +129,34 @@ int main() try {
           "queue-space recovery or fenced command completion failed");
     for(unsigned i=0;i<14;++i)
         check(q.p.load(0x300+16*i)==0x11112222,"MFC descriptor not captured by value");
+    // A queued lock-line store has an implicit tag-local fence (even with an
+    // unfenced earlier GETL); it must not expose the unlock before the data.
+    Harness lock;
+    lock.word(0x1000,0x80000010);lock.word(0x1004,0x100);
+    lock.word(0x1008,128);lock.word(0x100c,0x200);
+    for(unsigned i=0;i<32;++i) {
+        lock.p.store(0x200+4*i,0x81000000+i);lock.p.store(0x400+4*i,0xabab0000+i);
+    }
+    auto held=lock.p.reservations.reserve(0x400,lock.p.memory);
+    lock.config(0x2070,0x1000,16,4);lock.write(21,0x44);
+    lock.config(0x2080,0x400,0,4);lock.write(21,0xb8); // PUTQLLUC #1
+    lock.config(0x2080,0x500,0,4);lock.write(21,0xb8); // PUTQLLUC #2
+    check(held->valid && lock.p.load(0x400)==0xabab0000 && !lock.p.load(0x500) &&
+          lock.count(21)==13 && !lock.count(27),"queued lock published before older tag work");
+    lock.write(22,16);lock.write(23,2);check(!lock.count(24),"early tag completion for queued lock");
+    // An immediate GETLLAR must not be held by the tag-local queue.
+    lock.config(0x2400,0x600,0,4);lock.write(21,0xd0);
+    check(lock.count(27)==1 && lock.read(27)==4 && held->valid,"immediate atomic was serialized");
+    lock.write(26,4);
+    check(!held->valid && lock.count(21)==16 && lock.read(24)==16 &&
+          !lock.count(27),"queued lock completion should come from tag status, not atomic status");
+    for(unsigned i=0;i<32;++i)
+        check(lock.p.load(0x400+4*i)==0x81000000+i && lock.p.load(0x500+4*i)==0x81000000+i,
+              "partial, stale, or wrongly addressed 128-byte lock line");
+    // A queue-local fence is not a global fence.
+    lock.config(0x2070,0x1000,16,4);lock.write(21,0x44);
+    lock.config(0x2080,0x680,0,5);lock.write(21,0xb8);
+    check(lock.p.load(0x680)==0x81000000 && !lock.count(27),
+          "independent tag unnecessarily blocked queued lock-line publication");
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
