@@ -612,3 +612,14 @@ strip with shuffled vertex addresses, overlap-sensitive color blending, and all
 64 distinct texels of a textured quad. The largest allowed input and final
 index are checked without GPU-specific assumptions. This is not an assertion
 of RSX-specific diagonal choice for nonplanar quads, flat shading or game FPS.
+
+
+### Windows cooperative waits
+
+A private thread-owned [Windows waitable timer](https://learn.microsoft.com/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw)
+uses a [relative due time](https://learn.microsoft.com/windows/win32/api/synchapi/nf-synchapi-setwaitabletimer).
+Older hosts, API failure, and the process-local `NOVA_WIN_TIMER=standard`
+setting use the standard sleep path instead. Neither path changes the system
+timer resolution. The normal and fallback tests check that a guest delay
+does not finish early or duplicate a pending display callback.
+The handle-lifetime test retires 48 separate host scheduling threads.
