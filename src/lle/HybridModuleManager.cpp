@@ -34,10 +34,12 @@ bool HybridModuleManager::invoke(Ppu& cpu,HleTiming* timing) const {
     cpu.fetch(cpu.pc);
     // Direct binding skips the PPU import stub's TOC spill.
     if(cpu.gpr[1]) {
-        auto slot=cpu.gpr[1]+40;
-        cpu.pages.require(slot,8,MemoryManager::Write);
-        cpu.store(slot,cpu.gpr[2]>>32);
-        cpu.store(slot+4,cpu.gpr[2]);
+        // r1 is a guest effective address, not necessarily a low RAM address.
+        if(cpu.gpr[1]>UINT32_MAX-47u) throw std::out_of_range("invalid guest linkage area");
+        const auto phys=cpu.translate(cpu.gpr[1]+40,8,MemoryManager::Write);
+        auto toc=cpu.gpr[2];
+        if constexpr(std::endian::native==std::endian::little) toc=std::byteswap(toc);
+        std::memcpy(cpu.memory.data()+phys,&toc,sizeof(toc));
     }
     if(auto e=exports.find(i->second);e!=exports.end()) {
         auto [entry,toc]=e->second;
