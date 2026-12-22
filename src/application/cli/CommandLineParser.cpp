@@ -17,9 +17,18 @@ std::optional<CommandLineOptions> parse_command_line(Arguments args) {
             return CommandLineOptions{Mode::Auto, first};
     }
     const auto path_at=[&](std::size_t i) {return i<args.size() && *args[i] && *args[i]!='-';};
-    if (args.size()==4 && first=="--elf" && path_at(1) &&
-        std::filesystem::path(args[2])=="--pad-replay" && path_at(3))
-        return CommandLineOptions{Mode::Executable,args[1],args[3]};
+    if (args.size()>2 && (first=="--elf" || first=="--boot") && path_at(1)) {
+        CommandLineOptions opts{first=="--elf"?Mode::Executable:Mode::Boot,args[1]};
+        for (std::size_t i=2;i<args.size();i+=2) {
+            if (!path_at(i+1)) return std::nullopt;
+            const std::filesystem::path flag(args[i]);
+            if (flag=="--cache" && opts.cache.empty()) opts.cache=args[i+1];
+            else if (flag=="--pad-replay" && opts.mode==Mode::Executable && opts.pad_replay.empty())
+                opts.pad_replay=args[i+1];
+            else return std::nullopt;
+        }
+        return opts;
+    }
     if (args.size()!=2 || !path_at(1))
         return std::nullopt;
     if (first == "--boot") return CommandLineOptions{Mode::Boot, args[1]};

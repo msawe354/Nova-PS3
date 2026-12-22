@@ -8,7 +8,7 @@
 #include <optional>
 
 namespace nova {
-constexpr std::string_view cache_root="/dev_hdd1/cache";
+constexpr auto cache_root=DiscFileTable::cache_root;
 static std::time_t disc_time(const std::filesystem::path& file) {
     using namespace std::chrono;
     return system_clock::to_time_t(file_clock::to_sys(std::filesystem::last_write_time(file)));
@@ -29,29 +29,31 @@ static void write_stat(Ppu& p,uint64_t out,bool dir,bool cache,uint64_t size,std
     put64(36,size);
     put64(44,cache?4096:2048);
 }
+static void mount_cache(Ppu& p) try {
+    auto addr=p.gpr[3];
+    if(!addr) {p.gpr[3]=0x8002bc03;return;}
+    auto start=p.translate(addr,32,MemoryManager::Read);
+    auto ptr=p.memory.data()+start;
+    auto end=std::find(ptr,ptr+32,0);
+    if(end==ptr+32) {p.gpr[3]=0x8002bc03;return;}
+    std::string name(ptr,end);
+    auto dst=p.translate(addr+32,cache_root.size()+1,MemoryManager::Write);
+    auto& table=p.sysutil.files;
+    if(!table) table=std::make_shared<DiscFileTable>();
+    bool reuse=table->cache_id==name;
+    if(!reuse) table->clear_cache();
+    table->cache_id=name;
+    table->cache_mounted=true;
+    std::memcpy(p.memory.data()+dst,cache_root.data(),cache_root.size()+1);
+    p.gpr[3]=reuse?1:0;
+} catch(const std::out_of_range&) {p.gpr[3]=0x8002bc03;}
 HostCall cache_function(uint32_t id) {
     if(id==0x744c1544) return [](Ppu& p) {
         auto& table=p.sysutil.files;
-        if(!table || !table->cache_id) {p.gpr[3]=0x8002bc04;return;}
+        if(!table || !table->cache_mounted) {p.gpr[3]=0x8002bc04;return;}
         table->clear_cache(); p.gpr[3]=0;
     };
-    if(id==0x1e7bff94) return [](Ppu& p) {
-        auto addr=p.gpr[3];
-        if(!addr) {p.gpr[3]=0x8002bc03;return;}
-        auto start=p.translate(addr,32,MemoryManager::Read);
-        auto ptr=p.memory.data()+start;
-        auto end=std::find(ptr,ptr+32,0);
-        if(end==ptr+32) {p.gpr[3]=0x8002bc03;return;}
-        std::string name(ptr,end);
-        auto dst=p.translate(addr+32,cache_root.size()+1,MemoryManager::Write);
-        auto& table=p.sysutil.files;
-        if(!table) table=std::make_shared<DiscFileTable>();
-        bool reuse=table->cache_id==name;
-        if(!reuse) table->clear_cache();
-        table->cache_id=name;
-        std::memcpy(p.memory.data()+dst,cache_root.data(),cache_root.size()+1);
-        p.gpr[3]=reuse?1:0;
-    };
+    if(id==0x1e7bff94) return mount_cache;
     return nullptr;
 }
 uint32_t disc_call(Ppu& p,uint32_t op) {
@@ -59,6 +61,17 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
                        badfd=0x8001002a,io=0x8001002b;
     auto& s=p.sysutil;
     auto a=p.gpr[3],b=p.gpr[4],c=p.gpr[5],d=p.gpr[6];
+    // Resize a guest-owned VFS buffer. Existing descriptors keep independent
+    // offsets; their subsequent read/stat/append observes the new shared size.
+    auto resize_file=[&](DiscFileTable::Buffer& file,uint64_t size)->uint32_t {
+        if(size==file.size()) return 0;
+        if(size>DiscFileTable::capacity ||
+           (size>file.size() && size-file.size()>s.files->free_bytes())) return 0x80010023;
+        file.resize(static_cast<size_t>(size));
+        file.modified=std::time(nullptr);
+        if(file.cache) s.files->cache_dirty=true;
+        return 0;
+    };
     auto writable=[&](uint64_t addr,uint64_t n){
         if(!addr) return false;
         try {p.translate(addr,n,MemoryManager::Write);return true;}
@@ -66,7 +79,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
     };
     auto result=[&](uint64_t n){ if(d) {p.store(d,n>>32); p.store(d+4,n);} };
     if((op==808 || op==809) && !writable(b,52)) return fault;
-    if(op==801 || op==805 || op==808 || op==811 || op==813 || op==814 || op==840) {
+    if(op==801 || op==805 || op==808 || op==811 || op==813 || op==814 || op==831 || op==840) {
         if(!a || (op==801 && !writable(c,4))) return fault;
         std::string path;
         for(;;++a) {
@@ -77,7 +90,18 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
             if(path.size()>=1024) return invalid;
             path+=char(p.memory[offset]);
         }
-        if(op!=801 && path.ends_with('/')) path.pop_back();
+        if(op!=801 && op!=831 && path.ends_with('/')) path.pop_back();
+        if((path==cache_root || path.starts_with(DiscFileTable::cache_prefix)) &&
+           (!s.files || !s.files->cache_mounted)) return missing;
+        if(op==831) {
+            if(path=="/dev_bdvd" || path.starts_with("/dev_bdvd/")) return 0x80010026;
+            if(!s.files) return missing;
+            if(s.files->directories.contains(path)) return 0x80010012;
+            if(!s.files->writable_path(path)) return missing;
+            auto file=s.files->files.find(path);
+            if(file==s.files->files.end()) return missing;
+            return resize_file(*file->second,b);
+        }
         if(op==840) {
             if(!writable(b,4) || !writable(c,8)) return fault;
             if(path!="/dev_hdd0" && path!="/dev_hdd1" &&
@@ -107,6 +131,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
             }
             auto parent=table.directories.find(path.substr(0,path.rfind('/')));
             if(parent!=table.directories.end()) parent->second.modified=std::time(nullptr);
+            if(path.starts_with(DiscFileTable::cache_prefix)) table.cache_dirty=true;
             return 0;
         }
         if(op==805) {
@@ -162,6 +187,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
             auto now=std::time(nullptr);
             table.directories.emplace(path,DiscFileTable::Directory{uint32_t(b&0777),now});
             parent->second.modified=now;
+            if(path.starts_with(DiscFileTable::cache_prefix)) table.cache_dirty=true;
             return 0;
         }
         if(op==808) {
@@ -200,12 +226,14 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
                     if(files.size()>=4096) return 0x80010023;
                     files[path]=std::make_shared<DiscFileTable::Buffer>();
                     files[path]->cache=path.starts_with("/dev_hdd1/");
+                    if(files[path]->cache) s.files->cache_dirty=true;
                     parent->second.modified=std::time(nullptr);
                 } else if((b&0xa00)==0xa00) return 0x80010014;
                 f.buffer=files.at(path);
                 if((b&0x400) && (b&3)) {
                     f.buffer->clear();
                     f.buffer->modified=std::time(nullptr);
+                    if(f.buffer->cache) s.files->cache_dirty=true;
                 }
                 f.pos=0; f.flags=b;
                 p.store(c,i+3);
@@ -246,6 +274,10 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         return 0;
     }
     if(!f.stream.is_open() && !f.buffer) return badfd;
+    if(op==832) {
+        if(!f.buffer || !(f.flags&3)) return badfd;
+        return resize_file(*f.buffer,b);
+    }
     if(op==804) {
         if(f.buffer) f.buffer.reset(); else f.stream.close();
         return 0;
@@ -286,6 +318,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
             });
             f.buffer->modified=std::time(nullptr);
             f.pos=pos+c;
+            if(f.buffer->cache) s.files->cache_dirty=true;
         }
         result(c);return 0;
     }
