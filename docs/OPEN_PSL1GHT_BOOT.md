@@ -112,3 +112,16 @@ They reached cellSysmoduleLoadModule(SYSMODULE_NET), NID 0x32267a31, PC
 No menu, gameplay frame, network connection or FPS is implied. An independent
 PPC64 ELF invokes LV2 using real allocated objects, checks aligned gap selection
 and unmap/remap, RO protection, invalid input and preservation of the RAM quota.
+
+## Sysutil callbacks in sparse executable segments
+
+A PPU callback descriptor can point to a high static guest code address.
+Registration and dispatch now use the same execute check as instruction
+fetch; neither the read-only data region, a gap, nor the low private backing
+alias becomes executable. The open ELF fixture registers a high descriptor
+and executes its high callback, verifies the delivered event and user word
+through the descriptor TOC, and checks the original SP and TOC on return.
+[PSL1GHT's callback declaration](https://github.com/ps3dev/PSL1GHT/blob/57d5fc4/ppu/include/sysutil/sysutil.h)
+and [ClassiCube's Window_PreInit](https://github.com/ClassiCube/ClassiCube/blob/b234c4f/src/ps3/Window_PS3.c#L23-L34)
+are reference callers; the fixture is independent, not an actual game boot
+milestone or a frame measurement.

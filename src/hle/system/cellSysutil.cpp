@@ -15,7 +15,7 @@ std::optional<SysutilCallbackEntry> sysutil_descriptor(const Ppu& p,uint64_t ptr
             return value;
         };
         auto entry=word(0);
-        if(!entry || (entry&3) || !p.pages.allows(entry,4,MemoryManager::Execute)) return {};
+        if(!entry || (entry&3) || !p.can_fetch(entry)) return {};
         return SysutilCallbackEntry{entry,word(4)};
     } catch(const std::out_of_range&) {return {};}
 }
