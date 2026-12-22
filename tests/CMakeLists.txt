@@ -16,6 +16,7 @@ if(NOVA_NODE AND NOVA_GIT)
     add_test(NAME compatibility_database COMMAND "${NOVA_NODE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompatibilityDatabase.cjs")
 endif()
+nova_test(hle_timing integration/TestHleTiming.cpp)
 nova_test(ppu unit/ppu/TestPPUInteger.cpp)
 nova_test(vmx unit/ppu/TestPPUVector.cpp)
 nova_test(cell integration/TestPPUSPUCommunication.cpp)
@@ -89,6 +90,11 @@ add_test(NAME audio_guest COMMAND "${CMAKE_COMMAND}" -E env --unset=NOVA_AUDIO
 set_tests_properties(audio_guest PROPERTIES FIXTURES_REQUIRED open_audio_guest
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}" TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 42"
     FAIL_REGULAR_EXPRESSION "PPU exit: 9|Stopped at PC=")
+if(NOVA_NODE)
+    add_test(NAME hle_timing_guest COMMAND "${NOVA_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestHleTimingGuest.cjs"
+        "$<TARGET_FILE:nova>" "${CMAKE_BINARY_DIR}/audio-notify-fixture.elf")
+    set_tests_properties(hle_timing_guest PROPERTIES FIXTURES_REQUIRED open_audio_guest TIMEOUT 30)
+endif()
 nova_test(savedata integration/TestSaveData.cpp)
 nova_test(spu_channels unit/spu/TestSPUChannels.cpp)
 nova_test(mfc_lists unit/spu/TestMFCLists.cpp)

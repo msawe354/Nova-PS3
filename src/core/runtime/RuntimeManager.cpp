@@ -1,6 +1,8 @@
 #include "jit/JITManager.hpp"
 #include "audio/AudioTiming.hpp"
 #include "core/Emulator.hpp"
+#include "diagnostics/HleTiming.hpp"
+#include <string_view>
 #include "kernel/LV2Kernel.hpp"
 #include "hle/storage/SaveSession.hpp"
 #include "hle/system/SysutilCallback.hpp"
@@ -14,6 +16,13 @@ namespace nova {
 void stop_motors(Ppu&);
 unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,RuntimeStats* stats) try {
     struct StopFeedback {Ppu& p; ~StopFeedback(){stop_motors(p);}} feedback{cpu};
+    struct ReportHle {
+        HleTiming timing;
+        const char* flag=std::getenv("NOVA_HLE_TIMING");
+        bool enabled=flag && std::string_view(flag)=="1";
+        ~ReportHle(){if(enabled) timing.print(stderr);}
+    } hle_report;
+    auto* hle_timer=hle_report.enabled?&hle_report.timing:nullptr;
     Lv2 kernel;
     JITManager jit;
     struct ProfileJit {
@@ -106,7 +115,7 @@ unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,Run
         if(trace && start_budget-budget<180) std::fprintf(stderr,"%x %08x %x %x %x %x %x %x\n",
             unsigned(cpu.pc),cpu.fetch(cpu.pc),unsigned(cpu.gpr[1]),unsigned(cpu.gpr[2]),
             unsigned(cpu.gpr[3]),unsigned(cpu.gpr[4]),unsigned(cpu.gpr[9]),unsigned(cpu.gpr[31]));
-        if(modules && modules->invoke(cpu)) {
+        if(modules && modules->invoke(cpu,hle_timer)) {
             if(cpu.sysutil.process_exit) {
                 exiting=cpu.sysutil.process_exit;
                 cpu.sysutil.process_exit.reset();

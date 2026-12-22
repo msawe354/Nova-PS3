@@ -1,4 +1,5 @@
 #include "lle/HybridModuleManager.hpp"
+#include "diagnostics/HleTiming.hpp"
 #include <iomanip>
 #include <sstream>
 #include <cstdlib>
@@ -25,7 +26,7 @@ unsigned HybridModuleManager::instructions_before_import(uint64_t pc,unsigned li
     const auto until=(it->first-pc)/4;
     return until<limit?static_cast<unsigned>(until):limit;
 }
-bool HybridModuleManager::invoke(Ppu& cpu) const {
+bool HybridModuleManager::invoke(Ppu& cpu,HleTiming* timing) const {
     if(imports.empty() || cpu.pc<imports.begin()->first || cpu.pc>imports.rbegin()->first)
         return false;
     auto i=imports.find(cpu.pc);
@@ -64,7 +65,10 @@ bool HybridModuleManager::invoke(Ppu& cpu) const {
     auto stub=cpu.pc;
     static const char* trace=std::getenv("NOVA_TRACE_MODULE");
     auto arg=cpu.gpr[3];
-    try { fn(cpu); }
+    try {
+        if(timing) timing->measure([&]{fn(cpu);});
+        else fn(cpu);
+    }
     catch(const std::exception& e) {
         throw std::runtime_error(import_name(module,nid)+": "+e.what());
     }
