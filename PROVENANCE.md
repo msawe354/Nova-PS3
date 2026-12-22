@@ -620,6 +620,18 @@ rejection of NPOT swizzles. A second independent fixture writes 128×32 in
 recursive quadrant order and compares every pixel. No external texture data,
 commercial executable, or performance/compatibility claim is involved.
 
+The follow-up accepts a nominal `width * 4` in the 2D ARGB8 SWZ descriptor as
+well as zero. [ClassiCube ApplyTexture](https://github.com/ClassiCube/ClassiCube/blob/master/src/ps3/Graphics_PS3.c)
+sets this field; [PSL1GHT LoadTexture](https://github.com/ps3dev/PSL1GHT/blob/f649a08f/ppu/librsx/commands_impl.h)
+preserves it in the size/depth register. It is not a linear row stride.
+Noncanonical nonzero values, NPOT sizes and other unverified layouts remain
+rejected. The separate `compiled_swizzled_panel` test compiles a PPC64 guest
+with interleaved F32 position/UV and U8 colour, local 16-bit indices and a
+distinctive original Morton texture. Both pitch spellings are checked in the
+guest's VRAM and by an independent full scanout oracle in interpreter and JIT
+modes. Padded values are also rejected by the FIFO test. No third-party
+texture, shader, executable or capture is shipped.
+
 ### RSX planar convex QUADS and QUAD_STRIP
 
 Mode values are from [PSL1GHT GCM](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h).

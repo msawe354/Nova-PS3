@@ -475,7 +475,15 @@ void swizzled_argb() {
                 check(s.pixel(x,y)==(modified && x==w-1 && y==h-1?cpu_color:color(y*w+x)),
                       "wrong swizzled 2D packed color or stale texel");
         };
-        verify(false);verify(false);store(31,cpu_color);verify(true);
+        verify(false);
+        // PSL1GHT writes depth:1 and the application's nominal row byte size.
+        // A Morton source still has no linear row stride.
+        s.packet({0x41840,(1u<<20)|s.row});
+        verify(false);store(31,cpu_color);verify(true);
+        s.packet({0x41840,0});verify(true);
+        s.packet({0x41840,(1u<<20)|(s.row+4)});
+        try {s.draw();throw std::runtime_error("accepted unverified padded swizzled texture pitch");}
+        catch(const std::runtime_error& e) {if(std::string_view(e.what())!="unsupported GCM swizzled layout") throw;}
         check(s.c.texture_work.decoded==2 && s.c.texture_work.uploaded_bytes==132 &&
               s.c.texture_work.partial_uploads==1,"wrong swizzled upload region");
     }
@@ -867,6 +875,7 @@ int main(int argc,char** argv) try {
     if(argc==2 && std::string_view(argv[1])=="--bc1-reference") block_texture(true);
     else if(argc==2 && std::string_view(argv[1])=="--bc2-reference") block_alpha(false,true);
     else if(argc==2 && std::string_view(argv[1])=="--bc3-reference") block_alpha(true,true);
+    else if(argc==2 && std::string_view(argv[1])=="--swizzled-pitch") swizzled_argb();
     else if(argc==2 && std::string_view(argv[1])=="--fp-exp-log") fragment_exp_log();
     else if(argc==2 && std::string_view(argv[1])=="--rcp") {fragment_window_w();fragment_reciprocal_specials();}
     else if(argc==2 && std::string_view(argv[1])=="--wpos") fragment_window_w();

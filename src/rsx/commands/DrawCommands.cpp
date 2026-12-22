@@ -86,7 +86,9 @@ Texture load_layout(Ppu& p,Context& ctx,unsigned unit,unsigned slot) {
     const TextureRect full{0,0,(t.width+Side-1)/Side,(t.height+Side-1)/Side};
     if constexpr(Swizzled) {
         static_assert(Side==1 && UnitBytes==4);
-        if(pitch || !std::has_single_bit(t.width) || !std::has_single_bit(t.height))
+        // PSL1GHT preserves the caller's pitch even for SWZ. Some open
+        // applications provide the nominal byte width; it is not a row stride.
+        if((pitch && pitch!=t.width*UnitBytes) || !std::has_single_bit(t.width) || !std::has_single_bit(t.height))
             throw std::runtime_error("unsupported GCM swizzled layout");
         pitch=t.width*4; // linear-equivalent size for the overall bounds check only
     }
