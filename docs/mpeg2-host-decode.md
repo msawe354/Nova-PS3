@@ -130,12 +130,15 @@ WAV sample data (no encoding loss, no extra padding).
 
 ## Guest metadata queries (not guest decoding)
 
-The HLE resolver exposes exactly two ordinary `cellPamf` imports for version
-0041: `cellPamfGetHeaderSize` (0xca8181c1) and
-`cellPamfGetStreamOffsetAndSize` (0x44f5c9e3). Guests can explicitly load/query/unload the limited HLE module through
+The HLE resolver exposes exactly three ordinary `cellPamf` imports for version
+0041: `cellPamfGetHeaderSize` (0xca8181c1),
+`cellPamfGetStreamOffsetAndSize` (0x44f5c9e3) and `cellPamfGetHeaderSize2`
+(0x90fc9a59). Guests can explicitly load/query/unload the limited HLE module through
 `cellSysmodule` (ID 0x12); this does not make unimplemented imports resolvable.
-Both size queries read just the 16-byte
-container prefix. Sizes in guest memory are 64-bit big-endian byte counts,
+The first two size queries read just the 16-byte
+container prefix. HeaderSize2 can return the minimum header through the end
+of the declared sequence metadata, excluding entry tables and trailing sector
+padding; only then is an additional size word read. Sizes in guest memory are 64-bit big-endian byte counts,
 not sector counts. A supplied nonzero file size must match the full extent;
 an omitted output is not touched. All requested writable ranges are checked
 before either is changed. A malformed prefix, unsupported version or bad
@@ -148,3 +151,12 @@ import loader in interpreter and JIT modes. With the external muxer enabled,
 `pamf_generated_reference` also passes the generated A/V file's actual prefix
 and size through the same ELF. Direct tests cover out-of-range memory and
 64-bit results larger than 4 GiB without allocating or reading those extents.
+
+The mounted test runs another original PPU ELF that uses LV2 file calls on a
+temporary test-only `/dev_bdvd`: open the generated file, get its length, read
+the prefix and sequence size, call the three HLE imports, seek to the actual
+returned data offset, recognize the first MPEG pack and close the file. The
+host does not supply a decoded header or a prefilled input buffer. A generated
+empty pack exercises this without external dependencies; with the optional
+muxer it also runs against the independent two-track A/V fixture. This is a
+guest read and metadata/seek check, not guest video or audio playback.

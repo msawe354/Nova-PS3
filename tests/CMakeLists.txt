@@ -229,6 +229,8 @@ if(NOVA_PAMF_ORACLE)
 endif()
 
 nova_test(pamf_guest_metadata integration/TestPamfGuest.cpp)
+add_test(NAME pamf_metadata_mounted COMMAND pamf_guest_metadata_tests --mini)
+set_tests_properties(pamf_metadata_mounted PROPERTIES TIMEOUT 10)
 add_test(NAME pamf_metadata_fixture COMMAND pamf_guest_metadata_tests --fixture pamf-metadata.elf)
 set_tests_properties(pamf_metadata_fixture PROPERTIES FIXTURES_SETUP generated_pamf_guest)
 foreach(jit IN ITEMS 0 1)

@@ -1,4 +1,7 @@
 #include "hle/HLEModule.hpp"
+#include "filesystem/devices/DevBDVD.hpp"
+#include "loader/elf/ELFLoader.hpp"
+#include "../fixtures/SFO.hpp"
 #include <array>
 #include <fstream>
 #include <iostream>
@@ -6,7 +9,7 @@
 #include <string_view>
 
 namespace {
-constexpr uint32_t header_nid=0xca8181c1,extents_nid=0x44f5c9e3;
+constexpr uint32_t header_nid=0xca8181c1,extents_nid=0x44f5c9e3,header2_nid=0x90fc9a59;
 void check(bool ok,const char* what) {if(!ok) throw std::runtime_error(what);}
 void direct() {
     nova::Ppu p(4*65536);
@@ -47,24 +50,37 @@ void direct() {
     prefix(h,0,1);check(call(extents_nid,h,2048,dst,0)==0x80610502 && wide(dst)==2048,"zero offset accepted");
     prefix(h,2,0);check(call(extents_nid,h,4096,dst,dst+8)==0 && wide(dst)==4096 && !wide(dst+8),
                          "valid zero-payload metadata rejected");
+    prefix(h,1,2);p.store(h+0x50,0x94);
+    check(!call(header2_nid,h,6144,0,dst) && wide(dst)==2048 &&
+          !call(header2_nid,h,6144,2,dst) && wide(dst)==0xe8,"wrong minimal prefix vs full header");
+    check(!call(header2_nid,h,6144,3,0),"optional size output not honored");
+    p.store(h+0x50,UINT32_MAX);
+    const auto snapshot=p.memory;
+    check(call(header2_nid,h,6144,2,dst)==0x80610502 && p.memory==snapshot &&
+          call(header2_nid,h,6144,4,dst)==0x80610503 && p.memory==snapshot &&
+          call(header2_nid,65536-16,0,2,dst)==0x80610503 && p.memory==snapshot,
+          "malformed, unavailable or unsupported minimal-header query changed output");
+
 }
 // Emit an original small PPU ELF. Its import table is consumed by the normal
-// ELF loader. Only the first 16 input bytes, NOT the media payload, enter RAM.
-void fixture(const char* filename,const char* own_pam) {
-    constexpr unsigned entry=0x100,fail=0x3a0,proc=0x400,imports=0x440,name=0x4a0,
-        nids=0x4b0,stubs=0x4b8,code=0x4c0,prefix=0x500,out=0x520,sysmod=0x650;
-    nova::Ppu image(2048);
+// ELF loader. In mounted mode, the guest itself reads the header and first
+// pack word, then closes its descriptor. The host does not fill those buffers.
+void fixture(const char* filename,const char* own_pam,bool mounted=false) {
+    constexpr unsigned entry=0x800,fail=0x1200,proc=0x400,imports=0x440,name=0x4a0,
+        nids=0x4b0,stubs=0x4c0,code=0x4d0,prefix=0x500,out=0x580,sysmod=0x650,
+        path=0x700,fd=0x740,count=0x748,word=0x750,disk_size=0x758;
+    nova::Ppu image(0x1400);
     image.store(0,0x7f454c46);image.store(4,0x02020100);image.store(16,0x00020015);
     image.store(20,1);image.store(28,entry);image.store(36,64);image.store(52,0x00400038);
     image.store(56,0x00020000);image.store(64,1);image.store(68,7);
     image.store(100,image.memory.size());image.store(108,image.memory.size());
     image.store(120,0x60000002);image.store(140,proc);image.store(164,32);
     image.store(proc,32);image.store(proc+4,0x1b434cec);image.store(proc+24,imports);image.store(proc+28,imports+88);
-    image.store(imports,0x2c000001);image.store(imports+4,2);image.store(imports+16,name);
+    image.store(imports,0x2c000001);image.store(imports+4,3);image.store(imports+16,name);
     image.store(imports+20,nids);image.store(imports+24,stubs);
     std::memcpy(image.memory.data()+name,"cellPamf",9);
-    image.store(nids,header_nid);image.store(nids+4,extents_nid);
-    image.store(stubs,code);image.store(stubs+4,code+4);image.store(code,0x4e800020);image.store(code+4,0x4e800020);
+    image.store(nids,header_nid);image.store(nids+4,extents_nid);image.store(nids+8,header2_nid);
+    image.store(stubs,code);image.store(stubs+4,code+4);image.store(stubs+8,code+8);image.store(code+8,0x4e800020);image.store(code,0x4e800020);image.store(code+4,0x4e800020);
     constexpr std::array<uint32_t,3> lifecycle{0x5a59e258,0x32267a31,0x112a5ee9}; // query, load, unload
     image.store(imports+44,0x2c000001);image.store(imports+48,lifecycle.size());
     image.store(imports+60,0x600);image.store(imports+64,0x620);image.store(imports+68,0x630);
@@ -77,11 +93,12 @@ void fixture(const char* filename,const char* own_pam) {
     if(own_pam) {
         std::ifstream in(own_pam,std::ios::binary|std::ios::ate);
         const auto len=in.tellg();check(bool(in) && len>=2048 && len<=0x7fffffff,"invalid generated input size");
-        input_size=uint32_t(len);in.seekg(0);in.read(reinterpret_cast<char*>(image.memory.data()+prefix),16);
+        input_size=uint32_t(len);in.seekg(0);
+        if(!mounted) in.read(reinterpret_cast<char*>(image.memory.data()+prefix),0x54);
         check(bool(in),"could not read generated prefix");
     } else {
         image.store(prefix,0x50414d46);image.store(prefix+4,0x30303431);
-        image.store(prefix+8,1);image.store(prefix+12,2);
+        image.store(prefix+8,1);image.store(prefix+12,2);image.store(prefix+0x50,0x64);
     }
     // Independent expected values for the data produced by this fixture or
     // PAMFtool's one-sector test headers; do not derive them from the query.
@@ -96,8 +113,28 @@ void fixture(const char* filename,const char* own_pam) {
     auto args=[&](uint32_t n){imm(3,prefix);imm(4,n);imm(5,out);imm(6,out+8);};
     auto module=[&](unsigned i,uint32_t expected){imm(3,0x12);bl(sysmod+4*i);check_r3(expected);};
     module(0,0x80012003);module(1,0);module(0,0);module(1,0x80012001);
-    args(input_size);bl(code+4);check_r3(0);
+    auto syscall=[&](unsigned id){imm(11,id);emit(0x44000002);check_r3(0);};
+    auto load_fd=[&](){emit(0x80600000|fd);}; // lwz r3,fd(0)
+    if(mounted) {
+        constexpr char file[]="/dev_bdvd/PS3_GAME/USRDIR/open.pam";
+        std::memcpy(image.memory.data()+path,file,sizeof(file));
+        imm(3,path);imm(4,0);imm(5,fd);imm(6,0);syscall(801);
+        load_fd();imm(4,0);imm(5,2);imm(6,disk_size);syscall(818);
+        check_word(disk_size,0);check_word(disk_size+4,input_size);
+        load_fd();imm(4,0);imm(5,0);imm(6,count);syscall(818);
+        load_fd();imm(4,prefix);imm(5,0x54);imm(6,count);syscall(802);check_word(count+4,0x54);
+    }
+    args(input_size);if(mounted) emit(0xe8800000|disk_size); // ld r4,file length reported by LV2
+    bl(code+4);check_r3(0);
     check_word(out,0);check_word(out+4,2048);check_word(out+8,0);check_word(out+12,input_size-2048);
+    if(mounted) {
+        load_fd();emit(0xe8800000|out);imm(5,0);imm(6,count);syscall(818); // guest seeks its returned offset
+        check_word(count+4,2048);
+        load_fd();imm(4,word);imm(5,4);imm(6,count);syscall(802);
+        check_word(count+4,4);check_word(word,0x000001ba);
+        load_fd();syscall(804);
+    }
+    args(input_size);imm(5,2);imm(6,out);bl(code+8);check_r3(0);check_word(out+4,own_pam?0xe8:0xb8);
     args(input_size+1);bl(code+4);check_r3(0x80610502);check_word(out+12,input_size-2048);
     args(0);imm(5,out+8);bl(code);check_r3(0);check_word(out+12,2048);
     module(2,0);module(0,0x80012003);
@@ -106,11 +143,51 @@ void fixture(const char* filename,const char* own_pam) {
     std::ofstream f(filename,std::ios::binary);
     f.write(reinterpret_cast<const char*>(image.memory.data()),image.memory.size());check(bool(f),"ELF write failed");
 }
+void stream_from_disc(const char* own_clip,const std::filesystem::path& root) {
+    // No EBOOT or disc boot path is used. Load only the original generated ELF.
+    const auto game=root/"PS3_GAME";std::filesystem::create_directories(game/"USRDIR");
+    std::filesystem::copy_file(own_clip,game/"USRDIR"/"open.pam",std::filesystem::copy_options::overwrite_existing);
+    const auto info=sample_sfo();
+    {std::ofstream out(game/"PARAM.SFO",std::ios::binary);
+     out.write(reinterpret_cast<const char*>(info.data()),info.size());check(bool(out),"cannot write test SFO");}
+    const auto elf=root/"open.elf";const auto file=elf.string();
+    fixture(file.c_str(),own_clip,true);
+    std::ifstream in(elf,std::ios::binary);std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in),{}};
+    check(!bytes.empty(),"missing generated ELF");
+    nova::HybridModuleManager modules;auto cpu=nova::load_elf(bytes,&modules);
+    cpu.sysutil.disc=std::make_shared<nova::Bdvd>(root);
+    check(nova::execute(cpu,1000000,&modules)==42,"PPU could not read, size, seek and identify a real pack");
+    std::cout<<"PPU exit: 42; guest filesystem read header and first program-stream pack"<<'\n';
+}
+
+// A complete ordinary, generated 0041 envelope with a one-sector program
+// stream made of a pack, one padding packet and an end code. No codec data.
+void minimal_disc() {
+    const std::filesystem::path root="pamf-open-mini-fixture";
+    std::filesystem::create_directories(root);
+    const auto input=(root/"source.pam").string();
+    nova::Ppu file(4096);
+    file.store(0,0x50414d46);file.store(4,0x30303431);file.store(8,1);file.store(12,1);
+    file.store(0x50,0x94);file.store(0x70,0x74);file.store(0x82,0x62);file.store(0x6a,2);
+    file.memory[0x6f]=file.memory[0x81]=1;file.memory[0x87]=2;
+    file.memory[0x88]=0x1b;file.memory[0x8c]=0xe0;
+    file.memory[0xb8]=0x80;file.memory[0xbc]=0xbd;file.memory[0xbd]=0x40;
+    file.memory[0xca]=2;file.memory[0xcb]=1;file.memory[0xcc]=0x40;
+    const std::array<uint8_t,20> pack{0,0,1,0xba,0x44,0,4,0,4,1,0,0,3,0xf8,0,0,1,0xbe,7,0xe8};
+    std::copy(pack.begin(),pack.end(),file.memory.begin()+2048);
+    std::fill(file.memory.begin()+2048+pack.size(),file.memory.end()-4,0xff);file.store(4092,0x000001b9);
+    {std::ofstream out(input,std::ios::binary);
+     out.write(reinterpret_cast<const char*>(file.memory.data()),file.memory.size());check(bool(out),"cannot write test pack");}
+    stream_from_disc(input.c_str(),root/"mounted");
+}
+
 }
 int main(int argc,char** argv) try {
     if(argc==1) direct();
     else if((argc==3 || argc==4) && std::string_view(argv[1])=="--fixture")
         fixture(argv[2],argc==4?argv[3]:nullptr);
+    else if(argc==3 && std::string_view(argv[1])=="--mounted") stream_from_disc(argv[2],"pamf-open-external-disc");
+    else if(argc==2 && std::string_view(argv[1])=="--mini") minimal_disc();
     else return 2;
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

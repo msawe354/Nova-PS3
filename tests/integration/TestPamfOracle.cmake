@@ -67,3 +67,9 @@ execute_process(COMMAND "${NOVA}" --elf "${dir}/guest.elf" OUTPUT_VARIABLE guest
 if(NOT "${guest_stdout}${guest_stderr}" MATCHES "PPU exit: 42" OR guest_rc)
     message(FATAL_ERROR "PAMF guest metadata check failed: ${guest_rc}: ${guest_stdout} ${guest_stderr}")
 endif()
+
+execute_process(COMMAND "${GUESTMETA}" --mounted "${dir}/av.pam" OUTPUT_VARIABLE mounted
+    COMMAND_ERROR_IS_FATAL ANY)
+if(NOT mounted MATCHES "PPU exit: 42; guest filesystem read header and first program-stream pack")
+    message(FATAL_ERROR "guest mounted I/O did not complete")
+endif()

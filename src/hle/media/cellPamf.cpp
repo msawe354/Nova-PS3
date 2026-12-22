@@ -14,7 +14,8 @@ void put_u64(Ppu& p,const WriteSpan& out,uint64_t value) {
         return true;
     });
 }
-uint32_t sizes(Ppu& p,bool both) {
+enum class Query { Header, Both, HeaderWithFlags };
+uint32_t sizes(Ppu& p,Query query) {
     constexpr uint32_t bad_argument=0x80610503;
     std::array<uint8_t,16> prefix;
     try {
@@ -31,11 +32,27 @@ uint32_t sizes(Ppu& p,bool both) {
         case media::PamfExtentStatus::Size: return 0x80610502;
         case media::PamfExtentStatus::Ok: break;
         }
+        auto offset_out=p.gpr[5];
+        if(query==Query::HeaderWithFlags) {
+            const auto flags=p.gpr[5];
+            if(flags & ~uint64_t(3)) return bad_argument; // supported attributes only
+            offset_out=p.gpr[6];
+            if(flags&2) {
+                // The size word excludes itself. Entry-point tables and
+                // sector padding follow the end of the sequence metadata.
+                GuestSpan<MemoryManager::Read> size_field(p,p.gpr[3]+0x50,4);
+                uint64_t n=0;
+                size_field.read(p,[&](auto part){for(auto b:part) n=(n<<8)|b;});
+                const uint64_t min=0x54+n;
+                if(min>extent.offset) return 0x80610502;
+                extent.offset=min;
+            }
+        }
         // Resolve both destinations first: a bad second pointer must not
         // partially write or invalidate a reservation at the first.
         std::optional<WriteSpan> offset,data;
-        if(p.gpr[5]) offset.emplace(p,p.gpr[5],8);
-        if(both && p.gpr[6]) data.emplace(p,p.gpr[6],8);
+        if(offset_out) offset.emplace(p,offset_out,8);
+        if(query==Query::Both && p.gpr[6]) data.emplace(p,p.gpr[6],8);
         if(offset) put_u64(p,*offset,extent.offset);
         if(data) put_u64(p,*data,extent.bytes);
         return 0;
@@ -44,8 +61,9 @@ uint32_t sizes(Ppu& p,bool both) {
 }
 HostCall pamf_function(uint32_t nid) {
     switch(nid) {
-    case 0xca8181c1: return [](Ppu& p){p.gpr[3]=sizes(p,false);};
-    case 0x44f5c9e3: return [](Ppu& p){p.gpr[3]=sizes(p,true);};
+    case 0xca8181c1: return [](Ppu& p){p.gpr[3]=sizes(p,Query::Header);};
+    case 0x44f5c9e3: return [](Ppu& p){p.gpr[3]=sizes(p,Query::Both);};
+    case 0x90fc9a59: return [](Ppu& p){p.gpr[3]=sizes(p,Query::HeaderWithFlags);};
     default: return nullptr;
     }
 }
