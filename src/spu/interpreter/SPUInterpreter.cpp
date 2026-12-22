@@ -118,11 +118,9 @@ void Spu::step(Ppu* cpu) {
             dst=bytes([&](unsigned i){return i>=off && i<off+n?(n>=4?0:4-n)+i-off:16+i;});
         } else if(((code&~3u)==0x1fc || (code&~3u)==0x1dc || (code&~3u)==0x1cc) && (code&3)!=2) {
             auto n=code>=0x1fc?i7:code>=0x1dc?rhs[0]:rhs[0]>>3;
-            dst=bytes([&](unsigned i){
-                if(!(code&3)) return int(byte(src,(i+n)&15));
-                auto j=(code&3)==1?i-((-n)&31):i+(n&31);
-                return j>=16?0:int(byte(src,j));
-            });
+            using Motion=spu_shuffle::Motion;
+            const auto kind=(code&3)==0?Motion::rotate_left:(code&3)==1?Motion::shift_right:Motion::shift_left;
+            dst=spu_shuffle::motion(src,kind,n);
         } else if(code==0x1b0 || code==0x1b1 || code==0x1b2) {
             auto width=4u>>(code&3),bits=0u;
             for(unsigned i=width-1;i<16;i+=width) bits=(bits<<1)|(byte(src,i)&1);
