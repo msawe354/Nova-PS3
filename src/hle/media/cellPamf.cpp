@@ -79,13 +79,14 @@ uint32_t sizes(Ppu& p,Query query) {
     } catch(const std::out_of_range&) {return bad_argument;}
 }
 }
+HostCall pamf_reader_function(uint32_t nid);
 HostCall pamf_function(uint32_t nid) {
     switch(nid) {
     case 0x01067e22: return [](Ppu& p){p.gpr[3]=stream_filter(p);};
     case 0xca8181c1: return [](Ppu& p){p.gpr[3]=sizes(p,Query::Header);};
     case 0x44f5c9e3: return [](Ppu& p){p.gpr[3]=sizes(p,Query::Both);};
     case 0x90fc9a59: return [](Ppu& p){p.gpr[3]=sizes(p,Query::HeaderWithFlags);};
-    default: return nullptr;
+    default: return pamf_reader_function(nid);
     }
 }
 }

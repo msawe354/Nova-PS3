@@ -11,6 +11,8 @@
 
 namespace {
 constexpr uint32_t header_nid=0xca8181c1,extents_nid=0x44f5c9e3,header2_nid=0x90fc9a59,filter_nid=0x01067e22;
+constexpr uint32_t init_nid=0xb8436ee5,count_nid=0x37f723f7,index_nid=0x041cc708,
+    select_nid=0x461534b4,type_nid=0x9ab20793;
 constexpr unsigned video_filter=0x760,audio_filter=0x770;
 void check(bool ok,const char* what) {if(!ok) throw std::runtime_error(what);}
 void direct() {
@@ -76,24 +78,61 @@ void direct() {
           "malformed, unavailable or unsupported minimal-header query changed output");
 
 }
+void reader_checks() {
+    constexpr unsigned h=0x400,reader=0x800,copy=0x900,type=0xa00,ch=0xa01;
+    nova::Ppu p(8192);
+    auto call=[&](uint32_t nid,uint64_t a,uint64_t b=0,uint64_t c=0,uint64_t d=0) {
+        auto fn=nova::resolve_hle("cellPamf",nid);check(fn,"missing reader HLE");
+        p.gpr[3]=a;p.gpr[4]=b;p.gpr[5]=c;p.gpr[6]=d;fn(p);return p.gpr[3];
+    };
+    p.store(h,0x50414d46);p.store(h+4,0x30303431);p.store(h+8,1);p.store(h+12,2);
+    p.store(h+0x50,0x94);p.store(h+0x70,0x74);p.store(h+0x82,0x62);p.store(h+0x6a,2);
+    p.memory[h+0x6f]=p.memory[h+0x81]=1;p.memory[h+0x87]=2;
+    // Deliberately audio first, different channels than the external AV fixture.
+    p.memory[h+0x88]=0x80;p.memory[h+0x8c]=0xbd;p.memory[h+0x8d]=0x4a;
+    p.memory[h+0x9a]=2;p.memory[h+0x9b]=1;p.memory[h+0x9c]=0x40;
+    p.memory[h+0xb8]=2;p.memory[h+0xbc]=0xe7;
+    std::fill_n(p.memory.begin()+reader,128,0xff);
+    check(!call(init_nid,reader,h,0,2) && call(count_nid,reader)==2 && !call(index_nid,reader),
+          "initial count or selection");
+    check(!call(type_nid,reader,type,ch) && p.memory[type]==3 && p.memory[ch]==10,"wrong first LPCM track");
+    std::copy_n(p.memory.begin()+reader,128,p.memory.begin()+copy);
+    check(!call(select_nid,copy,1) && call(index_nid,copy)==1 && !call(index_nid,reader),
+          "copied guest readers shared mutable state");
+    check(!call(type_nid,copy,type,ch) && p.memory[type]==1 && p.memory[ch]==7,"wrong MPEG-2 selection");
+    const auto before=p.memory;
+    check(call(select_nid,copy,2)==0x80610503 && p.memory==before,"invalid selection changed reader");
+    check(call(type_nid,reader,type,UINT32_MAX)==0x80610503 && p.memory==before,"wrong partial result");
+    check(call(init_nid,reader,h,6144,1)==0x80610508 && p.memory==before,"pretended full verification");
+    check(call(init_nid,reader,h,8192,0)==0x80610502 && p.memory==before,"accepted bad file size");
+    check(call(init_nid,h,h,6144,0)==0x80610503 && p.memory==before,"overlapping header/reader");
+    // A minimum header can end precisely at an unreadable next page.
+    constexpr unsigned end_header=4096-0xe8;
+    std::copy_n(p.memory.begin()+h,0xe8,p.memory.begin()+end_header);
+    p.pages.protect(4096,4096,0);
+    check(!call(init_nid,copy,end_header,6144,2) && call(count_nid,copy)==2,"read beyond the track table");
+    const auto saved=p.memory;
+    check(call(init_nid,4096-64,h,6144,0)==0x80610503 && p.memory==saved,"invalid reader wrote a prefix");
+}
 // Emit an original small PPU ELF. Its import table is consumed by the normal
 // ELF loader. In mounted mode, the guest itself reads the header and first
 // pack word, then closes its descriptor. The host does not fill those buffers.
 void fixture(const char* filename,const char* own_pam,bool mounted=false) {
     constexpr unsigned entry=0x800,fail=0x1200,proc=0x400,imports=0x440,name=0x4a0,
-        nids=0x4b0,stubs=0x4c0,code=0x4d0,prefix=0x500,out=0x580,sysmod=0x650,
+        nids=0x180,stubs=0x1b0,code=0x1e0,prefix=0x1600,reader=0x1800,type=0x790,ch=0x791,out=0x580,sysmod=0x650,
         path=0x700,fd=0x740,count=0x748,word=0x750,disk_size=0x758;
-    nova::Ppu image(0x1400);
+    nova::Ppu image(0x1a00);
     image.store(0,0x7f454c46);image.store(4,0x02020100);image.store(16,0x00020015);
     image.store(20,1);image.store(28,entry);image.store(36,64);image.store(52,0x00400038);
     image.store(56,0x00020000);image.store(64,1);image.store(68,7);
     image.store(100,image.memory.size());image.store(108,image.memory.size());
     image.store(120,0x60000002);image.store(140,proc);image.store(164,32);
     image.store(proc,32);image.store(proc+4,0x1b434cec);image.store(proc+24,imports);image.store(proc+28,imports+88);
-    image.store(imports,0x2c000001);image.store(imports+4,4);image.store(imports+16,name);
+    image.store(imports,0x2c000001);image.store(imports+4,9);image.store(imports+16,name);
     image.store(imports+20,nids);image.store(imports+24,stubs);
     std::memcpy(image.memory.data()+name,"cellPamf",9);
-    constexpr std::array<uint32_t,4> ids{header_nid,extents_nid,header2_nid,filter_nid};
+    constexpr std::array<uint32_t,9> ids{header_nid,extents_nid,header2_nid,filter_nid,
+        init_nid,count_nid,index_nid,select_nid,type_nid};
     for(unsigned i=0;i<ids.size();++i) {
         image.store(nids+4*i,ids[i]);image.store(stubs+4*i,code+4*i);image.store(code+4*i,0x4e800020);
     }
@@ -110,11 +149,14 @@ void fixture(const char* filename,const char* own_pam,bool mounted=false) {
         std::ifstream in(own_pam,std::ios::binary|std::ios::ate);
         const auto len=in.tellg();check(bool(in) && len>=2048 && len<=0x7fffffff,"invalid generated input size");
         input_size=uint32_t(len);in.seekg(0);
-        if(!mounted) in.read(reinterpret_cast<char*>(image.memory.data()+prefix),0x54);
+        if(!mounted) in.read(reinterpret_cast<char*>(image.memory.data()+prefix),0xe8);
         check(bool(in),"could not read generated prefix");
     } else {
         image.store(prefix,0x50414d46);image.store(prefix+4,0x30303431);
         image.store(prefix+8,1);image.store(prefix+12,2);image.store(prefix+0x50,0x64);
+        image.store(prefix+0x70,0x44);image.store(prefix+0x82,0x32);image.store(prefix+0x6a,1);
+        image.memory[prefix+0x6f]=image.memory[prefix+0x81]=image.memory[prefix+0x87]=1;
+        image.memory[prefix+0x88]=2;image.memory[prefix+0x8c]=0xe0;
     }
     // Independent expected values for the data produced by this fixture or
     // PAMFtool's one-sector test headers; do not derive them from the query.
@@ -139,6 +181,10 @@ void fixture(const char* filename,const char* own_pam,bool mounted=false) {
         check_word(disk_size,0);check_word(disk_size+4,input_size);
         load_fd();imm(4,0);imm(5,0);imm(6,count);syscall(818);
         load_fd();imm(4,prefix);imm(5,0x54);imm(6,count);syscall(802);check_word(count+4,0x54);
+        args(input_size);imm(5,2);imm(6,out);bl(code+8);check_r3(0);
+        load_fd();imm(4,0);imm(5,0);imm(6,count);syscall(818);
+        load_fd();imm(4,prefix);emit(0x80a00000|(out+4));imm(6,count);syscall(802);
+        check_word(count+4,0xe8);
     }
     args(input_size);if(mounted) emit(0xe8800000|disk_size); // ld r4,file length reported by LV2
     bl(code+4);check_r3(0);
@@ -153,10 +199,22 @@ void fixture(const char* filename,const char* own_pam,bool mounted=false) {
     args(input_size);imm(5,2);imm(6,out);bl(code+8);check_r3(0);check_word(out+4,own_pam?0xe8:0xb8);
     args(input_size+1);bl(code+4);check_r3(0x80610502);check_word(out+12,input_size-2048);
     args(0);imm(5,out+8);bl(code);check_r3(0);check_word(out+12,2048);
-    imm(3,0);imm(4,0);imm(5,video_filter);bl(code+12);check_r3(0);
-    check_word(video_filter,0xe0);check_word(video_filter+8,1);
-    imm(3,3);imm(4,0);imm(5,audio_filter);bl(code+12);check_r3(0);
-    check_word(audio_filter,0xbd);check_word(audio_filter+4,0x40);
+    imm(3,reader);imm(4,prefix);imm(5,input_size);imm(6,2);bl(code+16);check_r3(0);
+    imm(3,reader);bl(code+20);check_r3(own_pam?2:1);
+    imm(3,reader);bl(code+24);check_r3(0);
+    auto filter_selected=[&](unsigned buffer) {
+        imm(3,reader);imm(4,type);imm(5,ch);bl(code+32);check_r3(0);
+        emit(0x88600000|type);emit(0x88800000|ch); // lbz from returned guest type and channel
+        imm(5,buffer);bl(code+12);check_r3(0);
+    };
+    filter_selected(video_filter);
+    check_word(video_filter,0xe0);check_word(video_filter+8,own_pam?1:0);
+    if(own_pam) {
+        imm(3,reader);imm(4,1);bl(code+28);check_r3(0);
+        imm(3,reader);bl(code+24);check_r3(1);
+        filter_selected(audio_filter);
+        check_word(audio_filter,0xbd);check_word(audio_filter+4,0x40);
+    }
     module(2,0);module(0,0x80012003);
     auto quit=[&](uint32_t result){imm(3,result);imm(11,3);emit(0x44000002);};
     quit(42);check(pc<fail,"test ELF exceeds code budget");pc=fail;quit(9);
@@ -228,7 +286,7 @@ void minimal_disc() {
 
 }
 int main(int argc,char** argv) try {
-    if(argc==1) direct();
+    if(argc==1) {direct();reader_checks();}
     else if((argc==3 || argc==4) && std::string_view(argv[1])=="--fixture")
         fixture(argv[2],argc==4?argv[3]:nullptr);
     else if(argc==3 && std::string_view(argv[1])=="--mounted") stream_from_disc(argv[2],"pamf-open-external-disc",true);

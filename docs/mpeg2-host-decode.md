@@ -143,8 +143,8 @@ not sector counts. A supplied nonzero file size must match the full extent;
 an omitted output is not touched. All requested writable ranges are checked
 before either is changed. A malformed prefix, unsupported version or bad
 guest pointer is rejected. These prefix queries do not validate nested tracks
-or claim the entire movie is valid. Reader/verify/seek, demux and decode
-imports are not registered by this implementation.
+or claim the entire movie is valid. Full verification, timestamp seeking, demux
+and decode imports are not registered by this implementation.
 
 `ctest -R pamf_metadata` runs an original guest ELF through Nova's normal
 import loader in interpreter and JIT modes. With the external muxer enabled,
@@ -168,3 +168,24 @@ IDs. Other types are outside this subset. In the external two-track test, the
 native program-stream reader checks the guest-produced filters against the
 actual multiplexed packets, including all 138,240 bytes of stereo payload;
 this is not a guest `cellDmux` decoder.
+
+### Guest discovery of tracks
+
+A guest no longer needs to know the type or channel in advance. The supported
+0041 subset implements `cellPamfReaderInitialize` (0xb8436ee5),
+`cellPamfReaderGetNumberOfStreams` (0x37f723f7),
+`cellPamfReaderSetStreamWithIndex` (0x461534b4),
+`cellPamfReaderGetStreamIndex` (0x041cc708), and
+`cellPamfReaderGetStreamTypeAndChannel` (0x9ab20793). The 128-byte guest
+reader holds the selection and pointers into its still-live guest header;
+copying it creates an independent selection, without a host address registry.
+Index zero initially means the first track in file order, not necessarily the
+video. The directory parser is shared with the host diagnostic and stops
+after the last track descriptor. It does not consume a payload, entry table,
+or unreadable bytes beyond the declared minimum header.
+Only normal/minimal-header initialization (attributes 0/2) is supported.
+Verification requests fail explicitly; this is not a firmware-level verifier.
+The mounted PPC test gets the minimum size, reads that many bytes through
+LV2, enumerates both tracks and uses the types/channels it actually discovered
+to obtain the filters checked against real packets. A reversed directory with
+nonzero channel numbers and two copied guest readers is tested separately.

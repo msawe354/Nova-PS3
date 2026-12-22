@@ -555,3 +555,7 @@ are independently implemented; no third-party implementation is bundled.
 The PAMF filter descriptor layout and type/channel mapping use the same public
 module declarations and ps3ida NID catalog above. The descriptor is tested on
 independently generated video and LPCM PES, with no third-party source copied.
+
+Guest track-reader signatures and the 128-byte guest object layout are based
+on the published RPCS3 declarations and the ps3ida identifiers linked above.
+Only the tested one-group open subset is supported; fixture code is original.
