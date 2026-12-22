@@ -1,5 +1,6 @@
 #include "spu/SPU.hpp"
 #include "ExtendedSingle.hpp"
+#include "ShuffleBytes.hpp"
 #include <atomic>
 
 
@@ -101,11 +102,7 @@ void Spu::step(Ppu* cpu) {
                         i16*4+((ri16&0x18)?pc:0))&0x3fff0;
             if(code&0x80) dst=load_quad(local); else store_quad(local,dst);
         } else if((code&~127u)==0x580) { // shufb, RT is the control register
-            reg[(op>>21)&127]=bytes([&](unsigned i)->unsigned {
-                auto sel=byte(dst,i);
-                if(sel&128) return sel<192?0:sel<224?255:128;
-                return byte(sel&16?rhs:src,sel&15);
-            });
+            reg[(op>>21)&127]=spu_shuffle::execute(src,rhs,dst);
         } else if((code&~127u)==0x400) {
             Quad result;
             for(unsigned i=0;i<4;i++) result[i]=(src[i]&~dst[i])|(rhs[i]&dst[i]);
