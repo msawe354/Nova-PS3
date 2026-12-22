@@ -486,8 +486,44 @@ void pick_texture_unit() {
             check(s.pixel(x,y)==(unit==7?colors[(x+y)%4]:transparent_color+x+16*y),
                   "TEX used wrong unit's address, format or pitch");
     }
-    program(7,15);
-    try {(void)shaders_for_draw(s.p,s.c);throw std::runtime_error("accepted unsupported two-sampler shader");}
+    auto mixed=[&](unsigned first,unsigned second,unsigned opcode=2) {
+        constexpr unsigned sw=0xe4u<<9,always=7u<<18;
+        const std::array<Quad,3> ops{{
+            {(23u<<24)|(first<<17)|(4u<<13)|(15u<<9)|2u,always|sw|1,0,0}, // TEX r1
+            {(23u<<24)|(second<<17)|(4u<<13)|(15u<<9),always|sw|1,0,0}, // TEX r0
+            {(opcode<<24)|(15u<<9)|1u,always|sw|4,sw,0} // MUL or DST r0, r1, r0
+        }};
+        for(unsigned i=0;i<ops.size();++i) for(unsigned j=0;j<4;++j)
+            s.p.store(s.c.local+fp+16*i+4*j,std::rotl(ops[i][j],16));
+    };
+    auto verify=[&] {
+        for(unsigned y=0;y<s.h;++y) for(unsigned x=0;x<s.w;++x)
+            check(s.pixel(x,y)==(colors[(x+y)%4]&s.p.load(ea+44*y+4*x)),
+                  "two-sampler fragment did not multiply the guest textures");
+    };
+    mixed(7,15);s.draw();verify();
+    const auto before=s.c.texture_work;
+    s.draw();verify();
+    check(s.c.texture_work.uploads==before.uploads,"unchanged pair uploaded again");
+    s.p.store(ea+44+4,0xffed2c8f);s.draw();verify();
+    check(s.c.texture_work.uploads==before.uploads+1 &&
+          s.c.texture_work.partial_uploads==before.partial_uploads+1 &&
+          s.c.texture_work.uploaded_bytes==before.uploaded_bytes+4,"lost per-sampler patch");
+    mixed(15,7);s.draw();verify();
+    // DST is deliberately asymmetric: blue must be from the first source,
+    // and alpha from the second. MUL alone cannot expose reversed bindings.
+    for(bool reverse:{false,true}) {
+        mixed(reverse?15:7,reverse?7:15,7);s.draw();
+        for(unsigned y=0;y<s.h;++y) for(unsigned x=0;x<s.w;++x) {
+            const auto c1=colors[(x+y)%4],c2=s.p.load(ea+44*y+4*x);
+            const auto lhs=reverse?c2:c1,rhs=reverse?c1:c2;
+            const auto expected=(rhs&0xff000000)|0xff0000|(lhs&rhs&0xff00)|(lhs&0xff);
+            check(s.pixel(x,y)==expected,"wrong descriptor order for asymmetric two-sampler fragment");
+        }
+    }
+    // A third distinct sampler is not implemented. Do not alias it to another binding.
+    s.p.store(s.c.local+fp+32,std::rotl((23u<<24)|(2u<<17)|(4u<<13)|(15u<<9)|1u,16));
+    try {(void)shaders_for_draw(s.p,s.c);throw std::runtime_error("accepted unsupported third sampler");}
     catch(const std::runtime_error& e) {
         if(std::string_view(e.what())!="unsupported GCM simultaneous texture units") throw;
     }

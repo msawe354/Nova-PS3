@@ -24,12 +24,22 @@ struct Frame {
     bool depth_write{};
     struct Stencil {
         uint32_t func,ref,read_mask,write_mask,fail,depth_fail,pass;
+        bool operator==(const Stencil&) const=default;
     };
-    std::optional<Stencil> stencil;
+    std::optional<Stencil> stencil,back_stencil;
+    bool clockwise_front{};
+    bool writes_stencil() const {
+        return (stencil && stencil->write_mask) || (back_stencil && back_stencil->write_mask);
+    }
     std::vector<uint8_t> stencil_values;
     uint32_t alpha_reference{};
 };
-size_t draw_vulkan(PipelineView,std::span<const Context::InlineVertex>,const Texture&,Frame&);
+struct TextureTransfers {size_t bytes{};unsigned count{},partial{};};
+TextureTransfers draw_vulkan_textures(PipelineView,std::span<const Context::InlineVertex>,
+                                      std::span<const Texture>,Frame&);
+inline size_t draw_vulkan(PipelineView p,std::span<const Context::InlineVertex> v,const Texture& t,Frame& f) {
+    return draw_vulkan_textures(p,v,std::span(&t,p.fragment.textures?1u:0u),f).bytes;
+}
 #ifdef _WIN32
 void present_vulkan(std::span<const uint8_t>,unsigned width,unsigned height);
 #endif

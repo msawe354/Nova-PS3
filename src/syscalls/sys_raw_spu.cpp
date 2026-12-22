@@ -36,13 +36,14 @@ uint32_t Lv2::spu_call(Ppu& p) {
             p.store(b,raw[a]->signals.config);
         }
         return 0;
-    case 163:
+    case 163: {
         if(a>=raw_limit || !raw[a]) return 0x80010005;
         if(!b || !p.pages.allows(b,4,MemoryManager::Write)) return fault;
-        if(!raw[a]->interrupt) return busy;
-        p.store(b,*raw[a]->interrupt);
-        raw[a]->interrupt.reset();
+        const auto word=raw[a]->take_outbound(true);
+        if(!word) return busy;
+        p.store(b,*word);
         return 0;
+    }
     default: return invalid;
     }
 }

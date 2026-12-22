@@ -15,7 +15,8 @@ struct Builder {
     std::map<unsigned,Id> inputs;
     Shader shader;
     Id next=1,ext=next++,void_t=next++,fn=next++,f32=next++,vec=next++,vec2=next++,vec3=next++,main=next++;
-    Id image_type{},sampled{},sampler{},boolean{},boolvec{};
+    Id image_type{},sampled{},boolean{},boolvec{};
+    std::array<Id,Context::max_draw_textures> samplers{};
     bool fragment;
     static void emit(Words& dst,Id op,const Words& args) {
         dst.push_back((Id(args.size()+1)<<16)|op);
@@ -78,18 +79,23 @@ struct Builder {
     }
     Id texture(unsigned unit,Id uv) {
         if(!fragment || unit>=16) throw std::runtime_error("unsupported GCM texture unit");
-        if(sampler && shader.textures!=(1u<<unit))
-            throw std::runtime_error("unsupported GCM simultaneous texture units");
-        if(!sampler) {
-            image_type=next++;sampled=next++;
-            emit(globals,25,{image_type,f32,1,0,0,0,1,0});
-            emit(globals,27,{sampled,image_type});
-            sampler=variable(0,sampled);
-            emit(decorations,71,{sampler,34,0});
-            emit(decorations,71,{sampler,33,0});
-            shader.textures=1u<<unit;
+        const unsigned n=std::popcount(shader.textures);
+        unsigned slot=0;
+        while(slot<n && shader.texture_units[slot]!=unit) ++slot;
+        if(slot==n) {
+            if(slot==samplers.size()) throw std::runtime_error("unsupported GCM simultaneous texture units");
+            if(!sampled) {
+                image_type=next++;sampled=next++;
+                emit(globals,25,{image_type,f32,1,0,0,0,1,0});
+                emit(globals,27,{sampled,image_type});
+            }
+            samplers[slot]=variable(0,sampled);
+            emit(decorations,71,{samplers[slot],34,0});
+            emit(decorations,71,{samplers[slot],33,slot});
+            shader.texture_units[slot]=unit;
+            shader.textures|=1u<<unit;
         }
-        Id image=op(61,{sampler},sampled);
+        Id image=op(61,{samplers[slot]},sampled);
         return op(87,{image,op(79,{uv,uv,0,1},vec2)});
     }
     Id merge(Id prior,Id current,unsigned mask) {

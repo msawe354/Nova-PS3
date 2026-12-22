@@ -8,6 +8,7 @@
 #endif
 #include <vulkan/vulkan_raii.hpp>
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -70,7 +71,9 @@ struct Device {
 #endif
         device=vr::Device(gpu,device_info);
         queue=vr::Queue(device,family,0);
-        vk::DescriptorSetLayoutBinding binding(0,combined,1,vk::ShaderStageFlagBits::eFragment);
+        std::array<vk::DescriptorSetLayoutBinding,Context::max_draw_textures> binding;
+        for(unsigned slot=0;slot<binding.size();++slot)
+            binding[slot]=vk::DescriptorSetLayoutBinding(slot,combined,1,vk::ShaderStageFlagBits::eFragment);
         descriptors=vr::DescriptorSetLayout(device,vk::DescriptorSetLayoutCreateInfo({},binding));
         const vk::PushConstantRange alpha(vk::ShaderStageFlagBits::eFragment,0,sizeof(float));
         layout=vr::PipelineLayout(device,vk::PipelineLayoutCreateInfo({},*descriptors,alpha));
@@ -222,11 +225,18 @@ struct DrawResources {
     vr::DeviceMemory memory{nullptr};
     vr::Buffer buffer{nullptr};
     size_t capacity{};
-    std::optional<Image> color_target,sampled,depth_target;
+    std::optional<Image> color_target,depth_target;
+    std::array<std::optional<Image>,Context::max_draw_textures> sampled;
     // Strong ownership avoids reusing the address of a destroyed snapshot.
-    std::shared_ptr<const TexturePixels> uploaded;
+    std::array<std::shared_ptr<const TexturePixels>,Context::max_draw_textures> uploaded;
+    struct State {
+        std::array<uint32_t,10> fixed;
+        std::optional<Frame::Stencil> front,back;
+        bool clockwise_front;
+        bool operator==(const State&) const=default;
+    };
     struct Compiled {
-        std::array<uint32_t,18> state;
+        State state;
         std::vector<uint32_t> vs,fs;
         vr::Pipeline handle;
     };
@@ -248,10 +258,10 @@ struct DrawResources {
                                  depth_format,depth_stencil);
         return *depth_target;
     }
-    Image& image(Device& d,unsigned width,unsigned height,bool texture) {
-        auto& slot=texture?sampled:color_target;
+    Image& image(Device& d,unsigned width,unsigned height,bool texture,unsigned binding=0) {
+        auto& slot=texture?sampled.at(binding):color_target;
         if(!slot || slot->size.width!=width || slot->size.height!=height) {
-            if(texture) uploaded.reset();
+            if(texture) uploaded[binding].reset();
             slot.emplace(d,width,height,texture?vk::ImageUsageFlags(Usage::eSampled):Usage::eColorAttachment|Usage::eTransferSrc);
         }
         return *slot;
@@ -259,15 +269,18 @@ struct DrawResources {
 };
 }
 
-size_t draw_vulkan(PipelineView shaders,std::span<const Context::InlineVertex> vertices,
-                   const Texture& tex,Frame& frame) {
-    const auto texels=tex.pixels();
+TextureTransfers draw_vulkan_textures(PipelineView shaders,std::span<const Context::InlineVertex> vertices,
+                                      std::span<const Texture> textures,Frame& frame) {
+    if(textures.size()>Context::max_draw_textures ||
+       textures.size()!=static_cast<unsigned>(std::popcount(shaders.fragment.textures)))
+        throw std::runtime_error("invalid GCM texture binding count");
+    for(const auto& tex:textures)
+        if(!tex.width || !tex.height || tex.width>4096 || tex.height>4096 ||
+           tex.pixels().size()!=size_t(tex.width)*tex.height*4) throw std::runtime_error("invalid GCM draw bounds");
     if(!frame.width || !frame.height || frame.width>4096 || frame.height>4096 ||
        vertices.empty() || vertices.size()>65536 ||
        !frame.w || !frame.h || frame.x>=frame.width || frame.y>=frame.height ||
-       frame.w>frame.width-frame.x || frame.h>frame.height-frame.y ||
-       (shaders.fragment.textures && (!tex.width || !tex.height || tex.width>4096 || tex.height>4096 ||
-         texels.size()!=tex.width*tex.height*4))) throw std::runtime_error("invalid GCM draw bounds");
+       frame.w>frame.width-frame.x || frame.h>frame.height-frame.y) throw std::runtime_error("invalid GCM draw bounds");
     const size_t rowBytes=4*frame.w,clipBytes=rowBytes*frame.h;
     const bool packed=frame.rgba.size()==clipBytes;
     if(!packed && frame.rgba.size()!=4*frame.width*frame.height)
@@ -283,35 +296,40 @@ size_t draw_vulkan(PipelineView shaders,std::span<const Context::InlineVertex> v
     const bool depth=!frame.depth.empty(),stencil=frame.stencil.has_value();
     const auto n=size_t(frame.w)*frame.h;
     if((depth && frame.depth.size()!=n) || ((frame.depth_func || stencil) && !depth) ||
-       (frame.depth_write && !frame.depth_func) || (stencil && frame.stencil_values.size()!=n))
+       (frame.depth_write && !frame.depth_func) || (stencil && frame.stencil_values.size()!=n) || (frame.back_stencil && !stencil))
         throw std::runtime_error("invalid GCM depth/stencil backing");
     const auto test=frame.depth_func?comparison(frame.depth_func):vk::CompareOp::eAlways;
-    vk::StencilOpState stencil_state{};
-    if(stencil) {
-        const auto& v=*frame.stencil;
-        stencil_state=vk::StencilOpState(stencil_op(v.fail),stencil_op(v.pass),
+    auto stencil_state=[](const Frame::Stencil& v) {
+        return vk::StencilOpState(stencil_op(v.fail),stencil_op(v.pass),
             stencil_op(v.depth_fail),comparison(v.func),v.read_mask,v.write_mask,v.ref);
-    }
-    const bool stencil_write=stencil && frame.stencil->write_mask;
+    };
+    const bool stencil_write=frame.writes_stencil();
     auto& d=backend();
     auto& pass=d.render_pass(depth,stencil);
     auto& dev=d.device;
     static thread_local DrawResources resources;
-    const bool same_sampled_image=resources.sampled &&
-        resources.sampled->size.width==tex.width && resources.sampled->size.height==tex.height;
-    const bool upload=shaders.fragment.textures &&
-        (!tex.snapshot || resources.uploaded!=tex.snapshot || !same_sampled_image);
-    // A patch is valid only against its precise predecessor already in this
-    // image. Matching addresses or dimensions is insufficient (e.g. another
-    // guest context may have used the staging/image slot since the old draw).
-    const bool patch=upload && same_sampled_image && tex.snapshot && tex.delta && tex.delta->previous &&
-        resources.uploaded==tex.delta->previous && tex.delta->rect.inside(tex.width,tex.height);
-    const auto rect=patch?tex.delta->rect:TextureRect{0,0,tex.width,tex.height};
-    const size_t upload_bytes=upload?rect.bytes():0;
     const QuadElements quads(frame.mode,static_cast<unsigned>(vertices.size()));
     const size_t indexPos=vertices.size_bytes();
-    // Quad groups contribute twelve bytes each; transfer offsets remain 4-byte aligned.
-    const size_t texPos=indexPos+quads.count()*sizeof(uint16_t),colorPos=texPos+upload_bytes;
+    // Quad groups contribute twelve bytes each; RGBA transfers remain 4-byte aligned.
+    size_t colorPos=indexPos+quads.count()*sizeof(uint16_t);
+    struct Transfer {TextureRect rect{};size_t pos{},bytes{};bool patch{};};
+    std::array<Transfer,Context::max_draw_textures> transfers{};
+    TextureTransfers work;
+    for(unsigned slot=0;slot<textures.size();++slot) {
+        const auto& tex=textures[slot];
+        const auto& image=resources.sampled[slot];
+        const auto& previous=resources.uploaded[slot];
+        const bool same_extent=image && image->size.width==tex.width && image->size.height==tex.height;
+        if(same_extent && tex.snapshot && previous==tex.snapshot) continue;
+        auto& t=transfers[slot];
+        // Never apply a patch just because dimensions match: another context
+        // or a change of logical sampler may have replaced this binding's image.
+        t.patch=same_extent && tex.snapshot && tex.delta && tex.delta->previous &&
+            previous==tex.delta->previous && tex.delta->rect.inside(tex.width,tex.height);
+        t.rect=t.patch?tex.delta->rect:TextureRect{0,0,tex.width,tex.height};
+        t.pos=colorPos;t.bytes=t.rect.bytes();colorPos+=t.bytes;
+        ++work.count;work.partial+=t.patch;work.bytes+=t.bytes;
+    }
     const size_t depthPos=colorPos+clipBytes,stencilPos=depthPos+frame.depth.size()*sizeof(uint32_t);
     const size_t size=stencilPos+(stencil?frame.stencil_values.size():0);
     resources.reserve(d,size);
@@ -320,11 +338,18 @@ size_t draw_vulkan(PipelineView shaders,std::span<const Context::InlineVertex> v
     auto data=static_cast<uint8_t*>(memory.mapMemory(0,size));
     std::memcpy(data,vertices.data(),vertices.size_bytes());
     quads.write(data+indexPos);
-    if(patch) {
-        const auto row_bytes=4*rect.width;
-        for(unsigned y=0;y<rect.height;++y)
-            std::memcpy(data+texPos+y*row_bytes,texels.data()+4*((rect.y+y)*tex.width+rect.x),row_bytes);
-    } else if(upload) std::memcpy(data+texPos,texels.data(),upload_bytes);
+    for(unsigned slot=0;slot<textures.size();++slot) {
+        const auto& t=transfers[slot];
+        if(!t.bytes) continue;
+        const auto& tex=textures[slot];
+        const auto texels=tex.pixels();
+        if(t.patch) {
+            const auto& r=t.rect;
+            const auto row_bytes=4*r.width;
+            for(unsigned y=0;y<r.height;++y)
+                std::memcpy(data+t.pos+y*row_bytes,texels.data()+4*((r.y+y)*tex.width+r.x),row_bytes);
+        } else std::memcpy(data+t.pos,texels.data(),t.bytes);
+    }
     copyClip(data+colorPos,true);
     if(depth) std::memcpy(data+depthPos,frame.depth.data(),clipBytes);
     if(stencil) std::memcpy(data+stencilPos,frame.stencil_values.data(),n);
@@ -337,11 +362,9 @@ size_t draw_vulkan(PipelineView shaders,std::span<const Context::InlineVertex> v
         .setAttachmentCount(depth?2:1).setPAttachments(views.data());
     vr::Framebuffer fb(dev,fb_info);
     auto& pipelines=resources.compiled;
-    const auto sref=frame.stencil.value_or(Frame::Stencil{});
-    const std::array<uint32_t,18> key{frame.mode,frame.mask,frame.blend,frame.blend?frame.src:0,
+    const DrawResources::State key{{frame.mode,frame.mask,frame.blend,frame.blend?frame.src:0,
         frame.blend?frame.dst:0,frame.blend?frame.equation:0,shaders.vertex.inputs,
-        depth,frame.depth_func,frame.depth_write,stencil,
-        sref.func,sref.ref,sref.read_mask,sref.write_mask,sref.fail,sref.depth_fail,sref.pass};
+        depth,frame.depth_func,frame.depth_write},frame.stencil,frame.back_stencil,frame.clockwise_front};
     auto hit=std::ranges::find_if(pipelines,[&](const auto& item) {
         return item.state==key && item.vs==shaders.vertex.words && item.fs==shaders.fragment.words;
     });
@@ -363,7 +386,8 @@ size_t draw_vulkan(PipelineView shaders,std::span<const Context::InlineVertex> v
         const std::array dynamicStates{vk::DynamicState::eViewport,vk::DynamicState::eScissor};
         vk::PipelineDynamicStateCreateInfo dynamic({},dynamicStates);
         vk::PipelineRasterizationStateCreateInfo raster;
-        raster.setLineWidth(1).setCullMode(vk::CullModeFlagBits::eNone);
+        raster.setLineWidth(1).setCullMode(vk::CullModeFlagBits::eNone)
+              .setFrontFace(frame.clockwise_front?vk::FrontFace::eClockwise:vk::FrontFace::eCounterClockwise);
         vk::PipelineMultisampleStateCreateInfo samples;
         vk::PipelineColorBlendAttachmentState state;
         state.setColorWriteMask(vk::ColorComponentFlags(frame.mask)).setBlendEnable(frame.blend);
@@ -379,7 +403,10 @@ size_t draw_vulkan(PipelineView shaders,std::span<const Context::InlineVertex> v
         vk::PipelineDepthStencilStateCreateInfo zstate;
         zstate.setDepthTestEnable(frame.depth_func!=0).setDepthWriteEnable(frame.depth_write)
               .setDepthCompareOp(test).setStencilTestEnable(stencil);
-        if(stencil) zstate.setFront(stencil_state).setBack(stencil_state);
+        if(stencil) {
+            const auto front=stencil_state(*frame.stencil);
+            zstate.setFront(front).setBack(frame.back_stencil?stencil_state(*frame.back_stencil):front);
+        }
         vk::GraphicsPipelineCreateInfo info;
         info.setStages(stages).setPVertexInputState(&input).setPInputAssemblyState(&assemble)
             .setPViewportState(&view).setPRasterizationState(&raster).setPMultisampleState(&samples)
@@ -415,35 +442,43 @@ size_t draw_vulkan(PipelineView shaders,std::span<const Context::InlineVertex> v
             Stage::eTransfer,depth_tests,Access::eTransferWrite,
             Access::eDepthStencilAttachmentRead|Access::eDepthStencilAttachmentWrite);
     }
-    vr::Sampler sampler(nullptr);
+    std::vector<vr::Sampler> samplers;
     vr::DescriptorPool pool(nullptr);
     vr::DescriptorSets sets(nullptr);
-    if(shaders.fragment.textures) {
-        auto texture=&resources.image(d,tex.width,tex.height,true);
-        if(upload) {
-            resources.uploaded.reset();
-            if(patch) {
-                // Preserve the untouched image contents. The previous draw
-                // has finished (the renderer waits on every submission).
-                texture->barrier(cmd,Layout::eShaderReadOnlyOptimal,Layout::eTransferDstOptimal,
-                    Stage::eFragmentShader,Stage::eTransfer,Access::eShaderRead,Access::eTransferWrite);
-                const vk::BufferImageCopy tex_region(texPos,0,0,vk::ImageSubresourceLayers(color,0,0,1),
-                    {int(rect.x),int(rect.y),0},{rect.width,rect.height,1});
-                cmd.copyBufferToImage(*buffer,*texture->image,Layout::eTransferDstOptimal,tex_region);
-            } else texture->upload(cmd,*buffer,texPos);
-            texture->barrier(cmd,Layout::eTransferDstOptimal,Layout::eShaderReadOnlyOptimal,Stage::eTransfer,
-                Stage::eFragmentShader,Access::eTransferWrite,Access::eShaderRead);
-        }
-        vk::SamplerCreateInfo sample;
-        sample.setMinFilter(filter(tex.min)).setMagFilter(filter(tex.mag))
-              .setAddressModeU(wrap(tex.s)).setAddressModeV(wrap(tex.t));
-        sampler=vr::Sampler(dev,sample);
-        vk::DescriptorPoolSize count(combined,1);
+    if(!textures.empty()) {
+        samplers.reserve(textures.size());
+        vk::DescriptorPoolSize count(combined,Context::max_draw_textures);
         pool=vr::DescriptorPool(dev,vk::DescriptorPoolCreateInfo(vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,1,count));
         sets=vr::DescriptorSets(dev,vk::DescriptorSetAllocateInfo(*pool,*d.descriptors));
-        vk::DescriptorImageInfo image(*sampler,*texture->view,Layout::eShaderReadOnlyOptimal);
-        vk::WriteDescriptorSet write(*sets[0],0,0,1,combined,&image);
-        dev.updateDescriptorSets(write,{});
+        std::array<vk::DescriptorImageInfo,Context::max_draw_textures> infos;
+        for(unsigned slot=0;slot<textures.size();++slot) {
+            const auto& tex=textures[slot];
+            const auto& t=transfers[slot];
+            auto& image=resources.image(d,tex.width,tex.height,true,slot);
+            if(t.bytes) {
+                resources.uploaded[slot].reset();
+                if(t.patch) {
+                    image.barrier(cmd,Layout::eShaderReadOnlyOptimal,Layout::eTransferDstOptimal,
+                        Stage::eFragmentShader,Stage::eTransfer,Access::eShaderRead,Access::eTransferWrite);
+                    const auto& r=t.rect;
+                    const vk::BufferImageCopy region(t.pos,0,0,vk::ImageSubresourceLayers(color,0,0,1),
+                        {int(r.x),int(r.y),0},{r.width,r.height,1});
+                    cmd.copyBufferToImage(*buffer,*image.image,Layout::eTransferDstOptimal,region);
+                } else image.upload(cmd,*buffer,t.pos);
+                image.barrier(cmd,Layout::eTransferDstOptimal,Layout::eShaderReadOnlyOptimal,Stage::eTransfer,
+                    Stage::eFragmentShader,Access::eTransferWrite,Access::eShaderRead);
+            }
+            vk::SamplerCreateInfo sample;
+            sample.setMinFilter(filter(tex.min)).setMagFilter(filter(tex.mag))
+                  .setAddressModeU(wrap(tex.s)).setAddressModeV(wrap(tex.t));
+            samplers.emplace_back(dev,sample);
+            infos[slot]=vk::DescriptorImageInfo(*samplers.back(),*image.view,Layout::eShaderReadOnlyOptimal);
+        }
+        for(unsigned slot=0;slot<infos.size();++slot) {
+            // Initialize spare bindings too; the shader never samples them.
+            vk::WriteDescriptorSet write(*sets[0],slot,0,1,combined,&infos[slot<textures.size()?slot:0]);
+            dev.updateDescriptorSets(write,{});
+        }
         cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,*d.layout,0,*sets[0],{});
     }
     cmd.beginRenderPass(vk::RenderPassBeginInfo(*pass,*fb,clip),vk::SubpassContents::eInline);
@@ -480,13 +515,14 @@ size_t draw_vulkan(PipelineView shaders,std::span<const Context::InlineVertex> v
     d.queue.submit(submit,*done);
     if(dev.waitForFences(*done,true,UINT64_MAX)!=vk::Result::eSuccess)
         throw std::runtime_error("Vulkan draw did not complete");
-    if(upload) resources.uploaded=tex.snapshot;
+    for(unsigned slot=0;slot<textures.size();++slot)
+        if(transfers[slot].bytes) resources.uploaded[slot]=textures[slot].snapshot;
     data=static_cast<uint8_t*>(memory.mapMemory(0,size));
     copyClip(data+colorPos,false);
     if(depth && frame.depth_write) std::memcpy(frame.depth.data(),data+depthPos,clipBytes);
     if(stencil_write) std::memcpy(frame.stencil_values.data(),data+stencilPos,n);
     memory.unmapMemory();
-    return upload_bytes;
+    return work;
 }
 #ifdef _WIN32
 void present_vulkan(std::span<const uint8_t> pixels,unsigned width,unsigned height) {

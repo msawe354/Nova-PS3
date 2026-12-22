@@ -69,7 +69,7 @@ void decode_bc(const uint8_t* block,unsigned kind,uint8_t* image,unsigned w,unsi
 // Guest rows are counted in units (texels or 4x4 compressed blocks).
 // The Vulkan upload and its dirty rectangle are always expressed in RGBA8 texels.
 template<unsigned UnitBytes,unsigned Side=1,bool Swizzled=false>
-Texture load_layout(Ppu& p,Context& ctx,unsigned unit) {
+Texture load_layout(Ppu& p,Context& ctx,unsigned unit,unsigned slot) {
     // The control-3 (pitch) bank advances 4 bytes per unit; the other
     // texture methods form distinct 32-byte descriptors.
     auto r=[&](unsigned m) {return ctx.registers[(m+unit*(m==0x1840?4:32))/4];};
@@ -147,7 +147,7 @@ Texture load_layout(Ppu& p,Context& ctx,unsigned unit) {
     };
     const auto source_offset=[&](unsigned x,unsigned y) {return (y*full.width+x)*UnitBytes;};
     const size_t bytes=size_t(t.width)*t.height*4;
-    auto& memo=ctx.texture_memo;
+    auto& memo=ctx.texture_memos.at(slot);
     constexpr unsigned max_memo_bytes=16u<<20;
     if(!ctx.texture_reuse || bytes>max_memo_bytes) {
         memo.reset();
@@ -225,13 +225,13 @@ Texture load_layout(Ppu& p,Context& ctx,unsigned unit) {
     ++ctx.texture_work.decoded;
     return t;
 }
-Texture load_texture(Ppu& p,Context& ctx,unsigned unit) {
+Texture load_texture(Ppu& p,Context& ctx,unsigned unit,unsigned slot) {
     switch((ctx.registers[(0x1a04+32*unit)/4]>>8)&255) {
-    case 0x85:return load_layout<4,1,true>(p,ctx,unit);
-    case 0xa6:return load_layout<8,4>(p,ctx,unit);
-    case 0xa7:case 0xa8:return load_layout<16,4>(p,ctx,unit);
-    case 0xa2:case 0xa3:case 0xa4:return load_layout<2>(p,ctx,unit);
-    case 0xa5:case 0xbe:return load_layout<4>(p,ctx,unit);
+    case 0x85:return load_layout<4,1,true>(p,ctx,unit,slot);
+    case 0xa6:return load_layout<8,4>(p,ctx,unit,slot);
+    case 0xa7:case 0xa8:return load_layout<16,4>(p,ctx,unit,slot);
+    case 0xa2:case 0xa3:case 0xa4:return load_layout<2>(p,ctx,unit,slot);
+    case 0xa5:case 0xbe:return load_layout<4>(p,ctx,unit,slot);
     default:throw std::runtime_error("unsupported GCM texture layout");
     }
 }
@@ -248,7 +248,7 @@ void draw_vertices(Ppu& p,Context& ctx) {
        offset+uint64_t(f.height-1)*pitch+4*f.width>Context::bytes)
         throw std::runtime_error("invalid GCM render target");
     if(r(0x220)!=1 || (r(0x208)&0xff1f)!=0x108 || (r(0x194) && r(0x194)!=0xfeed0000) ||
-       r(0x183c) || r(0xa68) || (r(0x328) && r(0x348)))
+       r(0x183c) || r(0xa68))
         throw std::runtime_error("unsupported GCM draw state");
     f.x=r(0x8c0)&65535;f.y=r(0x8c4)&65535;
     if(f.x>=f.width || f.y>=f.height) return;
@@ -270,8 +270,18 @@ void draw_vertices(Ppu& p,Context& ctx) {
             f.depth_write=r(0xa70)!=0;
         }
         if(r(0x328)) {
-            f.stencil=Frame::Stencil{r(0x330),r(0x334)&255,r(0x338)&255,r(0x32c)&255,
-                                     r(0x33c),r(0x340),r(0x344)};
+            auto state=[&](unsigned bank) {
+                return Frame::Stencil{r(bank+4),r(bank+8)&255,r(bank+12)&255,r(bank)&255,
+                                      r(bank+16),r(bank+20),r(bank+24)};
+            };
+            f.stencil=state(0x32c);
+            if(r(0x348)) {
+                const auto winding=r(0x1834);
+                if(winding!=0x900 && winding!=0x901)
+                    throw std::runtime_error("unsupported GCM unspecified or invalid face winding");
+                f.clockwise_front=winding==0x900;
+                f.back_stencil=state(0x34c);
+            }
             f.stencil_values.resize(size_t(f.w)*f.h);
         }
         f.depth.resize(size_t(f.w)*f.h);
@@ -308,8 +318,10 @@ void draw_vertices(Ppu& p,Context& ctx) {
                 ctx.inline_vertices[i][slot]=vertex_attribute(p,ctx,slot,ctx.vertex_indices[i]);
         }
     }
-    Texture tex;
-    if(shaders.fragment.textures) tex=load_texture(p,ctx,std::countr_zero(shaders.fragment.textures));
+    std::array<Texture,Context::max_draw_textures> textures;
+    const unsigned texture_count=std::popcount(shaders.fragment.textures);
+    for(unsigned slot=0;slot<texture_count;++slot)
+        textures[slot]=load_texture(p,ctx,shaders.fragment.texture_units[slot],slot);
     f.rgba.resize(f.w*f.h*4);
     for(unsigned y=f.y;y<f.y+f.h;y++) {
         auto row=p.translate(Context::local+offset+y*pitch+4*f.x,4*f.w,MemoryManager::Read);
@@ -317,18 +329,17 @@ void draw_vertices(Ppu& p,Context& ctx) {
         auto dst=f.rgba.data()+4*f.w*(y-f.y);
         reorder<true>(dst,src,4*f.w);
     }
-    if(const auto bytes=draw_vulkan(shaders,ctx.inline_vertices,tex,f)) {
-        ++ctx.texture_work.uploads;
-        ctx.texture_work.partial_uploads+=bytes<tex.pixels().size();
-        ctx.texture_work.uploaded_bytes+=bytes;
-    }
+    const auto work=draw_vulkan_textures(shaders,ctx.inline_vertices,std::span(textures).first(texture_count),f);
+    ctx.texture_work.uploads+=work.count;
+    ctx.texture_work.partial_uploads+=work.partial;
+    ctx.texture_work.uploaded_bytes+=work.bytes;
     for(unsigned y=f.y;y<f.y+f.h;y++) {
         auto row=p.translate(Context::local+offset+y*pitch+4*f.x,4*f.w,MemoryManager::Write);
         auto dst=p.memory.data()+row;
         auto src=f.rgba.data()+4*f.w*(y-f.y);
         reorder<false>(dst,src,4*f.w);
     }
-    const bool stencil_write=f.stencil && f.stencil->write_mask;
+    const bool stencil_write=f.writes_stencil();
     if(depth && (f.depth_write || stencil_write)) for(unsigned y=f.y;y<f.y+f.h;y++) {
         auto row=p.translate(Context::local+depth->offset+y*depth->pitch+4*f.x,4*f.w,MemoryManager::Write);
         auto dst=p.memory.data()+row;

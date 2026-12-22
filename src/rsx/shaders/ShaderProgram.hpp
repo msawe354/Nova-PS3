@@ -7,6 +7,8 @@ struct Shader {
     std::vector<uint32_t> words;
     unsigned inputs{},outputs{},textures{};
     bool uses_alpha_reference{};
+    // Physical binding -> logical guest unit, in order of first TEX.
+    std::array<unsigned,Context::max_draw_textures> texture_units{};
 };
 struct PipelineView {
     const Shader& vertex;

@@ -42,8 +42,9 @@ struct Context {
     VertexProgram vertex;
     std::shared_ptr<const DrawShaderMemo> shader_memo;
     uint64_t shader_translations{},shader_cache_hits{},vertex_translations{},fragment_translations{};
-    // One bounded, exactly revalidated texture per guest context.
-    std::optional<TextureMemo> texture_memo;
+    // At most two bounded, exactly revalidated source textures per draw context.
+    static constexpr unsigned max_draw_textures=2;
+    std::array<std::optional<TextureMemo>,max_draw_textures> texture_memos;
     TextureWork texture_work;
     // The synthetic benchmark can disable either optimization independently.
     bool texture_reuse=true,texture_partial=true;

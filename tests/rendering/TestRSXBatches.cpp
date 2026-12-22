@@ -177,6 +177,57 @@ struct Scene {
               p.load(z(1,3))==0xcccccca9 && p.load(Context::local)==0xff00ff00,
               "scissored color/depth/stencil readback failed");
     }
+    void two_sided_stencil() {
+        geometry();depth_setup();
+        // With the positive Y viewport in geometry(), each left triangle
+        // winds clockwise in framebuffer coordinates; the right half reverses.
+        constexpr std::array<std::array<float,2>,12> xy{{
+            {-1,-1},{0,-1},{-1,1}, {0,-1},{0,1},{-1,1},
+            {0,-1},{0,1},{1,-1}, {1,-1},{0,1},{1,1}
+        }};
+        for(unsigned i=0;i<xy.size();++i) {
+            for(unsigned k=0;k<2;++k) p.store(verts+16*i+4*k,std::bit_cast<unsigned>(xy[i][k]));
+            p.store(verts+16*i+8,0);p.store(verts+16*i+12,0x3f800000);
+        }
+        constexpr auto seed=0x123456a0u,background=0xff012345u,red=0xffff0000u;
+        auto reset=[&] {
+            for(unsigned y=0;y<8;++y) for(unsigned x=0;x<10;++x) {
+                p.store(z(x,y),seed);
+                if(x<8) p.store(Context::local+4*(8*y+x),background);
+            }
+        };
+        auto draw=[&] {packet({0x41808,5,0x41814,0x0b000000,0x41808,0});};
+        packet({0x40328,1,0x40348,1,
+                0x4032c,0,0xc0330,0x200,0x08,0xff,0xc033c,0x1e00,0x1e00,0x1e00,
+                0x4034c,0xf,0xc0350,0x207,0x0b,0xff,0xc035c,0x1e00,0x1e00,0x1e01});
+        for(auto [winding,reference]:{std::pair{0x900u,0x0bu},std::pair{0x901u,0x0bu},
+                                      std::pair{0x901u,0x0du}}) {
+            reset();packet({0x41834,winding,0x40354,reference});draw();
+            for(unsigned y=0;y<8;++y) for(unsigned x=0;x<10;++x) {
+                const bool back=x<8 && ((x<4)!=(winding==0x900));
+                check(p.load(z(x,y))==(seed|(back?reference:0)),
+                      "two-sided stencil lost back-only writes or touched depth/padding");
+                if(x<8) check(p.load(Context::local+4*(8*y+x))==(back?red:background),
+                              "wrong stencil face for guest winding");
+            }
+        }
+        // Reversing the guest viewport Y scale reverses the facing. Depth NEVER
+        // forces distinct per-face ZFAIL operations without changing color or Z.
+        reset();packet({0x41834,0x900,0x40a34,0xc0800000,0xc0a6c,0x200,1,1,
+                        0x4032c,0x0f,0x40330,0x207,0x40340,0x1e02,
+                        0x4034c,0xf0,0x40360,0x150a});draw();
+        for(unsigned y=0;y<8;++y) for(unsigned x=0;x<10;++x) {
+            const auto expected=x<4?0x12345650u:x<8?0x123456a1u:seed;
+            check(p.load(z(x,y))==expected,"wrong two-sided depth-fail operation after viewport inversion");
+            if(x<8) check(p.load(Context::local+4*(8*y+x))==background,"depth NEVER wrote color");
+        }
+        packet({0x40a74,0,0x40a34,0x40800000});
+        // Single-sided mode must use the front state on both windings.
+        reset();packet({0x40348,0,0x4032c,0xf0,0xc0330,0x207,0x70,0xff,0x40344,0x1e01});draw();
+        for(unsigned y=0;y<8;++y) for(unsigned x=0;x<8;++x)
+            check(p.load(z(x,y))==0x12345670 && p.load(Context::local+4*(8*y+x))==red,
+                  "stale two-sided stencil after disabling back face state");
+    }
     void blend_equations() {
         geometry();
         constexpr unsigned background=0xa06040c0; // ARGB8
@@ -484,6 +535,7 @@ int main(int argc,char** argv) try {
         Scene{}.draws();
         Scene{}.depth_draw();
         Scene{}.stencil_draw();
+        Scene{}.two_sided_stencil();
         Scene{}.blend_equations();
         Scene{}.quad_draws();
         Scene{}.shader_vector_math();

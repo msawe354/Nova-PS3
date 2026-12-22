@@ -11,7 +11,7 @@ publication checks](PROVENANCE.md) for limitations.
 The launcher only starts the local NOVA core and
 the NOVA Vulkan diagnostic.
 
-[Архитектура и тесты](docs/architecture/overview.md) · [От диска до кадра](docs/architecture/boot_sequence.md) · [План реализации](ROADMAP.md)
+[Архитектура и тесты](docs/architecture/overview.md) · [От диска до кадра](docs/architecture/boot_sequence.md) · [План реализации](ROADMAP.md) · [Открытое демо с управлением](docs/architecture/open_demo.md)
 
 ## Сборка для Windows x64
 
@@ -226,10 +226,11 @@ $games = @("D:\Discs\GameA", "D:\Tests\sample.elf")
 вызова рисования, а не FPS игры.
 
 Поддерживается локальный линейный Z24S8 без сжатия и MSAA: очистка,
-сравнение и запись глубины через Vulkan. Односторонний stencil
-поддерживает сравнение с маской и отдельные операции при провале
-stencil, провале глубины и успешной проверке. Двухсторонний режим
-и сжатые поверхности глубины не реализованы.
+сравнение и запись глубины через Vulkan. Stencil поддерживает разные
+маски, сравнения и операции для лицевой и обратной сторон. В двустороннем
+режиме гостю нужно явно задать направление обхода (CW/CCW). Тест проверяет
+обе стороны в одном draw и смену ориентации при отражении вьюпорта.
+Сжатые поверхности глубины не реализованы.
 
 ### Повторное использование линейной текстуры
 

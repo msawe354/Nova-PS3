@@ -31,7 +31,7 @@ _start:
     li 11,3
     sc
     trap
-#ifdef NOVA_TEST_PACED
+#if defined(NOVA_TEST_PACED) || defined(NOVA_OPEN_DEMO)
 .globl wait_for_vblank_poll
 wait_for_vblank_poll:
     li 3,4000

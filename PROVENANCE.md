@@ -500,8 +500,13 @@ The operations and compare masks follow the
 and its separate aspect transfer rules. TestRSXBatches sends original
 commands and reads back color plus the two guest Z24S8 fields after
 masked replacement, stencil fail, depth fail and an odd-size scissor.
-Only single-sided testing is implemented; two-sided stencil, MSAA and
-compressed depth surfaces remain unsupported.
+The same path now accepts the second stencil bank (0x0348–0x0364) when the
+guest explicitly sets CW/CCW. The PSL1GHT public functions, not the opposite
+front/back labels in its generated NV40 header, identify the two banks.
+An open FIFO program checks opposite triangle windings in one draw, both guest
+front-face values, a negative viewport scale, back-only writes and independent
+depth-fail operations. Existing scissor and Z24S8 readback semantics are shared;
+MSAA and compressed depth surfaces remain unsupported.
 
 ## Controller reconnect reporting
 
@@ -657,13 +662,15 @@ generate new shader code. Guest color/depth/stencil readbacks cover all eight
 tests, disabled state, fractional rounding and out-of-range rejection. Other
 render-target formats are not inferred; this is not a gameplay result.
 
-### Unprotected single-track PAMF input
+### Unprotected PAMF video and stereo LPCM input
 The 0041 envelope (2048-byte size units, nested groups, stream coding/ID,
 entry-table extents) was independently implemented from the public
 [layout declarations](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellPamf.h)
 and verified using solely synthetic MPEG-2/AVC clips muxed by the separately
 installed [PAMFtool v1.6.0](https://github.com/ravenDS/PAMFtool/releases/tag/v1.6.0).
-The external GPLv3 program is not linked, bundled or copied.
+The external GPLv3 program is not linked, bundled or copied. The limited stereo
+LPCM (16-bit, 48 kHz) path was checked on newly generated, different left/right
+tones in a two-track PAMF, comparing every sample to its source WAV.
 
 ### RSX bounded per-stage SPIR-V reuse
 
@@ -699,9 +706,14 @@ crossing nonadjacent IO pages and an open 8×8 draw with separately backed
 half XY and RGB attributes exercise the actual frontend/Vulkan path.
 Immediate FIFO half packing, other vertex formats and gameplay FPS are not claimed.
 
-Fragment texture instructions can select one arbitrary guest sampler (0–15) per
-program, including multiple reads of the same unit. Register banks follow the
+Fragment texture instructions can use up to two simultaneous arbitrary guest samplers
+(0–15) per program, including multiple reads of the same unit. Register banks follow the
 public [PSL1GHT NV40 definitions](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
 and [texture command emission](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
 A synthetic guest test switches between units 7 and 15 with unit 0 disabled
 and checks local RGB565 versus mapped ARGB8 pixels and independent pitches.
+The guest texture-pair test combines both samples in one draw with MUL and
+asymmetric DST, reverses the logical binding order, checks identical-frame
+reuse and a four-byte patch on only one image. A third simultaneous unit is
+explicitly rejected. Descriptor layout, updates, lifetime and layout transitions
+follow the [Khronos Vulkan specification](https://docs.vulkan.org/spec/latest/chapters/descriptorsets.html).

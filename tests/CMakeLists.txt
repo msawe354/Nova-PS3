@@ -21,6 +21,21 @@ if(NOVA_PPC64_COMPILER_TESTS)
     find_program(NOVA_PPC64_CLANG NAMES clang clang-19 REQUIRED)
     find_program(NOVA_PPC64_LLD NAMES ld.lld ld.lld-19 REQUIRED)
     find_program(NOVA_COMPILER_TEST_NODE node REQUIRED)
+    set(demo_dir "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/compiled_rsx")
+    set(demo_elf "${CMAKE_BINARY_DIR}/NOVA-Open-Pad-Demo.elf")
+    set(demo_flags --target=powerpc64-none-elf -mcpu=ppc64 -mabi=elfv2 -ffreestanding -fno-builtin
+        -fno-pic -fno-stack-protector -fno-vectorize -fno-slp-vectorize -O2 -DNOVA_SEED=0
+        -DNOVA_TEST_PAD_SCENE=1 -DNOVA_OPEN_DEMO=1)
+    add_custom_command(OUTPUT "${demo_elf}"
+        COMMAND "${NOVA_PPC64_CLANG}" ${demo_flags} -c "${demo_dir}/start.S" -o "${CMAKE_CURRENT_BINARY_DIR}/open-demo-start.o"
+        COMMAND "${NOVA_PPC64_CLANG}" ${demo_flags} -c "${demo_dir}/scene.c" -o "${CMAKE_CURRENT_BINARY_DIR}/open-demo-scene.o"
+        COMMAND "${NOVA_PPC64_LLD}" -m elf64ppc --build-id=none --strip-all -z max-page-size=4096
+            -T "${demo_dir}/scene.ld" "${CMAKE_CURRENT_BINARY_DIR}/open-demo-start.o"
+            "${CMAKE_CURRENT_BINARY_DIR}/open-demo-scene.o" -o "${demo_elf}"
+        DEPENDS "${demo_dir}/start.S" "${demo_dir}/scene.c" "${demo_dir}/scene.ld"
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/open-demo-start.o" "${CMAKE_CURRENT_BINARY_DIR}/open-demo-scene.o"
+        VERBATIM)
+    add_custom_target(nova_open_pad_demo DEPENDS "${demo_elf}")
     add_test(NAME compiled_ppc64_guest COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPpc.cjs"
         "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
     add_test(NAME compiled_ppc64_projection COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPpc.cjs"
@@ -122,6 +137,9 @@ nova_test(spu_channels unit/spu/TestSPUChannels.cpp)
 nova_test(spu_decrementer integration/TestSPUDecrementer.cpp)
 nova_test(spu_reservation_event integration/TestSPUReservationEvent.cpp)
 nova_test(raw_spu_signals integration/TestRawSPUSignals.cpp)
+nova_test(spurs_signals integration/TestSpursSignals.cpp)
+nova_test(raw_mailbox_events integration/TestRawMailboxEvents.cpp)
+nova_test(spu_peer_signal integration/TestSPUPeerSignal.cpp)
 nova_test(mfc_lists unit/spu/TestMFCLists.cpp)
 nova_test(spu_integer unit/spu/TestSPUInteger.cpp)
 nova_test(spu_local_quads unit/spu/TestSPULocalQuads.cpp)
@@ -147,6 +165,11 @@ nova_test(rsx_batches rendering/TestRSXBatches.cpp)
 option(NOVA_VULKAN_TESTS "Run physical Vulkan device tests" OFF)
 if(NOVA_VULKAN_TESTS)
     if(NOVA_PPC64_COMPILER_TESTS)
+        add_test(NAME open_demo_build COMMAND "${CMAKE_COMMAND}" --build "${CMAKE_BINARY_DIR}" --config "$<CONFIG>" --target nova_open_pad_demo)
+        set_tests_properties(open_demo_build PROPERTIES FIXTURES_SETUP built_open_demo TIMEOUT 60)
+        add_test(NAME open_demo_controls COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestOpenDemoControls.cjs"
+            "$<TARGET_FILE:nova>" "${demo_elf}")
+        set_tests_properties(open_demo_controls PROPERTIES FIXTURES_REQUIRED built_open_demo TIMEOUT 30)
         add_test(NAME compiled_rsx_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
             "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
         add_test(NAME compiled_pad_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
@@ -265,6 +288,7 @@ if(NOVA_AVC_REFERENCE_TEST)
     set_tests_properties(avc_guest_reference PROPERTIES TIMEOUT 30)
 endif()
 
+nova_test(pamf_lpcm integration/TestPamfLpcm.cpp)
 nova_test(pamf_bounds integration/TestPamfBounds.cpp)
 set(NOVA_PAMF_ORACLE "" CACHE FILEPATH "Optional external PAMFtool (v1.6 tested) to mux generated clips")
 if(NOVA_PAMF_ORACLE)
@@ -274,7 +298,7 @@ if(NOVA_PAMF_ORACLE)
     set_tests_properties(mpeg2_native_reference PROPERTIES FIXTURES_SETUP generated_mpeg2_clip)
     set_tests_properties(avc_guest_reference PROPERTIES FIXTURES_SETUP generated_avc_clip)
     add_test(NAME pamf_generated_reference COMMAND "${CMAKE_COMMAND}" "-DFFMPEG=${NOVA_FFMPEG}"
-        "-DPAMFTOOL=${NOVA_PAMF_ORACLE}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
+        "-DPCM=$<TARGET_FILE:nova_pamf_pcm>" "-DPAMFTOOL=${NOVA_PAMF_ORACLE}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestPamfOracle.cmake")
     set_tests_properties(pamf_generated_reference PROPERTIES FIXTURES_REQUIRED "generated_mpeg2_clip;generated_avc_clip"
         TIMEOUT 60)
