@@ -52,6 +52,21 @@ Syscall tests cover only a single process and thread. FIFO tests exercise
 two method numbers with a synthetic packet, pending hardware validation.
 No existing emulator runtime or source files were used as build inputs.
 
+## Virtual profile string HLE
+
+The independent black-box `sysutil_profile` test binds the import, executes
+original guest PPU instructions, and checks termination and buffer guards.
+The implementation used only the
+[public PSL1GHT system parameter declarations](https://github.com/ps3dev/PSL1GHT/blob/8dbf1bf917e7/ppu/include/sysutil/sysutil.h)
+and [export table](https://github.com/ps3dev/PSL1GHT/blob/8dbf1bf917e7/ppu/sprx/libsysutil/exports.h),
+not a third-party emulator implementation. For the console nickname (0x113)
+and current username (0x131), NOVA supplies fixed offline names in the
+declared 128- and 64-byte buffers respectively. No host account or computer
+name is consulted. Only these exact documented capacities are supported.
+Rejecting other sizes/IDs and inaccessible pointers without partial writes
+uses NOVA's existing sysutil validation status; it is not evidence of
+firmware behavior for undocumented sizes or exact error-code precedence.
+
 ## Exact linear texture reuse
 
 The texture method fields follow PSL1GHT's [NV40 declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h).

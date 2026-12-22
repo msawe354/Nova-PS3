@@ -117,6 +117,8 @@ HostCall sysutil_function(uint32_t nid) {
     extern HostCall display_function(uint32_t);
     if(auto f=display_function(nid)) return f;
     if(nid==0x40e895d3) return system_int;
+    extern void system_param_string(Ppu&);
+    if(nid==0x938013a0) return system_param_string;
     extern HostCall savedata_function(uint32_t);
     if(auto f=savedata_function(nid)) return f;
     extern HostCall cache_function(uint32_t);

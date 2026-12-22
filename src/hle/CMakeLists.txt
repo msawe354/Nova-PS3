@@ -1,6 +1,6 @@
 target_sources(nova_core PRIVATE libraries/sys_libc.cpp)
 target_sources(nova_core PRIVATE libraries/sysPrxForUser.cpp)
-target_sources(nova_core PRIVATE system/cellSysmodule.cpp system/cellSysutil.cpp)
+target_sources(nova_core PRIVATE system/cellSysmodule.cpp system/cellSysutil.cpp system/SystemParamString.cpp)
 target_sources(nova_core PRIVATE input/cellPad.cpp)
 target_sources(nova_core PRIVATE audio/cellAudio.cpp)
 target_sources(nova_core PRIVATE audio/cellAudioOut.cpp system/cellMsgDialog.cpp ../audio/backends/WaveOut.cpp)
