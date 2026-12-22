@@ -130,6 +130,11 @@ nova_test(rsx_pipeline rendering/TestRSXPipeline.cpp)
 nova_test(rsx_batches rendering/TestRSXBatches.cpp)
 option(NOVA_VULKAN_TESTS "Run physical Vulkan device tests" OFF)
 if(NOVA_VULKAN_TESTS)
+    if(NOVA_PPC64_COMPILER_TESTS)
+        add_test(NAME compiled_rsx_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
+            "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
+        set_tests_properties(compiled_rsx_scene PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+    endif()
     nova_test(rsx_texture_reuse rendering/TestRSXTextureReuse.cpp)
     set_tests_properties(rsx_texture_reuse PROPERTIES TIMEOUT 60
         FAIL_REGULAR_EXPRESSION "Validation Error")

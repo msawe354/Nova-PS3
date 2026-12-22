@@ -1,0 +1,64 @@
+// Original freestanding guest. No native renderer call, image assets or PS3 SDK.
+typedef unsigned u32;
+typedef unsigned long addr;
+extern u32 sysmodule_load(u32);
+extern u32 gcm_init(u32*,u32,u32,u32);
+extern u32 gcm_flip_mode(u32),gcm_display(u32,u32,u32,u32,u32);
+extern addr gcm_control(void);
+extern u32 gcm_flip_handler(const u32*),gcm_config(u32*);
+extern const u32 flip_descriptor[];
+volatile u32 flip_count;
+static const u32 xs[3][3]={
+    {0xbf600000,0xbe000000,0xbf000000}, // -0.875, -0.125, -0.5
+    {0x3e000000,0x3f600000,0x3f000000}, // +0.125, +0.875, +0.5
+    {0xbec00000,0x3ec00000,0}           // -0.375, +0.375,  0
+};
+static const u32 colors[3]={0xffff0000,0xff00ff00,0xff0000ff};
+static const u32 centers[3]={32,96,64};
+static const u32 fp[8]={(1u<<24)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|2,0,0,0,0,0,0x3f800000};
+static u32 swap_halves(u32 x){return (x>>16)|(x<<16);}
+#define WORD(x) do { fifo[end++]=(x); } while(0)
+#define HEAD(id,n) WORD(((u32)(n)<<18)|(id))
+#define ONE(id,a) do {HEAD(id,1);WORD(a);} while(0)
+unsigned nova_scene(unsigned seed) {
+    const u32 bg=0xff102030,io=0x100000,pitch=512;
+    volatile u32* const fifo=(volatile u32*)(addr)io;
+    volatile u32* const vertices=(volatile u32*)(addr)(io+0xe000);
+    u32 desc=0,config[6],end=0;
+    if(sysmodule_load(0x10)||gcm_init(&desc,65536,io,io)||gcm_flip_mode(1)||
+       gcm_display(0,0,pitch,128,72)||gcm_flip_handler(flip_descriptor)||gcm_config(config)) return 10;
+    volatile u32* const control=(volatile u32*)gcm_control();
+    volatile u32* const local=(volatile u32*)(addr)config[0];
+    volatile u32* const fragment=(volatile u32*)(addr)(config[0]+0x20000);
+    for(u32 i=0;i<8;i++) fragment[i]=swap_halves(fp[i]);
+    const u32 src=(0x1b<<8)|2;
+    HEAD(0xb80,4);WORD((1u<<30)|(63<<15));WORD((1u<<22)|(src>>9));WORD((src&511)<<23);WORD((15u<<13)|1);
+    ONE(0x8e4,0x20001);ONE(0x1d60,0x40);
+    HEAD(0x200,5);WORD(128u<<16);WORD(72u<<16);WORD(0x108);WORD(pitch);WORD(0);
+    ONE(0x220,1);ONE(0x324,0x01010101);HEAD(0x8c0,2);WORD(128u<<16);WORD(72u<<16);
+    HEAD(0xa20,2);WORD(0x42800000);WORD(0x42100000);
+    HEAD(0xa30,3);WORD(0x42800000);WORD(0x42100000);WORD(0x3f800000);
+    ONE(0x1680,0x8000e000);ONE(0x1740,0x1042);
+    for(u32 frame=0;frame<3;frame++) {
+        const u32 id=(seed+frame)%3;
+        // Negative control: submit new colors but keep the old vertex positions.
+#ifdef NOVA_TEST_HOLD_GEOMETRY
+        const u32 geometry=seed%3;
+#else
+        const u32 geometry=id;
+#endif
+        for(u32 v=0;v<3;v++) {
+            vertices[v*4]=xs[geometry][v];
+            vertices[v*4+1]=v==2?0x3f400000:0xbf400000;
+            vertices[v*4+2]=0;vertices[v*4+3]=0x3f800000;
+        }
+        for(u32 channel=0;channel<3;channel++) fragment[4+channel]=id==channel?0x3f80:0;
+        ONE(0x1d90,bg);ONE(0x1d94,0xf0);ONE(0x1808,5);ONE(0x1814,0x02000000);ONE(0x1808,0);ONE(0xe920,0);
+        control[0]=end*4;
+        for(u32 spin=0;flip_count!=frame+1;spin++) if(spin>50000) return 15;
+        if(local[0]!=bg) return 16;
+        for(u32 probe=0;probe<3;probe++)
+            if(local[36*128+centers[probe]]!=(probe==id?colors[id]:bg)) return 20+frame*3+probe;
+    }
+    return 42;
+}

@@ -1,19 +1,11 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {spawnSync}=require('node:child_process');
+const {flags,runner}=require('./CompiledGuestTools.cjs');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const [cc,ld,core,workload="simulation"]=process.argv.slice(2);
 const src=path.join(__dirname,'../fixtures/compiled_ppc');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nova-c-guest-'));
-const env={...process.env};
-for(const k of Object.keys(env)) if(/^NOVA_/i.test(k)) delete env[k];
-const flags=['--target=powerpc64-none-elf','-mcpu=ppc64','-mabi=elfv2','-ffreestanding','-fno-builtin',
-    '-fno-pic','-fno-stack-protector','-fno-vectorize','-fno-slp-vectorize'];
-function run(exe,args,extra={}) {
-    const r=spawnSync(exe,args,{cwd:dir,env:{...env,...extra},encoding:'utf8',timeout:10000});
-    assert.equal(r.error,undefined);assert.equal(r.status,0,r.stderr);
-    return r;
-}
+const run=runner(dir);
 // Independent host oracle: Math.imul explicitly selects modulo-2^32 multiplication.
 function simulation(seed) {
     let pos=[17,12],velocity=[1,-1],edges=[31,23],bins=Array(8).fill(0),hits=0,sum=17;
