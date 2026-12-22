@@ -72,7 +72,9 @@ bool GuestScheduler::schedule(Ppu& p,unsigned* budget) {
             const auto& thread=entry.second;
             return !thread.ended && thread.queue_wait && p.event_queues.drives_audio(thread.queue_wait);
         });
-        if(feed_audio) advance_audio(p,now);
+        // Host playback also needs to advance when the only PPU is asleep on
+        // a timer or an unrelated finite event wait (no audio subscription).
+        if(feed_audio || (elapsed_wait && p.sysutil.audio.sink)) advance_audio(p,now);
         const auto audio_wake=feed_audio?next_audio_block(p):UINT64_MAX;
         auto best=other.end();
         bool waiting_for_spu=false;
@@ -139,6 +141,11 @@ bool GuestScheduler::schedule(Ppu& p,unsigned* budget) {
         if(wake==UINT64_MAX) throw std::runtime_error("no runnable guest PPU thread");
         if(wake<=now) continue;
         if(wake-now>1000000) throw std::runtime_error("guest wait exceeds scheduler time slice");
+        if(p.sysutil.audio.sink) {
+            const auto output=next_audio_block(p);
+            if(output<=now) { advance_audio(p,now);continue; }
+            wake=std::min(wake,output);
+        }
         std::this_thread::sleep_for(std::chrono::microseconds(wake-now));
         elapsed_wait=true;
     }

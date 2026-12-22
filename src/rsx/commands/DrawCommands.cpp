@@ -246,7 +246,7 @@ void draw_vertices(Ppu& p,Context& ctx) {
        offset+uint64_t(f.height-1)*pitch+4*f.width>Context::bytes)
         throw std::runtime_error("invalid GCM render target");
     if(r(0x220)!=1 || (r(0x208)&0xff1f)!=0x108 || (r(0x194) && r(0x194)!=0xfeed0000) ||
-       r(0x183c) || r(0x304) || r(0xa68) || (r(0x328) && r(0x348)))
+       r(0x183c) || r(0xa68) || (r(0x328) && r(0x348)))
         throw std::runtime_error("unsupported GCM draw state");
     f.x=r(0x8c0)&65535;f.y=r(0x8c4)&65535;
     if(f.x>=f.width || f.y>=f.height) return;
@@ -289,6 +289,10 @@ void draw_vertices(Ppu& p,Context& ctx) {
     auto mask=r(0x324);
     f.mask=((mask>>16)&1)|((mask>>7)&2)|((mask&1)<<2)|((mask>>21)&8);
     f.blend=r(0x310)!=0;f.src=r(0x314);f.dst=r(0x318);f.equation=r(0x320);
+    if(r(0x304)) {
+        f.alpha_reference=r(0x30c);
+        if(f.alpha_reference>255) throw std::runtime_error("unsupported GCM ARGB8 alpha reference");
+    }
     f.mode=r(0x1808);
     auto shaders=translate(ctx,fragment_code(p,ctx));
     for(unsigned i=0;i<16;i++) if((shaders.vertex.inputs&(1u<<i)) && !(r(0x1740+4*i)&240))

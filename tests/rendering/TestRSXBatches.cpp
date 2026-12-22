@@ -246,6 +246,65 @@ struct Scene {
         packet({0x41808,9,0x41814,0x02000000,0x41808,0,0x4e920,0});
         verify([](unsigned,unsigned){return false;});
     }
+    void shader_vector_math() {
+        geometry();
+        using Quad=VertexProgram::Quad;
+        constexpr unsigned id=0xe4<<9,always=7<<18,dst=15<<9;
+        const auto literal=[](std::array<float,4> v){return std::bit_cast<Quad>(v);};
+        auto program=[&](std::initializer_list<Quad> code) {
+            unsigned addr=Context::local+fp;
+            for(auto q:code) for(auto n:q) {p.store(addr,std::rotl(n,16));addr+=4;}
+        };
+        auto verify=[&](unsigned color) {
+            for(unsigned i=0;i<64;++i) p.store(Context::local+4*i,0x43218765);
+            packet({0x41808,5,0x41814,0x02000001,0x41808,0,0x4e920,0});
+            for(unsigned i=0;i<64;++i) check(p.load(Context::local+4*i)==color,"incorrect RSX vector math");
+        };
+        const Quad mov_to_r1{(1u<<24)|dst|2,always|id|2,0,0};
+        auto fragment=[&](unsigned op,Quad a,Quad b,unsigned color) {
+            program({mov_to_r1,a,Quad{(op<<24)|dst|1,always|id|4,id|2,0},b});
+            verify(color);
+        };
+        const auto a=literal({0.5f,0.25f,0.75f,4.f});
+        const auto b=literal({0.5f,0.5f,0.5f,0.125f});
+        auto poison=b;poison[3]=0x7fc00000u;
+        fragment(5,a,poison,0xbfbfbfbf); // DP3 = 0.75 independent of source W.
+        fragment(7,a,b,0x20ff20bf);       // DST = (1, a.y*b.y, a.z, b.w).
+        auto unused_a=a,unused_b=b;
+        unused_a[0]=unused_a[3]=unused_b[0]=unused_b[2]=0x7fc00000u;
+        fragment(7,unused_a,unused_b,0x20ff20bf);
+        fragment(6,a,b,0xffffffff);       // DP4 includes the real W (clamps).
+        struct Rel {unsigned fp,vp,want;};
+        // Source component relations: equal, less, greater, greater.
+        constexpr Rel relations[]={{10,11,0x0000ff00},{11,12,0xffff00ff},{12,19,0x00ffff00},
+                                   {13,18,0xff0000ff},{14,20,0xff00ffff},{15,16,0x00ff0000}};
+        for(auto rel:relations) fragment(rel.fp,a,b,rel.want);
+        auto nan_a=a,nan_b=b;nan_a[0]=nan_b[1]=0x7fc00000u;
+        fragment(14,nan_a,nan_b,0xffffffff); // FP SNE is unordered-not-equal.
+        fragment(11,nan_a,nan_b,0xff0000ff); // Ordered FP comparison with two NaN lanes.
+        fragment(15,literal({0.f,-0.f,1.f,2.f}),literal({-0.f,0.f,1.f,3.f}),0x00ffffff);
+        // Guest VP reads one constant and one constant-stride attribute;
+        // output o[1] goes through the interpolator to a MOV fragment shader.
+        constexpr unsigned v0=(0x1b<<8)|2,v1=(0x1b<<8)|3;
+        program({Quad{(1u<<24)|(1u<<13)|dst|1,always|id|1,0,0}});
+        for(unsigned i=0;i<4;++i) p.store(verts+0x400+4*i,a[i]);
+        packet({0x41684,(verts+0x400)|0x80000000u,0x41744,0x42,0x41efc,0,0x101f00,b[0],b[1],b[2],b[3]});
+        auto vertex=[&](unsigned op,unsigned color) {
+            packet({0x41e9c,0,0x200b80,(1u<<30)|(63<<15),(1u<<22)|(v0>>9),(v0&511)<<23,(15u<<13),
+                    (1u<<30)|(63<<15),(op<<22)|(1u<<8)|(v0>>9),((v0&511)<<23)|(v1<<6),(15u<<13)|5});
+            verify(color);
+        };
+        vertex(6,0xdfdfdfdf); // DPH = dot(a.xyz,b.xyz) + b.w = 0.875.
+        vertex(8,0x20ff20bf);
+        vertex(7,0xffffffff);
+        for(auto rel:relations) vertex(rel.vp,rel.want);
+        // VP comparisons propagate unordered inputs. The fragment SNE(color,color)
+        // then observes that NaN instead of relying on NaN-to-UNORM conversion.
+        for(unsigned i=0;i<4;++i) p.store(verts+0x400+4*i,nan_a[i]);
+        packet({0x41efc,0,0x101f00,nan_b[0],nan_b[1],nan_b[2],nan_b[3]});
+        program({Quad{(14u<<24)|(1u<<13)|dst|1,always|id|1,id|1,0}});
+        for(auto rel:relations) vertex(rel.vp,0x00ffff00);
+    }
     void draws() {
         geometry();
         // Split a triangle across packets; no packet contains a whole one.
@@ -284,6 +343,7 @@ int main(int argc,char**) try {
         Scene{}.stencil_draw();
         Scene{}.blend_equations();
         Scene{}.quad_draws();
+        Scene{}.shader_vector_math();
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

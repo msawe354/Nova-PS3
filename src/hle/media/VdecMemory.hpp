@@ -1,12 +1,12 @@
 #pragma once
-#include "media/Mpeg2Decoder.hpp"
+#include "media/VideoDecoder.hpp"
 
 namespace nova { struct Ppu; }
 namespace nova::media {
 // Wire-format helpers only, not registered guest exports. Input is owned;
 // a future asynchronous adapter must not retain a guest pointer to the bytes.
 struct VdecGuestAu {
-    Mpeg2AccessUnit unit;
+    VideoAccessUnit unit;
     uint64_t user_data;
 };
 VdecGuestAu read_vdec_au(const Ppu& p, uint64_t descriptor);

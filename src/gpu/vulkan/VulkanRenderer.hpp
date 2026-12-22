@@ -27,6 +27,7 @@ struct Frame {
     };
     std::optional<Stencil> stencil;
     std::vector<uint8_t> stencil_values;
+    uint32_t alpha_reference{};
 };
 size_t draw_vulkan(const Pipeline&,std::span<const Context::InlineVertex>,const Texture&,Frame&);
 #ifdef _WIN32

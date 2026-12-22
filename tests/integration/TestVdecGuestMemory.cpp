@@ -1,4 +1,5 @@
 #include "hle/media/VdecMemory.hpp"
+#include "media/Mpeg2Decoder.hpp"
 #include "cpu/ppu/PPU.hpp"
 #include "../fixtures/VdecScanoutGuest.hpp"
 #include <algorithm>

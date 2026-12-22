@@ -14,8 +14,8 @@ struct Builder {
     std::map<Quad,Id> constants;
     std::map<unsigned,Id> inputs;
     Shader shader;
-    Id next=1,ext=next++,void_t=next++,fn=next++,f32=next++,vec=next++,vec2=next++,main=next++;
-    Id image_type{},sampled{},sampler{};
+    Id next=1,ext=next++,void_t=next++,fn=next++,f32=next++,vec=next++,vec2=next++,vec3=next++,main=next++;
+    Id image_type{},sampled{},sampler{},boolean{},boolvec{};
     bool fragment;
     static void emit(Words& dst,Id op,const Words& args) {
         dst.push_back((Id(args.size()+1)<<16)|op);
@@ -27,6 +27,7 @@ struct Builder {
         emit(globals,22,{f32,32});
         emit(globals,23,{vec,f32,4});
         emit(globals,23,{vec2,f32,2});
+        emit(globals,23,{vec3,f32,3});
         emit(body,54,{void_t,main,0,fn});
         emit(body,248,{next++});
     }
@@ -102,18 +103,73 @@ struct Builder {
         if(absolute) id=op(12,{ext,4,id});
         return neg?op(127,{id}):id;
     }
+    Id component(Id v,unsigned index) {return op(81,{v,index},f32);}
+    Id replicate(Id scalar) {return op(80,{scalar,scalar,scalar,scalar});}
+    Id dot3(Id x,Id y) {
+        // Do not approximate by multiplying zero by a possibly NaN/Inf W.
+        const auto xyz=[&](Id v){return op(79,{v,v,0,1,2},vec3);};
+        return op(148,{xyz(x),xyz(y)},f32);
+    }
+    Id homogeneous_dot(Id x,Id y) {
+        return replicate(op(129,{dot3(x,y),component(y,3)},f32));
+    }
+    Id bool_type() {
+        if(!boolean) {boolean=next++;emit(globals,20,{boolean});}
+        return boolean;
+    }
+    void alpha_test(Id color,unsigned func) {
+        if(func<0x200 || func>0x207) throw std::runtime_error("invalid GCM alpha comparison");
+        if(func==0x207) return;
+        const Id bt=bool_type();
+        Id pass;
+        if(func==0x200) {
+            pass=next++;emit(globals,42,{bt,pass}); // OpConstantFalse
+        } else {
+            // One fragment push constant for the mutable 8-bit reference.
+            const Id block=next++;
+            emit(globals,30,{block,f32});emit(decorations,71,{block,2});
+            emit(decorations,72,{block,0,35,0}); // Block member offset 0
+            const Id push=variable(9,block); // PushConstant
+            const Id ref=op(81,{op(61,{push},block),0},f32);
+            shader.uses_alpha_reference=true;
+            const Id scaled=op(133,{component(clamp(color),3),component(splat(255),0)},f32);
+            const Id alpha=op(12,{ext,2,scaled},f32); // GLSL.std.450 RoundEven
+            constexpr unsigned relation[]={184,180,188,186,182,190}; // LESS through GEQUAL
+            pass=op(relation[func-0x201],{alpha,ref},bt);
+        }
+        const Id keep=next++,kill=next++;
+        emit(body,247,{keep,0});emit(body,250,{pass,keep,kill}); // SelectionMerge, BranchConditional
+        emit(body,248,{kill});emit(body,252,{});emit(body,248,{keep});
+    }
+    Id comparison(unsigned opcode,Id x,Id y) {
+        if(!boolvec) {
+            const Id bt=bool_type();
+            boolvec=next++;emit(globals,23,{boolvec,bt,4});
+        }
+        // SLT, SGE, SLE, SGT, SNE, SEQ. Only fragment SNE returns true on NaN.
+        constexpr unsigned fp_compare[]={184,190,188,186,183,180};
+        const auto pred=op(fp_compare[opcode-10],{x,y},boolvec);
+        const auto result=op(169,{pred,splat(1),splat(0)}); // OpSelect
+        if(fragment) return result;
+        // The NV vertex vector comparison differs from its fragment counterpart:
+        // an unordered lane yields a floating NaN instead of a boolean 0 or 1.
+        const auto unordered=op(166,{op(156,{x},boolvec),op(156,{y},boolvec)},boolvec);
+        constexpr uint32_t qnan=0x7fc00000u;
+        return op(169,{unordered,literal({qnan,qnan,qnan,qnan}),result});
+    }
     Id arithmetic(unsigned opcode,Id x,Id y,Id z) {
         switch(opcode) {
         case 1:return x;
         case 2:return op(133,{x,y});
         case 3:return op(129,{x,y});
         case 4:return op(129,{op(133,{x,y}),z});
-        case 5:case 6: {
-            if(opcode==5) x=merge(x,splat(0),8);
-            Id dot=op(148,{x,y},f32);
-            return op(80,{dot,dot,dot,dot});
-        }
+        case 5:return replicate(dot3(x,y));
+        case 6:return replicate(op(148,{x,y},f32));
+        case 7:return op(80,{component(splat(1),0),
+                             op(133,{component(x,1),component(y,1)},f32),
+                             component(x,2),component(y,3)});
         case 8:case 9:return op(12,{ext,opcode==8?37u:40u,x,y});
+        case 10:case 11:case 12:case 13:case 14:case 15:return comparison(opcode,x,y);
         case 16:case 17:return op(12,{ext,opcode==16?10u:8u,x});
         default:throw std::runtime_error("unsupported GCM shader operation");
         }

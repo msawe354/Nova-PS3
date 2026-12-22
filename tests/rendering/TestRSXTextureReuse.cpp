@@ -1,5 +1,6 @@
 #include "cpu/ppu/PPU.hpp"
 #include "rsx/RSXContext.hpp"
+#include "rsx/shaders/ShaderProgram.hpp"
 #include <bit>
 #include <chrono>
 #include <cstring>
@@ -403,6 +404,57 @@ void textured_quad() {
     s.packet({0x41808,8,0x41814,0x03000000,0x41808,0});
     s.verify_all();
 }
+void alpha_cutout() {
+    Scene s(8,4,true);
+    constexpr unsigned z=0x8000,seed=0x631f2347,zseed=0xffffff17;
+    constexpr unsigned alpha[]={0,1,63,127,128,129,254,255};
+    for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++)
+        s.p.store(s.c.local+texture+4*(s.w*y+x),(alpha[x]<<24)|0x00913478);
+    s.packet({0x40208,0x148,0x40214,z,0x4022c,s.row,0x40198,0xfeed0000,
+              0xc0a6c,0x207,1,1,0x40328,1,0x4032c,0xff,
+              0xc0330,0x207,0x55,0xff,0xc033c,0x1e00,0x1e00,0x1e01});
+    auto run=[&](bool enabled,unsigned func,unsigned ref) {
+        for(unsigned i=0;i<s.w*s.h;++i) {
+            s.p.store(s.c.local+4*i,seed);s.p.store(s.c.local+z+4*i,zseed);
+        }
+        s.packet({0xc0304,unsigned(enabled),func,ref});s.draw();
+        for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++) {
+            unsigned a=alpha[x];
+            const bool pass=!enabled || func==0x207 || (func==0x201 && a<ref) ||
+                (func==0x202 && a==ref) || (func==0x203 && a<=ref) || (func==0x204 && a>ref) ||
+                (func==0x205 && a!=ref) || (func==0x206 && a>=ref);
+            check(s.pixel(x,y)==(pass?((a<<24)|0x00913478):seed),"wrong cutout fragment color");
+            check(s.p.load(s.c.local+z+4*(y*s.w+x))==(pass?0x55u:zseed),
+                  "alpha discard leaked depth/stencil updates");
+        }
+    };
+    for(unsigned func=0x200;func<=0x207;++func) run(true,func,128);
+    run(true,0x204,63);
+    const auto first=translate(s.c,fragment_code(s.p,s.c)).fragment.words;
+    run(true,0x204,254);
+    check(first==translate(s.c,fragment_code(s.p,s.c)).fragment.words,
+          "changing only alpha reference recompiled the shader");
+    run(false,0xffff,0xffff); // Disabled state must ignore both alpha registers.
+    // A fixed ARGB8 alpha compares after rounding to the target precision.
+    // These two source floats sit strictly on opposite sides of half a unit.
+    s.packet({0xc0304,1,0x202,128});
+    for(auto a:{127.25f/255.f,127.75f/255.f}) {
+        const std::array<uint32_t,8> literal={(1u<<24)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|2,0,0,
+                                              0x3f800000,0,0,std::bit_cast<uint32_t>(a)};
+        for(unsigned i=0;i<literal.size();++i)
+            s.p.store(s.c.local+fp+4*i,std::rotl(literal[i],16));
+        for(unsigned i=0;i<s.w*s.h;++i) s.p.store(s.c.local+4*i,seed);
+        s.draw();
+        for(unsigned i=0;i<s.w*s.h;++i)
+            check(s.p.load(s.c.local+4*i)==(a*255>127.5f?0x80ff0000u:seed),
+                  "alpha comparison ignored ARGB8 quantization");
+    }
+    s.packet({0x4030c,256});
+    try {s.draw();throw std::runtime_error("accepted out-of-range ARGB8 alpha reference");}
+    catch(const std::runtime_error& e) {
+        if(std::string_view(e.what())!="unsupported GCM ARGB8 alpha reference") throw;
+    }
+}
 void bench(bool partial,bool dense) {
     Scene s(1280,720,true);
     s.c.texture_partial=partial;
@@ -455,7 +507,7 @@ int main(int argc,char** argv) try {
         replace_mapping();
         packed_textures();
         block_texture();
-        block_alpha(false);block_alpha(true);swizzled_argb();textured_quad();
+        block_alpha(false);block_alpha(true);swizzled_argb();textured_quad();alpha_cutout();
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

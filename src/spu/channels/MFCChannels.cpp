@@ -8,7 +8,7 @@ namespace {
 constexpr unsigned tag_event=1,list_event=2,queue_available_event=8;
 constexpr unsigned queue_slots=16;
 unsigned free_queue_slots(const Spu::Mfc& mfc) {
-    return queue_slots-std::min(queue_slots,unsigned(std::popcount(mfc.stalled_tags)));
+    return queue_slots-std::min(queue_slots,unsigned(std::popcount(mfc.stalled_tags)+mfc.deferred.size()));
 }
 void publish_tag_status(Spu& spu) {
     auto& mfc=spu.mfc;
@@ -45,8 +45,41 @@ bool transfer_list(Spu& spu,Ppu& p,Spu::Mfc::List& list) {
     }
     return true;
 }
+// Start one captured data descriptor. The command registers are free for
+// subsequent guest writes as soon as WrCmd accepts the descriptor.
+void start_dma(Spu& spu,Ppu& p,const Spu::Mfc::Descriptor& d) {
+    if(d.cmd==0xb8) { // PUTQLLUC: 128 bytes, tag completion, no atomic-status response
+        p.translate(d.ea,128,MemoryManager::Read);
+        spu.transfer(Spu::Dma::Put,p,d.ea,d.local,128);
+        spu.mfc.reservation.reset();
+        return;
+    }
+    const bool get=d.cmd>=0x40;
+    if(!(d.cmd&4)) {
+        spu.transfer(get?Spu::Dma::Get:Spu::Dma::Put,p,d.ea,d.local,d.size);
+        return;
+    }
+    Spu::Mfc::List list{d.ea,d.ea+d.size,d.local,get,bool(d.cmd&1)};
+    if(!transfer_list(spu,p,list)) {
+        spu.mfc.lists[d.tag]=list;
+        spu.mfc.stalled_tags|=1u<<d.tag;
+        notify_list(spu,d.tag);
+    }
+}
+void resume_ordered(Spu& spu,Ppu& p,unsigned tag) {
+    auto& queue=spu.mfc.deferred;
+    for(auto it=queue.begin();it!=queue.end();) {
+        if(it->tag!=tag) {++it;continue;}
+        start_dma(spu,p,*it);
+        it=queue.erase(it);
+        if(spu.mfc.lists[tag]) break; // a new distinct stall requires its own ACK
+    }
+}
 }
 bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
+    // Sample invalidated tickets before reads, explicit ACK, or reacquisition.
+    // An external writer can store exactly the old bytes and still break a lock.
+    observe_reservation_loss();
     if(decrementer_running && (channel==0 || (channel==8 && code==0xd)))
         sample_decrementer(read_ticks());
     if(code==0x10d) {
@@ -94,38 +127,47 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
                 if(((mfc.local|mfc.ea)&127) || mfc.local>ls.size()-128)
                     throw std::runtime_error("unaligned MFC atomic EA "+std::to_string(mfc.ea)+
                         " LSA "+std::to_string(mfc.local));
+                if(cmd==0xb8) {
+                    // Unlike the three immediate forms, the queued lock-line
+                    // store has an implicit same-tag fence (CBEA 7.8.4).
+                    Mfc::Descriptor d{cmd,mfc.tag,mfc.local,mfc.ea,128};
+                    if(mfc.lists[d.tag]) mfc.deferred.push_back(d); else start_dma(*this,*cpu,d);
+                    return true;
+                }
                 auto phys=cpu->translate(mfc.ea,128,MemoryManager::Read);
                 if(cmd==0xd0) {
                     transfer(Dma::Get,*cpu,mfc.ea,mfc.local,128);
+                    // Replacing a valid ticket is a local atomic-unit action,
+                    // not a snoop from a writer (Cell BE Handbook 18.6.4).
                     mfc.reservation=cpu->reservations.reserve(phys,cpu->memory);
                     mfc.atomic_status=4;
                 } else {
                     bool ok=cmd!=0xb4 || ReservationTable::matches(mfc.reservation,phys,cpu->memory);
                     if(ok) transfer(Dma::Put,*cpu,mfc.ea,mfc.local,128);
-                    if(cmd!=0xb8) mfc.atomic_status=cmd==0xb4?U32(!ok):2u;
+                    mfc.atomic_status=cmd==0xb4?U32(!ok):2u;
                     mfc.reservation.reset();
                 }
                 return true;
             }
-            if((cmd>=0x24 && cmd<=0x26) || (cmd>=0x44 && cmd<=0x46)) {
-                if((mfc.ea&7) || (mfc.size&7) || mfc.size>16384 || mfc.ea>ls.size() ||
-                   mfc.size>ls.size()-mfc.ea || mfc.local>=ls.size())
+            const bool list=(cmd>=0x24 && cmd<=0x26) || (cmd>=0x44 && cmd<=0x46);
+            const bool direct=(cmd>=0x20 && cmd<=0x22) || (cmd>=0x40 && cmd<=0x42);
+            if(list || direct) {
+                if(list && ((mfc.ea&7) || (mfc.size&7) || mfc.size>16384 || mfc.ea>ls.size() ||
+                   mfc.size>ls.size()-mfc.ea || mfc.local>=ls.size()))
                     throw std::runtime_error("invalid MFC list range");
-                const auto tag_bit=1u<<mfc.tag;
-                if(mfc.stalled_tags&tag_bit)
-                    throw std::runtime_error("unsupported concurrent MFC lists with one tag");
-                Mfc::List list{mfc.ea,mfc.ea+mfc.size,mfc.local,cmd>=0x44};
-                if(!transfer_list(*this,*cpu,list)) {
-                    mfc.lists[mfc.tag]=list;
-                    mfc.stalled_tags|=tag_bit;
-                    notify_list(*this,mfc.tag);
+                Mfc::Descriptor d{cmd,mfc.tag,mfc.local,mfc.ea,mfc.size};
+                const auto& active=mfc.lists[d.tag];
+                if(active) {
+                    // F orders this command after older same-tag work; B also
+                    // prevents later same-tag commands from passing it.
+                    bool ordered=(cmd&3) || active->barrier ||
+                        std::ranges::any_of(mfc.deferred,[&](const auto& prev) {
+                            return prev.tag==d.tag && (prev.cmd&1);
+                        });
+                    if(ordered) {mfc.deferred.push_back(d);return true;}
+                    if(list) throw std::runtime_error("unsupported unordered concurrent MFC lists with one tag");
                 }
-                return true;
-            }
-            if((cmd>=0x20 && cmd<=0x22) || (cmd>=0x40 && cmd<=0x42)) {
-                if((cmd&3) && (mfc.stalled_tags&(1u<<mfc.tag)))
-                    throw std::runtime_error("unsupported MFC fence behind a stalled list");
-                transfer(cmd>=0x40?Dma::Get:Dma::Put,*cpu,mfc.ea,mfc.local,mfc.size);
+                start_dma(*this,*cpu,d);
                 return true;
             }
             throw std::runtime_error("unsupported MFC command "+std::to_string(cmd));
@@ -145,9 +187,9 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
             if(transfer_list(*this,*cpu,*mfc.lists[value])) {
                 mfc.lists[value].reset();
                 mfc.stalled_tags&=~(1u<<value);
-                // CBEA §9.12.3: latch Qv only on a full -> not-full edge.
-                // Another stall within this list keeps its slot occupied.
-                if(was_full) events|=queue_available_event;
+                resume_ordered(*this,*cpu,value);
+                // A slot freed even if the next ordered list now stalls.
+                if(was_full && free_queue_slots(mfc)) events|=queue_available_event;
                 publish_tag_status(*this);
             } else notify_list(*this,value);
             return true;

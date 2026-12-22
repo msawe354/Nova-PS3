@@ -1,12 +1,10 @@
 #pragma once
 #include "media/MpegProgramStream.hpp"
+#include "media/VideoAccessUnit.hpp"
 #include <deque>
 
 namespace nova::media {
-struct Mpeg2AccessUnit {
-    std::optional<uint64_t> pts,dts; // Raw times, no inference or wrap correction.
-    std::vector<uint8_t> bytes;
-};
+using Mpeg2AccessUnit = VideoAccessUnit;
 
 // H.262 picture boundaries for one selected MPEG program-stream video ID.
 // Does not parse compressed slices, pair fields, decode or reorder pictures.

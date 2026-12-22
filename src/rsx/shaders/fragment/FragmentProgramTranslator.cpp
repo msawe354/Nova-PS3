@@ -8,7 +8,8 @@ unsigned operands(unsigned opcode) {
     switch(opcode) {
     case 0:return 0;
     case 1:case 16:case 17:case 23:return 1;
-    case 2:case 3:case 5:case 6:case 8:case 9:return 2;
+    case 2:case 3:case 5:case 6:case 7:case 8:case 9:
+    case 10:case 11:case 12:case 13:case 14:case 15:return 2;
     case 4:return 3;
     default:throw std::runtime_error("unsupported GCM fragment opcode "+std::to_string(opcode));
     }
@@ -62,6 +63,7 @@ Shader translate_fragment(const Context& ctx,std::span<const Quad> code) {
     }
     auto color=r[(ctx.registers[0x1d60/4]&0x40)?0:64];
     if(!color) throw std::runtime_error("invalid GCM fragment color export");
+    if(ctx.registers[0x304/4]) b.alpha_test(color,ctx.registers[0x308/4]);
     b.output(0,color);
     return b.finish();
 }

@@ -66,3 +66,29 @@ alternate across 25 moving images. All scanout bytes must match the direct
 container reference, including the supplied alpha. The test preconfigures the
 display context; it does not boot a guest movie player, benchmark game FPS, or
 open a physical window. These are CPU-produced pictures, not RSX triangle draws.
+
+## H.264/AVC access units
+
+The same opt-in host library also accepts complete AVC picture access units
+through `VideoDecoder(VideoCodec::AvcAnnexB, sink)`. The tested subset is
+8-bit YUV420p Main profile, with SPS/PPS in-band, in Annex B format.
+It uses the H.264 decoder in the installed libavcodec, not a test subprocess.
+The companion `AvcAnnexBUnits` accepts arbitrary reads from a raw Annex B byte
+source. It uses the installed [FFmpeg parser API](https://ffmpeg.org/doxygen/7.1/group__lavc__parsing.html)
+in-process, keeps bounded input/lookahead, copies emitted AUs, and flushes at
+EOF. Raw elementary streams supply no container PTS/DTS; none are invented.
+This is **not** an avcC/MP4/PAMF demuxer or a complete guest API.
+
+    build/video/src/nova_mpeg2_yuv --avc-annex-b my-generated.h264 > frames.yuv
+
+The legacy tool name is retained; without the switch it still selects MPEG-2 PS.
+
+For the independent reference, enable `-DNOVA_AVC_REFERENCE_TEST=ON` with the
+two video options above, build `avc_guest_decode_tests`, and run
+`ctest -R avc_guest_reference`. A locally installed external FFmpeg with
+libx264 generates an 18-picture 128×72 Main-profile sequence with B pictures.
+FFprobe is an oracle only. Nova’s native parser is fed at most 1, 37, or
+4096 bytes per read; its AU sizes must match FFprobe and the per-picture tag
+must follow the expected coded offset in display order. The decoder reads the
+AU snapshots from guest RAM and writes decoded YUV back to it; every sample is compared against a separate reference decode.
+Neither an encoder nor any media assets are shipped or used by the backend.

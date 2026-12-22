@@ -72,7 +72,8 @@ struct Device {
         queue=vr::Queue(device,family,0);
         vk::DescriptorSetLayoutBinding binding(0,combined,1,vk::ShaderStageFlagBits::eFragment);
         descriptors=vr::DescriptorSetLayout(device,vk::DescriptorSetLayoutCreateInfo({},binding));
-        layout=vr::PipelineLayout(device,vk::PipelineLayoutCreateInfo({},*descriptors));
+        const vk::PushConstantRange alpha(vk::ShaderStageFlagBits::eFragment,0,sizeof(float));
+        layout=vr::PipelineLayout(device,vk::PipelineLayoutCreateInfo({},*descriptors,alpha));
         pass=make_pass(false,false);
         cache=vr::PipelineCache(device,vk::PipelineCacheCreateInfo{});
     }
@@ -449,6 +450,10 @@ size_t draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex
     cmd.setViewport(0,vk::Viewport(0,0,float(frame.width),float(frame.height),0,1));
     cmd.setScissor(0,clip);
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,*pipeline);
+    if(shaders.fragment.uses_alpha_reference) {
+        const float reference=float(frame.alpha_reference);
+        cmd.pushConstants<float>(*d.layout,vk::ShaderStageFlagBits::eFragment,0,reference);
+    }
     vk::DeviceSize start=0;
     cmd.bindVertexBuffers(0,*buffer,start);
     if(!quads.enabled) cmd.draw(uint32_t(vertices.size()),1,0,0);

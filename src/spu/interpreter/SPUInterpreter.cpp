@@ -18,6 +18,7 @@ template<class F> Quad bytes(F fn) {
 }
 void Spu::step(Ppu* cpu) {
         if(stopped) return;
+        if(interrupts_enabled && (event_mask&reservation_event)) observe_reservation_loss();
         if(interrupts_enabled && decrementer_running && (event_mask&timer_event) && !(events&timer_event))
             sample_decrementer(read_ticks());
         if(interrupts_enabled && (events&event_mask)) {

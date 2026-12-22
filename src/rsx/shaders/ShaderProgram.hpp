@@ -5,6 +5,7 @@ namespace nova::rsx {
 struct Shader {
     std::vector<uint32_t> words;
     unsigned inputs{},outputs{},textures{};
+    bool uses_alpha_reference{};
 };
 struct Pipeline {
     Shader vertex,fragment;

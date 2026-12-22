@@ -16,11 +16,23 @@ if(NOVA_NODE AND NOVA_GIT)
     add_test(NAME compatibility_database COMMAND "${NOVA_NODE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompatibilityDatabase.cjs")
 endif()
+option(NOVA_PPC64_COMPILER_TESTS "Cross-compile an original freestanding PPC64 C guest with Clang and LLD" OFF)
+if(NOVA_PPC64_COMPILER_TESTS)
+    find_program(NOVA_PPC64_CLANG NAMES clang clang-19 REQUIRED)
+    find_program(NOVA_PPC64_LLD NAMES ld.lld ld.lld-19 REQUIRED)
+    find_program(NOVA_COMPILER_TEST_NODE node REQUIRED)
+    add_test(NAME compiled_ppc64_guest COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPpc.cjs"
+        "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
+    add_test(NAME compiled_ppc64_projection COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPpc.cjs"
+        "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>" projection)
+    set_tests_properties(compiled_ppc64_guest compiled_ppc64_projection PROPERTIES TIMEOUT 90)
+endif()
 nova_test(hle_timing integration/TestHleTiming.cpp)
 nova_test(ppu unit/ppu/TestPPUInteger.cpp)
 nova_test(ppu_xer differential/PPUXerAddition.cpp)
 nova_test(ppu_rotate differential/PPURotateMask.cpp)
 nova_test(ppu_jit_constants differential/PPUJITConstants.cpp)
+nova_test(ppu_lwa unit/ppu/TestLwa.cpp)
 nova_test(vmx unit/ppu/TestPPUVector.cpp)
 nova_test(cell integration/TestPPUSPUCommunication.cpp)
 nova_test(elf unit/loader/TestELFLoader.cpp)
@@ -91,6 +103,7 @@ nova_test(pad unit/input/TestPad.cpp)
 nova_test(audio unit/audio/TestPorts.cpp)
 nova_test(audio_mixer unit/audio/TestMixer.cpp)
 nova_test(audio_notify integration/TestAudioNotify.cpp)
+nova_test(audio_output_wait integration/TestAudioOutputWait.cpp)
 add_test(NAME audio_notify_fixture COMMAND audio_notify_tests --fixture)
 set_tests_properties(audio_notify_fixture PROPERTIES FIXTURES_SETUP open_audio_guest
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -107,6 +120,7 @@ endif()
 nova_test(savedata integration/TestSaveData.cpp)
 nova_test(spu_channels unit/spu/TestSPUChannels.cpp)
 nova_test(spu_decrementer integration/TestSPUDecrementer.cpp)
+nova_test(spu_reservation_event integration/TestSPUReservationEvent.cpp)
 nova_test(mfc_lists unit/spu/TestMFCLists.cpp)
 nova_test(spu_integer unit/spu/TestSPUInteger.cpp)
 nova_test(spu_local_quads unit/spu/TestSPULocalQuads.cpp)
@@ -131,6 +145,11 @@ nova_test(rsx_pipeline rendering/TestRSXPipeline.cpp)
 nova_test(rsx_batches rendering/TestRSXBatches.cpp)
 option(NOVA_VULKAN_TESTS "Run physical Vulkan device tests" OFF)
 if(NOVA_VULKAN_TESTS)
+    if(NOVA_PPC64_COMPILER_TESTS)
+        add_test(NAME compiled_rsx_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
+            "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
+        set_tests_properties(compiled_rsx_scene PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+    endif()
     nova_test(rsx_texture_reuse rendering/TestRSXTextureReuse.cpp)
     set_tests_properties(rsx_texture_reuse PROPERTIES TIMEOUT 60
         FAIL_REGULAR_EXPRESSION "Validation Error")
@@ -189,6 +208,9 @@ if(WIN32)
 endif()
 
 if(NOVA_MPEG2_DECODE)
+    add_executable(avc_reader_limits_tests integration/TestAvcReaderLimits.cpp)
+    target_link_libraries(avc_reader_limits_tests PRIVATE nova_mpeg2_decode)
+    add_test(NAME avc_reader_limits COMMAND avc_reader_limits_tests)
     add_executable(mpeg2_decoder_state_tests integration/TestMpeg2DecoderState.cpp)
     target_link_libraries(mpeg2_decoder_state_tests PRIVATE nova_mpeg2_decode)
     add_test(NAME mpeg2_decoder_state COMMAND mpeg2_decoder_state_tests)
@@ -201,4 +223,39 @@ if(NOVA_MPEG2_DECODE)
             -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestNativeMpeg2.cmake")
         set_tests_properties(mpeg2_native_reference PROPERTIES TIMEOUT 30)
     endif()
+endif()
+
+if(NOVA_SDL_AUDIO)
+    add_executable(sdl_audio_tests integration/TestSDLAudio.cpp)
+    target_link_libraries(sdl_audio_tests PRIVATE nova_core)
+    add_test(NAME sdl_audio_guest_pcm COMMAND "${CMAKE_COMMAND}" -E env
+        "NOVA_AUDIO=sdl" "NOVA_SDL_QUEUE_BLOCKS=12" "NOVA_SDL_AUDIO_DEVICE="
+        "SDL_AUDIODRIVER=disk" "SDL_DISKAUDIOFILE=${CMAKE_CURRENT_BINARY_DIR}/sdl-guest.raw"
+        "$<TARGET_FILE:sdl_audio_tests>" "${CMAKE_CURRENT_BINARY_DIR}/sdl-guest.raw")
+    add_test(NAME sdl_audio_queue_cap COMMAND "${CMAKE_COMMAND}" -E env
+        "NOVA_AUDIO=sdl" "NOVA_SDL_QUEUE_BLOCKS=2" "SDL_AUDIODRIVER=disk"
+        "NOVA_SDL_AUDIO_DEVICE=" "SDL_DISKAUDIODELAY=30"
+        "SDL_DISKAUDIOFILE=${CMAKE_CURRENT_BINARY_DIR}/sdl-burst.raw"
+        "$<TARGET_FILE:sdl_audio_tests>" "${CMAKE_CURRENT_BINARY_DIR}/sdl-burst.raw" --pressure)
+    add_test(NAME sdl_audio_unavailable COMMAND "${CMAKE_COMMAND}" -E env
+        "NOVA_AUDIO=sdl" "NOVA_SDL_QUEUE_BLOCKS=12" "SDL_AUDIODRIVER=nova-nonexistent-device"
+        "$<TARGET_FILE:sdl_audio_tests>" "not-used" --unavailable)
+    add_test(NAME sdl_audio_elf_playback COMMAND "${CMAKE_COMMAND}" "-DNOVA=$<TARGET_FILE:nova>"
+        "-DGUEST=${CMAKE_BINARY_DIR}/audio-notify-fixture.elf" "-DCHECK=$<TARGET_FILE:sdl_audio_tests>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestSDLAudioElf.cmake")
+    set_tests_properties(sdl_audio_elf_playback PROPERTIES FIXTURES_REQUIRED open_audio_guest TIMEOUT 10)
+    set_tests_properties(sdl_audio_guest_pcm sdl_audio_queue_cap sdl_audio_unavailable PROPERTIES TIMEOUT 10)
+endif()
+
+option(NOVA_AVC_REFERENCE_TEST "Generate an AVC B-picture fixture with external FFmpeg/libx264" OFF)
+if(NOVA_AVC_REFERENCE_TEST)
+    if(NOT NOVA_MPEG2_DECODE OR NOT NOVA_FFMPEG_TESTS)
+        message(FATAL_ERROR "NOVA_AVC_REFERENCE_TEST requires NOVA_MPEG2_DECODE and NOVA_FFMPEG_TESTS")
+    endif()
+    add_executable(avc_guest_decode_tests integration/TestAvcGuestDecode.cpp)
+    target_link_libraries(avc_guest_decode_tests PRIVATE nova_mpeg2_decode nova_core)
+    add_test(NAME avc_guest_reference COMMAND "${CMAKE_COMMAND}"
+        "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}" "-DCHECK=$<TARGET_FILE:avc_guest_decode_tests>" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestAvcReference.cmake")
+    set_tests_properties(avc_guest_reference PROPERTIES TIMEOUT 30)
 endif()

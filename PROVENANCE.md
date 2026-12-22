@@ -549,7 +549,7 @@ sparse refresh and invalid pitch. This does not implement compression, mipmaps,
 swizzled storage, or establish game compatibility/performance.
 
 ### Optional host MPEG-2 picture decoder
-The separately enabled host adapter uses the public
+The separately enabled host MPEG-2/AVC picture adapter uses the public
 [FFmpeg send/receive API](https://ffmpeg.org/doxygen/7.1/group__lavc__encdec.html)
 through locally installed libavcodec/libavutil. Packed ARGB/RGBA use the
 [libswscale color conversion API](https://ffmpeg.org/doxygen/7.1/group__libsws.html).
@@ -612,3 +612,47 @@ strip with shuffled vertex addresses, overlap-sensitive color blending, and all
 64 distinct texels of a textured quad. The largest allowed input and final
 index are checked without GPU-specific assumptions. This is not an assertion
 of RSX-specific diagonal choice for nonplanar quads, flat shading or game FPS.
+
+### Optional SDL2 audio output
+The optional SDL2 sink uses the public queue/device API without shipping SDL.
+[Build options, synthetic PCM verification and source links](docs/sdl-audio.md).
+
+### RSX VP/FP vector dot and distance
+
+Instruction numbers follow the public Mesa Nouveau
+[NVFX shader fields](https://github.com/chaotic-cx/mesa-mirror/blob/main/src/gallium/drivers/nouveau/nv30/nvfx_shader.h).
+The operations follow [NV_vertex_program](https://registry.khronos.org/OpenGL/extensions/NV/NV_vertex_program.txt),
+[NV_vertex_program1_1](https://registry.khronos.org/OpenGL/extensions/NV/NV_vertex_program1_1.txt)
+and [NV_fragment_program](https://registry.khronos.org/OpenGL/extensions/NV/NV_fragment_program.txt).
+DP3 lowers to a true 3-component SPIR-V dot. VP DPH adds source 1 W to that
+dot; VP and FP DST build a vector of 1, Y product, source 0 Z and source 1 W.
+Handwritten guest FIFO programs send results through an actual Vulkan color
+target and compare every ARGB8 pixel, including ignored NaN components and
+a distinct DP4 control. No branch, predication, or game-performance claim.
+
+### RSX per-component comparison instructions
+
+The two opcode maps for SLT, SGE, SLE, SGT, SNE and SEQ follow the public
+[Mesa NVFX shader fields](https://github.com/chaotic-cx/mesa-mirror/blob/main/src/gallium/drivers/nouveau/nv30/nvfx_shader.h).
+The comparison rules (including the vertex/fragment difference on NaN) follow
+[NVIDIA's NV_vertex_program2 specification](https://registry.khronos.org/OpenGL/extensions/NV/NV_vertex_program2.txt)
+and [NV_fragment_program](https://registry.khronos.org/OpenGL/extensions/NV/NV_fragment_program.txt).
+SPIR-V produces a numeric 0/1 per lane for ordered inputs. For unordered
+inputs the fragment comparisons are false except SNE, while the vertex form
+propagates a quiet NaN. A nested guest VP comparison → varying → FP SNE
+checks this distinction without depending on NaN-to-UNORM conversion. Other
+FIFO fixtures check all twelve opcode encodings and signed-zero equality.
+These checks do not implement predicated execution or measure any title.
+
+### RSX alpha test on the linear ARGB8 render target
+
+Method order/encoding follows the public [PSL1GHT command writer](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
+Nouveau's [NV30/NV40 depth-stencil-alpha state](https://github.com/chaotic-cx/mesa-mirror/blob/main/src/gallium/drivers/nouveau/nv30/nv30_state.c)
+uses an unsigned-byte reference. Fixed target quantization and the eight
+comparisons follow [OpenGL 2.0 section 4.1.4](https://registry.khronos.org/OpenGL/specs/gl/glspec20.pdf).
+The fragment epilogue normalizes/clamps the incoming alpha to the ARGB8 range,
+compares rounded values against a Vulkan push constant and discards failing
+fragments before attachment updates. Changing only the reference does not
+generate new shader code. Guest color/depth/stencil readbacks cover all eight
+tests, disabled state, fractional rounding and out-of-range rejection. Other
+render-target formats are not inferred; this is not a gameplay result.

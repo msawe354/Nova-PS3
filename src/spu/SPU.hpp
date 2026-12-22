@@ -39,7 +39,9 @@ struct Spu {
         U32 local{},high{},ea{},size{},tag{},mask{};
         std::optional<U32> status;
         std::optional<U32> atomic_status;
-        struct List {U32 next,end,local; bool get;};
+        struct List {U32 next,end,local; bool get,barrier;};
+        struct Descriptor {U32 cmd,tag,local,ea,size;};
+        std::vector<Descriptor> deferred; // outstanding ordered DMA, shares 16 slots with lists
         struct Query {U32 mask,condition;};
         std::array<std::optional<List>,32> lists;
         U32 stalled_tags{},list_status{};
@@ -49,7 +51,13 @@ struct Spu {
     U32 event_mask{},events{};
     U32 srr0{};
     bool interrupts_enabled{};
-    static constexpr U32 timer_event=0x20;
+    static constexpr U32 timer_event=0x20,reservation_event=0x400;
+    void observe_reservation_loss() {
+        if(mfc.reservation && !mfc.reservation->valid) {
+            events|=reservation_event;
+            mfc.reservation.reset(); // report this lost granule only once
+        }
+    }
     uint64_t (*read_ticks)()=timebase;
     uint64_t decrementer_sample{};
     U32 decrementer_value{};

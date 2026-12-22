@@ -1,5 +1,7 @@
 #include "audio/AudioSink.hpp"
 #include <stdexcept>
+#include <cstdlib>
+#include <string_view>
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
@@ -41,11 +43,18 @@ struct WaveOut final: AudioSink {
 };
 }
 #endif
+#ifdef NOVA_HAS_SDL_AUDIO
+std::shared_ptr<AudioSink> sdl_audio_sink();
+#endif
 std::shared_ptr<AudioSink> host_audio_sink() {
 #ifdef _WIN32
-    return std::make_shared<WaveOut>();
+    const char* value=std::getenv("NOVA_AUDIO");
+    if(!value || std::string_view(value)!="sdl") return std::make_shared<WaveOut>();
+#endif
+#ifdef NOVA_HAS_SDL_AUDIO
+    return sdl_audio_sink();
 #else
-    throw std::runtime_error("WaveOut is only available on Windows");
+    throw std::runtime_error("host audio unavailable; build with NOVA_SDL_AUDIO=ON");
 #endif
 }
 }

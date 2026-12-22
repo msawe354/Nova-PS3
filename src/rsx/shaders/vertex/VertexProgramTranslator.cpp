@@ -18,8 +18,14 @@ Shader translate_vertex(const Context& ctx) {
             unsigned op;
             switch(opcode) {
             case 1:case 2:case 3:case 4:case 5:op=opcode;break;
-            case 7:case 9:case 10:op=opcode-1;break;
+            case 6:op=5;break; // DPH: shares DP3 operands, then adds src1.w.
+            case 7:case 8:case 9:case 10:op=opcode-1;break;
+            case 11:case 12:op=opcode-1;break; // SLT, SGE
             case 14:case 15:op=opcode+2;break;
+            case 16:op=15;break; // SEQ
+            case 18:op=13;break; // SGT
+            case 19:op=12;break; // SLE
+            case 20:op=14;break; // SNE
             default:throw std::runtime_error("unsupported GCM vertex opcode "+std::to_string(opcode));
             }
             auto src=[&](unsigned slot) {
@@ -37,9 +43,9 @@ Shader translate_vertex(const Context& ctx) {
                 return b.source(id,sw,bits&65536,a&(1u<<(21+slot)));
             };
             Id x=src(0),y=0,z=0;
-            if(op>=2 && op<=9) y=src(op==3?2:1);
+            if(op>=2 && op<=15) y=src(op==3?2:1);
             if(op==4) z=src(2);
-            Id v=b.arithmetic(op,x,y,z);
+            Id v=opcode==6?b.homogeneous_dot(x,y):b.arithmetic(op,x,y,z);
             if(a&(1<<26)) v=b.clamp(v);
             unsigned mask=0;
             for(unsigned i=0;i<4;i++) mask|=((e>>(16-i))&1)<<i;
