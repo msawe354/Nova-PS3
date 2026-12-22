@@ -3,6 +3,8 @@
 #include "scheduler/guest/SpursScheduler.hpp"
 #include <algorithm>
 #include <thread>
+#include "kernel/synchronization/GuestSpinlock.hpp"
+#include "spu/RawSPU.hpp"
 
 namespace nova {
 void initialize_tls(Ppu&);
@@ -75,10 +77,14 @@ bool GuestScheduler::schedule(Ppu& p,unsigned* budget) {
         if(feed_audio) advance_audio(p,now);
         const auto audio_wake=feed_audio?next_audio_block(p):UINT64_MAX;
         auto best=other.end();
-        bool waiting_for_spu=false;
+        bool waiting_for_spu=false,waiting_for_spin=false;
         for(auto it=other.begin();it!=other.end();++it) {
             auto& t=it->second;
             if(t.ended) continue;
+            if(t.spin_word && !guest_spinlock::available(p,t.spin_word)) {
+                waiting_for_spin=true;
+                continue;
+            }
             if(t.queue_wait && p.event_queues.waiting(t,now)) {
                 wake=std::min(wake,t.queue_until);
                 if(p.event_queues.drives_audio(t.queue_wait)) wake=std::min(wake,audio_wake);
@@ -124,11 +130,32 @@ bool GuestScheduler::schedule(Ppu& p,unsigned* budget) {
                     p.store(p.join_result+4,result);
                 }
             }
+            if(p.spin_word) {
+                guest_spinlock::claim(p,p.spin_word);
+                p.spin_word=0;
+            }
             if(p.mutex) {
                 p.store(p.mutex,p.id);p.store(p.mutex+12,p.depth);
                 p.mutex=p.depth=0;p.deadline=0;
             }
             return elapsed_wait;
+        }
+        // A co-operating SPU may release the word by guest DMA even if
+        // all PPUs are blocked. Give devices bounded execution, never a
+        // host busy wait over unchanged RAM.
+        if(waiting_for_spin && budget) {
+            bool progressed=false;
+            if(p.sysutil.scheduler && p.sysutil.scheduler->active) {
+                p.sysutil.scheduler->tick(&p);progressed=true;
+            }
+            for(auto& region:p.raw_spu) {
+                auto* raw=dynamic_cast<RawSpu*>(region.get());
+                if(raw && raw->running){raw->tick(&p);progressed=true;}
+            }
+            if(progressed) {
+                if(*budget<=1)throw std::runtime_error("guest spinlock wait exhausted instruction budget");
+                --*budget;continue;
+            }
         }
         if(waiting_for_spu && p.sysutil.scheduler->active && budget) {
             if(*budget<=1) throw std::runtime_error("SPURS event wait exhausted instruction budget");

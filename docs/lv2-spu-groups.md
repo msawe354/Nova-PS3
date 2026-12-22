@@ -81,7 +81,7 @@ https://refspecs.linuxfoundation.org/elf/elfspec.pdf#page=40).
 ### Cooperative group yield
 
 An ordinary managed SPU's STOP 0x100 is the action emitted by the open
-[PSL1GHT group-yield wrapper](https://github.com/ps3dev/PSL1GHT/blob/57d5fc47aede107618d624ee1ee665bf098ea05a/spu/libsputhread/spu_thread_group_yield.c).
+[PSL1GHT group-yield wrapper](https://github.com/ps3dev/PSL1GHT/blob/57d5fc47aede/spu/libsputhread/spu_thread_group_yield.c).
 It relinquishes the group's remaining cooperative quantum and continues from
 the next instruction on a later scheduler pass. It does not require a mailbox
 result, reset LS/registers, complete the group, or wake a PPU joiner. Resumption

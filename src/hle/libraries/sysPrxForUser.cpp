@@ -1,4 +1,5 @@
 #include "hle/HLEModule.hpp"
+#include "kernel/synchronization/GuestSpinlock.hpp"
 #include <algorithm>
 #include <chrono>
 namespace nova {
@@ -79,6 +80,18 @@ HostCall resolve_user(uint32_t nid) {
     extern HostCall condition_function(uint32_t);
     if(auto fn=condition_function(nid)) return fn;
     switch(nid) {
+    case 0x8c2bb498: // Initialize and Unlock have void return types.
+    case 0x5267cb35: return [](Ppu& p){guest_spinlock::clear(p,p.gpr[3]);};
+    case 0x722a0254: return [](Ppu& p){
+        const auto addr=p.gpr[3];
+        if(!guest_spinlock::available(p,addr)){p.gpr[3]=0x8001000a;return;}
+        guest_spinlock::claim(p,addr);p.gpr[3]=0;
+    };
+    case 0xa285139d: return [](Ppu& p){
+        const auto addr=p.gpr[3];
+        if(guest_spinlock::available(p,addr))guest_spinlock::claim(p,addr);
+        else {p.spin_word=uint32_t(addr);p.threads.reschedule=true;}
+    };
     case 0x4f7172c9: return [](Ppu& p) {
         auto addr=p.gpr[3];
         auto contains=[&](const ThreadState& t) {
