@@ -16,6 +16,21 @@ int main(int argc,char** argv) try {
     using namespace nova;
     check(argc==2 || argc==3,"expected SDL output file and optional mode");
     const std::string_view mode=argc==3?argv[2]:"";
+    if(mode=="--verify-elf") {
+        std::ifstream in(argv[1],std::ios::binary|std::ios::ate);
+        const auto bytes=in.tellg();
+        check(bytes>=4 && bytes<=2*1024*1024 && bytes%4==0,"invalid ELF playback capture");
+        std::vector<int16_t> pcm(size_t(bytes)/2);
+        in.seekg(0);in.read(reinterpret_cast<char*>(pcm.data()),bytes);check(bool(in),"short ELF capture");
+        size_t impulses=0;
+        for(size_t i=0;i<pcm.size();++i) if(pcm[i]) {
+            check(i%2==0 && pcm[i]==32767,"wrong ELF impulse channel or value");
+            ++impulses;
+        }
+        check(impulses==1,"missing or duplicated guest ELF impulse");
+        std::cout<<"PPC ELF queued one full-scale left impulse, SDL device recorded it exactly once\n";
+        return 0;
+    }
     Ppu p(4*65536);p.pages.clear();p.pages.map(0,65536,6);
     auto call=[&](uint32_t nid,uint32_t a=0,uint32_t b=0) {
         auto fn=resolve_hle("cellAudio",nid);check(fn!=nullptr,"missing audio import");

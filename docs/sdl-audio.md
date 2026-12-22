@@ -25,3 +25,10 @@ No SDL code or binaries are bundled. See SDL's
 [device API](https://wiki.libsdl.org/SDL2/SDL_OpenAudioDevice),
 [queue API](https://wiki.libsdl.org/SDL2/SDL_QueueAudio) and
 [license](https://www.libsdl.org/license.php).
+
+Playback deadlines are serviced during finite guest waits even if nobody
+subscribed to audio notifications. An open PPC64 ELF writes one full-scale
+left-channel impulse, unsubscribes, waits on an unrelated queue, then exits.
+The SDL capture checks that exactly one such sample was played, not just that
+the program exited successfully. An active device does not make a deadlocked
+guest runnable or invent a wake-up event.

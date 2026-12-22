@@ -77,6 +77,7 @@ nova_test(pad unit/input/TestPad.cpp)
 nova_test(audio unit/audio/TestPorts.cpp)
 nova_test(audio_mixer unit/audio/TestMixer.cpp)
 nova_test(audio_notify integration/TestAudioNotify.cpp)
+nova_test(audio_output_wait integration/TestAudioOutputWait.cpp)
 add_test(NAME audio_notify_fixture COMMAND audio_notify_tests --fixture)
 set_tests_properties(audio_notify_fixture PROPERTIES FIXTURES_SETUP open_audio_guest
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -187,5 +188,9 @@ if(NOVA_SDL_AUDIO)
     add_test(NAME sdl_audio_unavailable COMMAND "${CMAKE_COMMAND}" -E env
         "NOVA_AUDIO=sdl" "NOVA_SDL_QUEUE_BLOCKS=12" "SDL_AUDIODRIVER=nova-nonexistent-device"
         "$<TARGET_FILE:sdl_audio_tests>" "not-used" --unavailable)
+    add_test(NAME sdl_audio_elf_playback COMMAND "${CMAKE_COMMAND}" "-DNOVA=$<TARGET_FILE:nova>"
+        "-DGUEST=${CMAKE_BINARY_DIR}/audio-notify-fixture.elf" "-DCHECK=$<TARGET_FILE:sdl_audio_tests>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestSDLAudioElf.cmake")
+    set_tests_properties(sdl_audio_elf_playback PROPERTIES FIXTURES_REQUIRED open_audio_guest TIMEOUT 10)
     set_tests_properties(sdl_audio_guest_pcm sdl_audio_queue_cap sdl_audio_unavailable PROPERTIES TIMEOUT 10)
 endif()
