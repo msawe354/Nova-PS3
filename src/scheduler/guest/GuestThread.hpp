@@ -19,7 +19,15 @@ struct ThreadState {
     struct { Address source{},initialized{},size{},thread_pointer{}; } tls;
     Word cr{};
 
-    bool summary_overflow{},carry{};
+    bool summary_overflow{},overflow{},carry{};
+    uint8_t xer_count{};
+    Word read_xer() const {
+        return (Word(summary_overflow)<<31)|(Word(overflow)<<30)|(Word(carry)<<29)|xer_count;
+    }
+    void write_xer(Address value) {
+        summary_overflow=(value>>31)&1; overflow=(value>>30)&1; carry=(value>>29)&1;
+        xer_count=value&127;
+    }
     Word id=1,priority=1001,stack{},stack_size{};
     Word mutex{},condition{},depth{},joining{};
     Address deadline{},join_result{},queue_until{};

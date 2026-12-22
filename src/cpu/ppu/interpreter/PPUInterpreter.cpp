@@ -204,15 +204,37 @@ void Ppu::step_fetched(Word op) {
                 if(op&1) record(gpr[a]);
                 break;
             }
-            if(xo==10 || xo==138 || xo==202 || xo==234 ||
-               xo==8 || xo==136 || xo==200 || xo==232) {
-                auto x=(xo&2)?gpr[a]:~gpr[a];
-                auto y=xo>=232?UINT64_MAX:xo>=200?0:gpr[b];
-                gpr[t]=sum(x,y,xo==8 || (xo>=136 && carry));
-                if(op&1) record(gpr[t]);
+            // Only these XO forms treat the tenth XO bit as OE; it is
+            // part of the opcode for unrelated X forms.
+            Address x=gpr[a],y=gpr[b];
+            bool increment=false,write_ca=true,is_add=true;
+            switch(xo&511u) {
+            case 266: write_ca=false; break;                       // add
+            case 40: x=~x; increment=true; write_ca=false; break;  // subf
+            case 104: x=~x; y=0; increment=true; write_ca=false; break; // neg
+            case 10: break;                                        // addc
+            case 8: x=~x; increment=true; break;                   // subfc
+            case 138: increment=carry; break;                      // adde
+            case 136: x=~x; increment=carry; break;                // subfe
+            case 202: y=0; increment=carry; break;                 // addze
+            case 200: x=~x; y=0; increment=carry; break;           // subfze
+            case 234: y=UINT64_MAX; increment=carry; break;        // addme
+            case 232: x=~x; y=UINT64_MAX; increment=carry; break;  // subfme
+            default: is_add=false; break;
+            }
+            if(is_add) {
+                Address value=write_ca?sum(x,y,increment):x+y+Address(increment);
+                if(xo&512) {
+                    // Opposite-sign summands cannot overflow, even with a
+                    // carry-in. Detect sign change on the final wrapped sum.
+                    overflow=(~(x^y)&(x^value))>>63;
+                    summary_overflow|=overflow;
+                }
+                gpr[t]=value;
+                if(op&1) record(value); // CR0.SO observes the updated sticky SO.
                 break;
             }
-            bool result_t=xo==233 || xo==235 || xo==11 || xo==104 || xo==266 || xo==40;
+            bool result_t=xo==233 || xo==235 || xo==11;
             bool result_a=xo==24 || xo==536 || xo==27 || xo==539 || xo==124 || xo==60 ||
                 xo==26 || xo==58 || xo==986 || xo==922 || xo==954 || xo==444 || xo==316 ||
                 xo==28 || xo==284 || xo==412 || xo==476;
@@ -319,7 +341,6 @@ void Ppu::step_fetched(Word op) {
             case 60: gpr[a]=gpr[t]&~gpr[b]; break;
             case 26: gpr[a]=std::countl_zero(Word(gpr[t])); break;
             case 58: gpr[a]=std::countl_zero(gpr[t]); break;
-            case 104: gpr[t]=0-gpr[a]; break;
             case 0: case 32:
                 if(t&2) throw std::runtime_error("reserved compare");
                 if(op&64) compare(t>>2,(t&1)?gpr[a]:Address(Word(gpr[a])),(t&1)?gpr[b]:Address(Word(gpr[b])));
@@ -331,13 +352,15 @@ void Ppu::step_fetched(Word op) {
             case 954: gpr[a]=int8_t(gpr[t]); break;
             case 23: gpr[t]=load(base+gpr[b]); break;
             case 151: store(base+gpr[b],Word(gpr[t])); break;
-            case 266: gpr[t]=gpr[a]+gpr[b]; break;
-            case 40: gpr[t]=gpr[b]-gpr[a]; break;
             case 444: gpr[a]=gpr[t]|gpr[b]; break;
             case 316: gpr[a]=gpr[t]^gpr[b]; break;
             case 28: gpr[a]=gpr[t]&gpr[b]; break;
             case 339: case 467: {
                 auto spr=a+32*b;
+                if(spr==1) {
+                    if(xo==339) gpr[t]=read_xer(); else write_xer(gpr[t]);
+                    break;
+                }
                 if(spr!=8 && spr!=9) throw std::runtime_error("unknown SPR");
                 auto& reg=spr==8?lr:ctr;
                 if((op>>1&1023)==339) gpr[t]=reg;
