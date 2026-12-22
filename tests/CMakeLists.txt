@@ -154,6 +154,22 @@ nova_test(spurs_execution integration/TestSpursExecution.cpp)
 nova_test(spurs_mfc_queue_wake integration/TestSpursMfcQueueWake.cpp)
 nova_test(spurs_mfc_tag_event integration/TestSpursMfcTagEvent.cpp)
 nova_test(spurs_mailbox_event integration/TestSpursMailboxEvent.cpp)
+nova_test(spinlock_word integration/TestSpinlockWord.cpp)
+add_executable(spinlock_guest_generator integration/MakeSpinlockGuest.cpp)
+add_test(NAME spinlock_fixture COMMAND spinlock_guest_generator)
+set_tests_properties(spinlock_fixture PROPERTIES FIXTURES_SETUP open_spinlock WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+foreach(jit 0 1)
+    add_test(NAME spinlock_sparse_jit${jit} COMMAND "${CMAKE_COMMAND}" -E env NOVA_JIT=${jit}
+        "$<TARGET_FILE:nova>" --elf open-spinlock-sparse.elf)
+    set_tests_properties(spinlock_sparse_jit${jit} PROPERTIES FIXTURES_REQUIRED open_spinlock
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}" TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 42"
+        FAIL_REGULAR_EXPRESSION "PPU exit: 35|Stopped at PC=")
+    add_test(NAME spinlock_guest_jit${jit} COMMAND "${CMAKE_COMMAND}" -E env NOVA_JIT=${jit}
+        "$<TARGET_FILE:nova>" --elf open-spinlock.elf)
+    set_tests_properties(spinlock_guest_jit${jit} PROPERTIES FIXTURES_REQUIRED open_spinlock
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}" TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 42"
+        FAIL_REGULAR_EXPRESSION "PPU exit: 35|Stopped at PC=")
+endforeach()
 nova_test(threads integration/TestPPUThreads.cpp)
 nova_test(gcm unit/rsx/TestMapping.cpp)
 nova_test(rsx_sleep_poll integration/TestRSXSleepPoll.cpp)
