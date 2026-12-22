@@ -3,8 +3,47 @@
 #include "scheduler/guest/SpursScheduler.hpp"
 #include <algorithm>
 #include <thread>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <cstdlib>
+#include <cstring>
+#endif
 
 namespace nova {
+namespace {
+// A private timer wakes the scheduling thread, not the virtual clock. Never
+// change the system timer resolution or introduce a busy wait.
+void sleep_to_guest_deadline(uint64_t wake,uint64_t now) {
+#if defined(_WIN32) && defined(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
+    struct PrivateTimer {
+        HANDLE handle=nullptr;
+        PrivateTimer() {
+            const auto mode=std::getenv("NOVA_WIN_TIMER");
+            if(!mode || std::strcmp(mode,"standard")!=0)
+                handle=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                              TIMER_MODIFY_STATE|SYNCHRONIZE);
+        }
+        ~PrivateTimer() { if(handle) CloseHandle(handle); }
+    };
+    static thread_local PrivateTimer timer;
+    now=thread_clock(); // First-time creation can itself take time.
+    if(now>=wake) return;
+    if(timer.handle) {
+        LARGE_INTEGER due{};
+        due.QuadPart=-static_cast<LONGLONG>((wake-now)*10); // relative 100-ns units, max 1 s
+        if(SetWaitableTimer(timer.handle,&due,0,nullptr,nullptr,FALSE) &&
+           WaitForSingleObject(timer.handle,INFINITE)==WAIT_OBJECT_0) return;
+        // Failure is not a guest wakeup. Use only the remaining duration.
+        now=thread_clock();
+        if(now>=wake) return;
+    }
+#endif
+    std::this_thread::sleep_for(std::chrono::microseconds(wake-now));
+}
+}
 void initialize_tls(Ppu&);
 void GuestScheduler::create(Ppu& p) {
     auto& r=p.gpr;
@@ -146,7 +185,7 @@ bool GuestScheduler::schedule(Ppu& p,unsigned* budget) {
             if(output<=now) { advance_audio(p,now);continue; }
             wake=std::min(wake,output);
         }
-        std::this_thread::sleep_for(std::chrono::microseconds(wake-now));
+        sleep_to_guest_deadline(wake,now);
         elapsed_wait=true;
     }
 }
