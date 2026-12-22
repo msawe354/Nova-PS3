@@ -531,3 +531,11 @@ licensing caveat and scope (not guest cellVdec) are documented in
 ### Optional SDL2 audio output
 The optional SDL2 sink uses the public queue/device API without shipping SDL.
 [Build options, synthetic PCM verification and source links](docs/sdl-audio.md).
+
+### Unprotected single-track PAMF input
+The 0041 envelope (2048-byte size units, nested groups, stream coding/ID,
+entry-table extents) was independently implemented from the public
+[layout declarations](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellPamf.h)
+and verified using solely synthetic MPEG-2/AVC clips muxed by the separately
+installed [PAMFtool v1.6.0](https://github.com/ravenDS/PAMFtool/releases/tag/v1.6.0).
+The external GPLv3 program is not linked, bundled or copied.
