@@ -109,6 +109,8 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
         }
     }
     if(psl1ght) {
+        extern void discover_psl1ght_opd(Ppu&,std::span<const uint8_t>);
+        discover_psl1ght_opd(cpu,image);
         bool seen_tls=false;
         for(U i=0;i<count;++i) {
             const U h=table+56*i;

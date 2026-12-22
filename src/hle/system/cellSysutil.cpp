@@ -7,16 +7,19 @@ namespace nova {
 std::optional<SysutilCallbackEntry> sysutil_descriptor(const Ppu& p,uint64_t ptr) {
     if(!ptr || (ptr&3) || ptr>UINT32_MAX-7) return {};
     try {
-        auto data=p.memory.data()+p.translate(ptr,8,MemoryManager::Read);
-        auto word=[&](unsigned offset) {
-            uint32_t value;
-            std::memcpy(&value,data+offset,4);
-            if constexpr(std::endian::native==std::endian::little) value=std::byteswap(value);
-            return value;
-        };
-        auto entry=word(0);
-        if(!entry || (entry&3) || !p.can_fetch(entry)) return {};
-        return SysutilCallbackEntry{entry,word(4)};
+        auto word=[&](uint64_t at){return p.read_word(at,MemoryManager::Read);};
+        const auto entry=word(ptr),toc=word(ptr+4);
+        if(entry && !(entry&3) && p.can_fetch(entry))return SysutilCallbackEntry{entry,toc};
+        if(entry || toc)return {}; // never repair a malformed compact descriptor
+        auto it=p.plain_opd.find(uint32_t(ptr));
+        if(it==p.plain_opd.end())return {};
+        const auto& original=it->second;
+        const uint64_t at=original.address;
+        // Check all six words at use time. Neither an arbitrary preceding
+        // address nor a guest rewrite acquires loader-proven provenance.
+        if(word(at) || word(at+4)!=original.entry || word(at+8) ||
+           word(at+12)!=original.toc || !p.can_fetch(original.entry))return {};
+        return SysutilCallbackEntry{original.entry,original.toc};
     } catch(const std::out_of_range&) {return {};}
 }
 namespace {
