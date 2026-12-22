@@ -31,6 +31,14 @@ _start:
     li 11,3
     sc
     trap
+#ifdef NOVA_TEST_PACED
+.globl wait_for_vblank_poll
+wait_for_vblank_poll:
+    li 3,4000
+    li 11,141
+    sc
+    blr
+#endif
 on_flip:
     lis 8,flip_count@ha
     lwz 9,flip_count@l(8)

@@ -6,8 +6,9 @@ const [cc,ld,core,mode="motion"]=process.argv.slice(2);
 const src=path.join(__dirname,'../fixtures/compiled_rsx');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nova-compiled-rsx-')),run=runner(dir);
 try {
-    assert.ok(['motion','pad'].includes(mode));
-    const define=mode==='pad'?['-DNOVA_TEST_PAD_SCENE=1']:[];
+    assert.ok(['motion','pad','paced'].includes(mode));
+    const define=mode==='motion'?[]:['-DNOVA_TEST_PAD_SCENE=1'];
+    if(mode==='paced') define.push('-DNOVA_TEST_PACED=1');
     const build=(opt,seed,hold)=>{
         run(cc,[...flags,...define,opt,...(hold?['-DNOVA_TEST_HOLD_GEOMETRY=1']:[]),'-c',path.join(src,'scene.c'),'-o','scene.o']);
         run(cc,[...flags,...define,'-DNOVA_SEED='+seed,'-c',path.join(src,'start.S'),'-o','start.o']);
@@ -50,7 +51,34 @@ try {
         independentScanout(firstId);
         return Number(stats[1]);
     }
-    if(mode==='pad') {
+    if(mode==='paced') {
+        build('-O2',0,false);
+        const replay=path.join(dir,'input.txt');
+        const runPaced=(input,code,flips,firstId)=>{
+            fs.writeFileSync(replay,'NOVA-PAD-1\n'+input.map(b=>b+' 00\n').join(''));
+            const r=run(core,['--elf',path.join(dir,'open.elf'),'--pad-replay',replay],
+                {NOVA_FRAME_STATS:'1',NOVA_CAPTURE_FRAME:'1',NOVA_JIT:'1'},30000);
+            assert.match(r.stdout,new RegExp('^PPU exit: '+code+'\\r?$','m'));
+            assert.doesNotMatch(r.stderr,/Validation Error/i);
+            const ticks=r.stderr.split(/\r?\n/).filter(s=>s.startsWith('NOVA_FRAME_TICK '));
+            assert.equal(ticks.length,flips);
+            for(let i=0;i<flips;i++) assert.match(ticks[i],new RegExp('^NOVA_FRAME_TICK \\d+ '+(1-i%2)+'$'));
+            independentScanout(firstId);
+            return ticks;
+        };
+        // Right, left, left, right cycles through R,C,L,C: every draw really moves.
+        const ticks=runPaced(Array.from({length:180},(_,i)=>['20','80','80','20'][i%4]),42,360,1);
+        const m=require('../../scripts/frame_metrics.cjs').frameMetrics(1,4);
+        for(const tick of ticks) m.tick(tick);
+        const sample=m.summary();
+        assert.equal(sample.status,'measured');
+        assert.ok(sample.drawFlips>1 && Math.abs(sample.flips-2*sample.drawFlips)<=1);
+        // Neutral causes a real draw and flip but no movement, rejected by the guest.
+        runPaced(['00','00'],75,3,2);
+        console.log(JSON.stringify({scene:'open compiled interactive triangle, not game',totalFlips:360,
+            verifiedDraws:180,positionChangesAfterInitial:179,verifiedRepeatedFlips:180,
+            samplePositionChangesPerSecond:sample.drawFlipRateHz,sample,neutralRejected:true,gameplayFps:null}));
+    } else if(mode==='pad') {
         const cases=[
             {name:'right-release-left',buttons:['20','00','80'],positions:[1,1,2]},
             {name:'left-release-right',buttons:['80','00','20'],positions:[0,0,2]},
