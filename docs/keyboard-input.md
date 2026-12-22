@@ -46,3 +46,13 @@ An original guest instruction sequence exercises the same status-before-data
 decision on connection and disconnection. The SDL test uses a virtual
 controller; neither test establishes hardware input or that ClassiCube reached
 this event loop.
+
+### Headless Windows check
+
+In a Windows build, `ctest -R "^(pad|keyboard.*)$" --output-on-failure`
+runs the normal pad/keyboard checks and the guest in both CPU modes. The ELF
+has three distinct outcomes: no keyboard → 42; attached with raw A → 43;
+attached, unfocused and neutral → 44. The Windows-only CTests enable the
+real host backend for the last case in a fresh console process that creates
+no windows. They do not capture another application's keys, change focus,
+inject global input or require a physical controller.

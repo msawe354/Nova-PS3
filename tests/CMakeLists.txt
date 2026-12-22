@@ -399,3 +399,14 @@ foreach(jit IN ITEMS 0 1)
     set_tests_properties(keyboard_headless_jit${jit} PROPERTIES FIXTURES_REQUIRED open_usb_keyboard TIMEOUT 10
         PASS_REGULAR_EXPRESSION "PPU exit: 42" FAIL_REGULAR_EXPRESSION "PPU exit: 9|Stopped at PC=")
 endforeach()
+
+# No Vulkan/window calls in this ELF. A real Windows process with an opted-in
+# keyboard must distinguish an attached, unfocused port from no device at all.
+if(WIN32)
+    foreach(jit IN ITEMS 0 1)
+        add_test(NAME keyboard_windows_unfocused_jit${jit} COMMAND "${CMAKE_COMMAND}" -E env
+            "NOVA_USB_KEYBOARD=1" "NOVA_JIT=${jit}" "$<TARGET_FILE:nova>" --elf open-keyboard.elf)
+        set_tests_properties(keyboard_windows_unfocused_jit${jit} PROPERTIES FIXTURES_REQUIRED open_usb_keyboard
+            TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 44" FAIL_REGULAR_EXPRESSION "PPU exit: (9|42|43)|Stopped at PC=")
+    endforeach()
+endif()

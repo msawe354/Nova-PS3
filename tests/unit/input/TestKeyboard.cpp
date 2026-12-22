@@ -30,12 +30,20 @@ static std::vector<uint8_t> guest() {
     emit(0x8860120c);emit(0x2c030000);const auto absent=pc;emit(0x41820000);
     eq(3,1);eq(29,0);emit(0x80601008);eq(3,0);
     li(3,0);li(4,0x1100);bl(4);eq(3,0);
-    emit(0x80601108);eq(3,1);emit(0xa0c0110c);eq(6,4); // one raw HID A
+    emit(0x80601108);emit(0x2c030000);const auto neutral=pc;emit(0x41820000);
+    eq(3,1);emit(0xa0c0110c);eq(6,4); // one raw HID A
     emit(0x80601000);emit(0x80801104);emit(0x80a01100);bl(5);eq(3,97);
     li(3,0);li(4,0x1100);bl(4);eq(3,0);emit(0x80601108);eq(3,0);bl(6);eq(3,0);quit(43);
+    // Attached does not mean focused. A headless Win32 CLI must expose an
+    // opted-in port but never another application's keys, modifiers or LEDs.
+    p.store(neutral,0x41820000|((pc-neutral)&0xfffc));
+    emit(0x80601100);eq(3,0);emit(0x80601104);eq(3,0);emit(0x8060110c);eq(3,0);
+    li(3,0);li(4,0x1100);bl(4);eq(3,0);emit(0x80601108);eq(3,0);bl(6);eq(3,0);quit(44);
     p.store(absent,0x41820000|((pc-absent)&0xfffc));emit(0x6fbd8012);eq(29,0x1007);
     emit(0x80601204);eq(3,0);bl(6);eq(3,0);quit(42);
-    check(pc<0xe00,"guest program overlap");pc=0xe00;quit(9);return p.memory;
+    check(pc<0xe00,"guest program overlap");pc=0xe00;quit(9);
+    std::fill_n(p.memory.data()+0x1100,136,0xcc); // successful reads must populate the output
+    return p.memory;
 }
 int main(int argc,char** argv) try {
     if(argc==3 && std::string_view(argv[1])=="--fixture"){
@@ -82,5 +90,8 @@ int main(int argc,char** argv) try {
     auto image=guest();HybridModuleManager mods;auto cpu=load_elf(image,&mods);
     cpu.sysutil.keyboard_sampler=[](unsigned port,KeyboardSample& v){v.down.set(4);return port==0;};
     check(execute(cpu,2000,&mods)==43,"guest failed to query, read and convert its attached keyboard");
+    HybridModuleManager neutral_mods;auto neutral=load_elf(image,&neutral_mods);
+    neutral.sysutil.keyboard_sampler=[](unsigned port,KeyboardSample&){return port==0;};
+    check(execute(neutral,2000,&neutral_mods)==44,"attached unfocused keyboard not handled separately from missing or pressed");
     return 0;
 } catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
