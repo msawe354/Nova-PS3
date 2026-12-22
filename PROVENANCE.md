@@ -529,3 +529,14 @@ and scanout bytes, including subtraction order, clamping, MIN/MAX with zero
 factors, scissor boundaries, and pipeline reuse. RSX-specific signed equations
 are not approximated. This is a rendering correctness check, not a commercial
 title or gameplay performance result.
+
+### RSX linear 16-bit textures (generated color samples)
+
+Format IDs/linear layout are from the public [PSL1GHT GCM declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h);
+the big-endian channel packing agrees with the [PS3 Autotests texture generator](https://github.com/RPCS3/ps3autotests/blob/master/tests/rsx/texture_formats/Texture_Generate.py).
+No test image or guest program was copied. Linear 2D single-level A1R5G5B5,
+A4R4G4B4, and R5G6B5 unpack to UNORM RGBA8 before sampling, respecting
+channel remaps and guest pitch. The handwritten FIFO fixture verifies exact
+guest render-target bytes, two backing locations, a split IO mapping, padding,
+sparse refresh and invalid pitch. This does not implement compression, mipmaps,
+swizzled storage, or establish game compatibility/performance.

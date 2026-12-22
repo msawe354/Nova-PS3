@@ -173,6 +173,58 @@ void replace_mapping() {
     check(s.c.texture_work.uploads==3 && s.c.texture_work.partial_uploads==1 &&
           s.c.texture_work.uploaded_bytes==2*s.row*s.h+4,"dense IO remap did not upload the full texture");
 }
+void packed_textures() {
+    struct Palette {
+        unsigned format;
+        std::array<uint16_t,5> words;
+        std::array<uint32_t,5> colors;
+    };
+    constexpr Palette palettes[]={
+        {0xa2,{0xfc00,0x03e0,0x801f,0xc210,0xffff},
+              {0xffff0000,0x0000ff00,0xff0000ff,0xff848484,0xffffffff}},
+        {0xa3,{0xa135,0xf08f,0x2f10,0x0000,0x7555},
+              {0xaa113355,0xff0088ff,0x22ff1100,0x00000000,0x77555555}},
+        {0xa4,{0xf800,0x07e0,0x001f,0x8410,0},
+              {0xffff0000,0xff00ff00,0xff0000ff,0xff848284,0xff000000}}
+    };
+    for(const auto& pal:palettes) for(const bool cached:{false,true}) {
+        Scene s(7,5,cached);
+        // Local memory or mapped IO split mid-row across nonadjacent guest pages.
+        const unsigned loc=cached?2:1,address=cached?page-4:texture,pitch=18;
+        auto write16=[&](unsigned x,unsigned y,uint16_t word) {
+            const auto pos=address+y*pitch+2*x;
+            const auto ea=cached?s.p.sysutil.gcm.translate(pos,true).value():s.c.local+pos;
+            auto* to=s.p.memory.data()+s.p.translate(ea,2,MemoryManager::Write);
+            to[0]=word>>8;to[1]=word&255;
+        };
+        for(unsigned y=0;y<s.h;++y)
+            for(unsigned x=0;x<pitch/2;++x)
+                write16(x,y,x<s.w?pal.words[(x+y)%5]:0x5555);
+        s.packet({0x81a00,address,0x10020u|(pal.format<<8)|loc,0x41840,pitch});
+        auto verify=[&](bool changed,bool remapped) {
+            s.draw();
+            for(unsigned y=0;y<s.h;++y) for(unsigned x=0;x<s.w;++x) {
+                const auto raw=pal.colors[changed && x==3 && y==4?4:(x+y)%5];
+                // Swap R/B and force alpha to 1 if requested.
+                const auto want=remapped?0xff000000u|((raw&255)<<16)|(raw&0xff00)|((raw>>16)&255):raw;
+                check(s.pixel(x,y)==want,"packed texture: wrong endian, pitch, remap or channel");
+            }
+        };
+        verify(false,false);verify(false,false);
+        write16(3,4,pal.words[4]);verify(true,false);
+        if(cached) check(s.c.texture_work.decoded==2 && s.c.texture_work.partial_uploads==1 &&
+                         s.c.texture_work.uploaded_bytes==s.w*s.h*4+4,"stale or oversized packed update");
+        s.packet({0x41a10,0xa96c}); // B,G,R for R,G,B; alpha from constant one.
+        verify(true,true);
+        s.packet({0x41840,2*s.w-2});
+        try {s.draw();throw std::runtime_error("accepted short packed pitch");}
+        catch(const std::runtime_error& e) {
+            if(std::string_view(e.what())!="invalid GCM texture bounds") throw;
+        }
+        check(s.pixel(3,4)==(0xff000000u|((pal.colors[4]&255)<<16)|
+              (pal.colors[4]&0xff00)|((pal.colors[4]>>16)&255)),"invalid pitch changed guest pixels");
+    }
+}
 void bench(bool partial,bool dense) {
     Scene s(1280,720,true);
     s.c.texture_partial=partial;
@@ -220,6 +272,7 @@ int main(int argc,char** argv) try {
         writes_and_reuse();
         staging_and_predecessor();
         replace_mapping();
+        packed_textures();
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
