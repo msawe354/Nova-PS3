@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstring>
 #include <iostream>
+#include <fstream>
 #include <string_view>
 
 namespace {
@@ -225,6 +226,96 @@ void packed_textures() {
               (pal.colors[4]&0xff00)|((pal.colors[4]>>16)&255)),"invalid pitch changed guest pixels");
     }
 }
+void export_dds(Scene& s,unsigned addr,unsigned pitch,unsigned size,unsigned fourcc) {
+    // Wrap these exact guest blocks in an ordinary DDS without guest
+    // row padding. Export the independently drawn guest framebuffer as RGBA.
+    std::ofstream dds("blocks.dds",std::ios::binary),rgba("guest.rgba",std::ios::binary);
+    std::array<uint32_t,32> header{};
+    header[0]=0x20534444;header[1]=124;header[2]=0x81007;header[3]=s.h;header[4]=s.w;
+    header[5]=((s.w+3)/4)*((s.h+3)/4)*size;header[19]=32;header[20]=4;header[21]=fourcc;header[27]=0x1000;
+    for(auto word:header) for(unsigned i=0;i<4;++i) dds.put(char(word>>(8*i)));
+    for(unsigned by=0;by<(s.h+3)/4;++by) for(unsigned bx=0;bx<(s.w+3)/4;++bx) {
+        const auto ea=s.p.sysutil.gcm.translate(addr+pitch*by+size*bx,true).value();
+        const auto* bytes=s.p.memory.data()+s.p.translate(ea,size,MemoryManager::Read);
+        dds.write(reinterpret_cast<const char*>(bytes),size);
+    }
+    for(unsigned y=0;y<s.h;++y) for(unsigned x=0;x<s.w;++x) {
+        const auto argb=s.pixel(x,y);
+        for(auto shift:{16,8,0,24}) rgba.put(char(argb>>shift));
+    }
+    dds.close();rgba.close();
+    check(dds.good() && rgba.good(),"could not write DDS comparison fixture");
+}
+void block_texture(bool export_reference=false) {
+    // A 9x6 image: 3 columns and 2 rows of BC1 blocks, with a partial
+    // right/bottom block. Pitch is 32 bytes (24 visible, 8 deliberately unused).
+    Scene s(9,6,true);
+    const unsigned addr=page-8;
+    auto store=[&](unsigned bx,unsigned by,std::array<uint8_t,8> block) {
+        const auto ea=s.p.sysutil.gcm.translate(addr+32*by+8*bx,true).value();
+        auto* ptr=s.p.memory.data()+s.p.translate(ea,8,MemoryManager::Write);
+        std::memcpy(ptr,block.data(),8);
+    };
+    // First endpoint red, second blue, selectors 0,1,2,3 then 3,2,1,0.
+    const std::array<uint8_t,8> four={0x00,0xf8,0x1f,0x00,0xe4,0x1b,0xe4,0x1b};
+    // First endpoint black <= blue; selector 3 is transparent, not opaque black.
+    const std::array<uint8_t,8> alpha={0,0,30,0,0x1b,0xe4,0x1b,0xe4};
+    for(unsigned by=0;by<2;by++) for(unsigned bx=0;bx<4;bx++) store(bx,by,(bx+by)%2?alpha:four);
+    s.packet({0x81a00,addr,0x1a622,0x41840,32});
+    constexpr unsigned p4[]={0xffff0000,0xff0000ff,0xffaa0055,0xff5500aa};
+    constexpr unsigned pa[]={0xff000000,0xff0000f7,0xff00007b,0};
+    auto verify=[&](bool changed) {
+        s.draw();
+        for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++) {
+            const bool a=(bool((x/4+y/4)%2) != (changed && x>=8 && y>=4));
+            auto idx=x%4;
+            if(bool(y%2)!=a) idx=3-idx;
+            check(s.pixel(x,y)==(a?pa[idx]:p4[idx]),"incorrect BC1 palette, index, pitch or edge");
+        }
+    };
+    verify(false);verify(false);
+    if(export_reference) export_dds(s,addr,32,8,0x31545844);
+    // Change the clipped 1x2 bottom-right block in mapped memory.
+    store(2,1,four);verify(true);
+    check(s.c.texture_work.decoded==2 && s.c.texture_work.partial_uploads==1 &&
+          s.c.texture_work.uploaded_bytes==9*6*4+2*4,"wrong BC1 cached update region");
+    // The second mapped IO page begins after the first block. Losing it must
+    // fail even after a cache hit; no partial rectangle may reach the target.
+    s.p.sysutil.gcm.regions.pop_back();
+    try {s.draw();throw std::runtime_error("accepted unmapped BC1 source");}
+    catch(const std::runtime_error& e) {if(std::string_view(e.what())!="unmapped GCM texture") throw;}
+    check(s.pixel(8,4)==p4[0] && s.c.texture_work.decoded==2,"unmapped BC1 changed completed data");
+}
+void block_alpha(bool bc3,bool reference=false) {
+    Scene s(8,4,true);
+    constexpr unsigned addr=page-16;
+    constexpr uint8_t long_alpha[]={238,0,204,170,136,102,68,34};
+    constexpr uint8_t short_alpha[]={10,210,50,90,130,170,0,255};
+    for(unsigned bx=0;bx<2;++bx) {
+        std::array<uint8_t,16> b{};
+        if(bc3) {
+            b[0]=bx?10:238;b[1]=bx?210:0;
+            uint64_t bits=0;
+            for(unsigned i=0;i<16;++i) bits|=uint64_t(i%8)<<(3*i);
+            for(unsigned i=0;i<6;++i) b[2+i]=bits>>(8*i);
+        } else {
+            for(unsigned i=0;i<8;++i) b[i]=2*i|((2*i+1)<<4);
+        }
+        // color0 (black) <= color1 (white) still uses four *opaque* colors in BC2/3.
+        b[10]=b[11]=255;
+        b[12]=b[13]=b[14]=b[15]=0xe4;
+        auto ea=s.p.sysutil.gcm.translate(addr+16*bx,true).value();
+        std::memcpy(s.p.memory.data()+s.p.translate(ea,16,MemoryManager::Write),b.data(),16);
+    }
+    s.packet({0x81a00,addr,bc3?0x1a822u:0x1a722u,0x41840,32});s.draw();
+    for(unsigned y=0;y<s.h;++y) for(unsigned x=0;x<s.w;++x) {
+        const unsigned i=y*4+x%4;
+        const unsigned a=bc3?(x<4?long_alpha[i%8]:short_alpha[i%8]):17*i;
+        constexpr unsigned rgb[]={0,0xffffff,0x555555,0xaaaaaa};
+        check(s.pixel(x,y)==((a<<24)|rgb[x%4]),"wrong BC2/3 alpha or color palette");
+    }
+    if(reference) export_dds(s,addr,32,16,bc3?0x35545844:0x33545844);
+}
 void bench(bool partial,bool dense) {
     Scene s(1280,720,true);
     s.c.texture_partial=partial;
@@ -264,7 +355,10 @@ void bench(bool partial,bool dense) {
 }
 }
 int main(int argc,char** argv) try {
-    if(argc==2 && std::string_view(argv[1])=="--benchmark") {
+    if(argc==2 && std::string_view(argv[1])=="--bc1-reference") block_texture(true);
+    else if(argc==2 && std::string_view(argv[1])=="--bc2-reference") block_alpha(false,true);
+    else if(argc==2 && std::string_view(argv[1])=="--bc3-reference") block_alpha(true,true);
+    else if(argc==2 && std::string_view(argv[1])=="--benchmark") {
         Scene warm(1280,720,false);warm.draw();
         for(bool dense:{false,true})
             for(unsigned i=0;i<5;i++) {bench(i&1,dense);bench(!(i&1),dense);}
@@ -273,6 +367,8 @@ int main(int argc,char** argv) try {
         staging_and_predecessor();
         replace_mapping();
         packed_textures();
+        block_texture();
+        block_alpha(false);block_alpha(true);
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

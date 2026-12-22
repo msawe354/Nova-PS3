@@ -1,5 +1,6 @@
 #include "hle/media/VdecMemory.hpp"
 #include "memory/GuestSpan.hpp"
+#include "media/Mpeg2Rgb.hpp"
 #include <array>
 #include <cstring>
 #include <stdexcept>
@@ -44,17 +45,24 @@ VdecGuestAu read_vdec_au(const Ppu& p, uint64_t address) {
 }
 void write_vdec_picture(Ppu& p, uint64_t format, uint64_t buffer, const Yuv420Picture& pic) {
     const auto raw = descriptor<12>(p, format, 4);
-    if(word(raw.data()) != 3 || word(raw.data() + 4) > 1)
+    const auto type = word(raw.data()), matrix = word(raw.data() + 4);
+    if((type != 0 && type != 1 && type != 3) || matrix > 1)
         throw std::invalid_argument("unsupported vdec picture format or color matrix");
     if(pic.width <= 0 || pic.height <= 0 || int64_t(pic.width) * pic.height > 4096LL * 2304)
         throw std::invalid_argument("invalid decoded picture dimensions");
     const size_t expected = size_t(pic.width) * pic.height
         + 2 * size_t((pic.width + 1) / 2) * ((pic.height + 1) / 2);
     if(pic.samples.size() != expected) throw std::invalid_argument("incomplete decoded picture");
-    GuestSpan<MemoryManager::Write> target(p, buffer, expected);
+    GuestSpan<MemoryManager::Write> target(p, buffer, type == 3 ? expected : size_t(pic.width)*pic.height*4);
+    std::vector<uint8_t> converted;
+    std::span<const uint8_t> source(pic.samples);
+    if(type != 3) {
+        converted = mpeg2_rgb(pic, type == 1, matrix == 1, raw[8]);
+        source = converted;
+    }
     size_t offset = 0;
     target.write(p, [&](auto part) {
-        std::memcpy(part.data(), pic.samples.data() + offset, part.size());
+        std::memcpy(part.data(), source.data() + offset, part.size());
         offset += part.size();
         return true;
     });

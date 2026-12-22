@@ -10,6 +10,7 @@ struct Yuv420Picture {
     int width, height;
     std::optional<uint64_t> pts; // Raw PES presentation time in 90 kHz ticks, if supplied.
     std::vector<uint8_t> samples;
+    bool full_range{}; // MPEG YUV defaults to studio range unless explicitly full-range.
     std::optional<uint64_t> user_data; // Exact input tag for this picture, never inferred from output order.
 };
 class Mpeg2Decoder {

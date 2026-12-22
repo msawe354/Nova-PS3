@@ -42,5 +42,12 @@ execute_process(COMMAND "${FFMPEG}" -nostdin -v error -y -i "${ps}" -map 0:v:0 -
 execute_process(COMMAND "${FFPROBE}" -v error -f mpegvideo -select_streams v:0 -show_frames
     -show_entries frame=pkt_pos -of default=nw=1 "${dir}/tag-order.m2v"
     OUTPUT_FILE "${dir}/display-order.txt" COMMAND_ERROR_IS_FATAL ANY)
+foreach(mode IN ITEMS bt601 bt709)
+    execute_process(COMMAND "${FFMPEG}" -nostdin -v error -xerror -y -i "${ps}" -map 0:v:0
+        -vf "scale=in_color_matrix=${mode}:in_range=tv:out_range=pc:flags=bilinear+accurate_rnd"
+        -fps_mode passthrough -pix_fmt argb -threads 1 -f rawvideo "${dir}/${mode}.argb"
+        COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
 execute_process(COMMAND "${GUEST}" "${ps}" "${dir}/oracle.yuv" "${dir}/display-order.txt"
+    "${dir}/bt601.argb" "${dir}/bt709.argb"
     COMMAND_ERROR_IS_FATAL ANY)

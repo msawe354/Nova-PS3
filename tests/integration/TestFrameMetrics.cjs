@@ -72,3 +72,22 @@ const report=JSON.parse(rejected.stdout);
 assert.equal(report.status,'invalid-telemetry');
 assert.equal(report.stop,'invalid-telemetry');
 assert.equal(report.guestFlipRateHz,null);
+
+// Slowest-fraction lows are reciprocal mean intervals, not percentiles.
+function sampleIntervals(increments) {
+    const m=frameMetrics(0,2);
+    let timestamp=0;
+    feed(m,[[0,1]]);
+    for(const us of increments) {timestamp+=us;feed(m,[[timestamp,1]]);}
+    feed(m,[[2000000,0]]);return m.summary();
+}
+const tail=sampleIntervals([...Array(990).fill(1000),...Array(9).fill(5000),10000]);
+assert.deepEqual(tail.drawFlipSlowest1Pct,{intervals:10,meanMs:5.5,equivalentHz:181.818});
+assert.deepEqual(tail.drawFlipSlowest0p1Pct,{intervals:1,meanMs:10,equivalentHz:100});
+const justEnough=sampleIntervals([...Array(99).fill(1000),10000]);
+assert.deepEqual(justEnough.drawFlipSlowest1Pct,{intervals:1,meanMs:10,equivalentHz:100});
+assert.equal(justEnough.drawFlipSlowest0p1Pct,null);
+assert.equal(sampleIntervals(Array(99).fill(1000)).drawFlipSlowest1Pct,null);
+assert.equal(sampleIntervals(Array(999).fill(1000)).drawFlipSlowest0p1Pct,null);
+assert.equal(sampleIntervals(Array(100).fill(0)).drawFlipSlowest1Pct.equivalentHz,null);
+assert.equal(frameMetrics(0,1).summary().drawFlipSlowest1Pct,null);

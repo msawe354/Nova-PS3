@@ -1,5 +1,6 @@
 #include "hle/media/VdecMemory.hpp"
 #include "cpu/ppu/PPU.hpp"
+#include "../fixtures/VdecScanoutGuest.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -15,10 +16,13 @@ template<class E, class F> void rejects(F f) {
 }
 }
 int main(int argc, char** argv) try {
-    require(argc == 4, "expected generated MPEG-2 PS, reference YUV and display order");
+    require(argc == 6, "expected generated MPEG-2 PS, reference YUV and display order");
     std::ifstream ps(argv[1], std::ios::binary), oracle(argv[2], std::ios::binary);
     require(bool(ps) && bool(oracle), "missing generated input");
     std::ifstream positions(argv[3]);
+    std::array<std::ifstream,2> rgb{std::ifstream(argv[4],std::ios::binary),
+                                    std::ifstream(argv[5],std::ios::binary)};
+    size_t matrix_differences=0;
     std::vector<uint64_t> display;
     for(std::string line; std::getline(positions,line);)
         if(line.starts_with("pkt_pos=")) display.push_back(std::stoull(line.substr(8)));
@@ -40,7 +44,7 @@ int main(int argc, char** argv) try {
     Mpeg2AccessUnits units(demux, 0xe0);
     constexpr uint32_t seg = 65536, base = 0x30000000, au = 4*seg, format = au+64;
     constexpr uint32_t input = base+seg-16, output = base+3*seg-32;
-    Ppu p(5*seg);
+    Ppu p=vdec_test::load_guest();
     // Four consecutive virtual slices with deliberately unordered host backing.
     const std::array<uint32_t,4> backing{2*seg,0,3*seg,seg};
     for(uint32_t i=0;i<4;++i) {
@@ -71,7 +75,7 @@ int main(int argc, char** argv) try {
         require(ticket->valid && std::all_of(p.memory.begin()+phys(output),
             p.memory.begin()+phys(output)+32, [](auto b){return b==0x5a;}), "partial output");
         p.vm.objects.at(4).read_only=false;
-        p.store(format, 0);
+        p.store(format, 2);
         rejects<std::invalid_argument>([&]{ write_vdec_picture(p,format,output,picture); });
         require(ticket->valid, "unsupported pixel format wrote guest RAM");
         p.store(format, 3);
@@ -82,6 +86,35 @@ int main(int argc, char** argv) try {
         oracle.read(reinterpret_cast<char*>(want.data()),std::streamsize(n));
         require(size_t(oracle.gcount())==n, "missing oracle frame");
         for(uint32_t j=0;j<n;++j) require(p.memory[phys(output+j)]==want[j], "guest pixel mismatch");
+        const uint32_t pixels=picture.width*picture.height, rgb_bytes=pixels*4;
+        std::vector<uint8_t> prev;
+        for(unsigned matrix=0;matrix<2;++matrix) {
+            std::vector<uint8_t> ref(rgb_bytes);
+            rgb[matrix].read(reinterpret_cast<char*>(ref.data()),rgb_bytes);
+            require(rgb[matrix].gcount()==rgb_bytes,"short RGB reference");
+            if(matrix) for(unsigned j=0;j<rgb_bytes;++j) matrix_differences+=prev[j]!=ref[j];
+            prev=ref;
+            for(unsigned type=0;type<2;++type) {
+                const uint8_t alpha=uint8_t(7+frames+type);
+                p.store(format,type); p.store(format+4,matrix); p.store(format+8,uint32_t(alpha)<<24);
+                p.memory[phys(output-1)]=0xa1; p.memory[phys(output+rgb_bytes)]=0xa2;
+                write_vdec_picture(p,format,output,picture);
+                require(p.memory[phys(output-1)]==0xa1 && p.memory[phys(output+rgb_bytes)]==0xa2,
+                        "incorrect RGB output bounds");
+                if(matrix==1 && type==0) {
+                    auto displayed=ref;
+                    for(unsigned j=0;j<pixels;++j) displayed[4*j]=alpha;
+                    vdec_test::submit(p,output,picture.width,picture.height,frames,displayed);
+                }
+                for(unsigned j=0;j<pixels;++j) {
+                    const auto pos=output+4*j;
+                    require(p.memory[phys(pos+(type?3:0))]==alpha,"incorrect supplied alpha");
+                    for(unsigned c=0;c<3;++c)
+                        require(p.memory[phys(pos+(type?0:1)+c)]==ref[4*j+1+c], "RGB channel mismatch");
+                }
+            }
+        }
+        p.store(format,3); p.store(format+4,1);
         ++frames;
     });
     while(auto unit=units.next()) {
@@ -102,6 +135,10 @@ int main(int argc, char** argv) try {
     decoder.finish();
     require(oracle.peek()==std::char_traits<char>::eof() && frames==25 && packets==25,
             "missing/extra pictures or access units");
+    require(matrix_differences>0 && rgb[0].peek()==std::char_traits<char>::eof()
+            && rgb[1].peek()==std::char_traits<char>::eof(), "color matrix has no effect or extra pixels");
+    std::cout << "25 PPC guest FIFO flips, alternating buffers, exact color scanouts and 0 triangle draws\n";
+    std::cout << "BT.601/BT.709, ARGB/RGBA: every RGB byte and guest alpha matched across 25 frames\n";
     p.store(au+8,0);
     rejects<std::invalid_argument>([&]{ read_vdec_au(p,au); });
     p.store(au+8,UINT32_MAX); p.store(au+4,17); p.store(au,UINT32_MAX-7);

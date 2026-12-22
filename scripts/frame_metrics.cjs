@@ -50,6 +50,17 @@ function frameMetrics(warmupSeconds, sampleSeconds) {
             intervals.sort((a,b) => a-b);
             const pct = fraction => intervals.length
                 ? round(intervals[Math.ceil(fraction * intervals.length)-1] / 1000) : null;
+            // "1% low" has several conventions. Here: inverse of mean wall-clock
+            // interval among the slowest ceil(n / denominator) *draw-backed* flips.
+            // Require at least one complete percent (or per mille) of intervals.
+            const slowest = denominator => {
+                if (!this.covered() || intervals.length < denominator) return null;
+                const count = Math.ceil(intervals.length / denominator);
+                let totalUs = 0;
+                for (let i = intervals.length - count; i < intervals.length; ++i) totalUs += intervals[i];
+                return {intervals:count, meanMs:round(totalUs / count / 1000),
+                        equivalentHz:totalUs ? round(1000000 * count / totalUs) : null};
+            };
             return { status, warmupSeconds, sampleSeconds, flips, drawFlips,
                 guestFlipRateHz: this.covered() ? round(flips / sampleSeconds) : null,
                 drawFlipRateHz: this.covered() ? round(drawFlips / sampleSeconds) : null,
@@ -57,6 +68,8 @@ function frameMetrics(warmupSeconds, sampleSeconds) {
                 drawFlipIntervalP50Ms: this.covered() ? pct(.50) : null,
                 drawFlipIntervalP95Ms: this.covered() ? pct(.95) : null,
                 drawFlipIntervalP99Ms: this.covered() ? pct(.99) : null,
+                drawFlipSlowest1Pct: slowest(100),
+                drawFlipSlowest0p1Pct: slowest(1000),
                 trailingWithoutDrawMs: this.covered() ? round((end - (lastDraw ?? start)) / 1000) : null };
         },
     };

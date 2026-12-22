@@ -544,7 +544,37 @@ swizzled storage, or establish game compatibility/performance.
 ### Optional host MPEG-2 picture decoder
 The separately enabled host adapter uses the public
 [FFmpeg send/receive API](https://ffmpeg.org/doxygen/7.1/group__lavc__encdec.html)
-through locally installed libavcodec/libavutil. No FFmpeg sources or binaries
+through locally installed libavcodec/libavutil. Packed ARGB/RGBA use the
+[libswscale color conversion API](https://ffmpeg.org/doxygen/7.1/group__libsws.html).
+No FFmpeg sources or binaries
 are included. The generated input and comparison procedure, build flags,
 licensing caveat and scope (not guest cellVdec) are documented in
 [the host decoder note](docs/mpeg2-host-decode.md).
+
+### RSX linear DXT1 / BC1 RGBA (generated blocks)
+
+The public [PSL1GHT GCM declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h)
+describe DXT1 as eight-byte 4×4 blocks. Block fields, little-endian endpoints,
+selector order, RGB interpolation, and punch-through alpha follow sections
+18.1–18.2 of the [Khronos Data Format Specification](https://registry.khronos.org/DataFormat/specs/1.4/dataformat.1.4.inline.html#S3TC).
+The linear decoder reads a pitch in bytes per block row, bounds guest access
+before upload, and clips partial edge blocks. Only RGBA8 pixels go to Vulkan.
+A generated 9×6 FIFO draw covers two palettes, padding, discontinuous IO
+pages, disappearance of a mapped page, and an eight-byte visible edge refresh.
+With Vulkan and FFmpeg tests enabled, the same guest blocks are written into
+an unpadded DDS fixture and decoded independently: all 216 RGBA bytes must
+match the guest color target. No third-party texture data was included.
+This does not establish support for swizzled or mipmapped compressed surfaces,
+native BC sampling, or any commercial game.
+
+### RSX linear DXT23/BC2 and DXT45/BC3 alpha blocks
+
+The sixteen-byte compressed formats listed by
+[PSL1GHT](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h)
+use the explicit and interpolated alpha schemes of the
+[Khronos Data Format Specification, sections 18.3–18.4](https://registry.khronos.org/DataFormat/specs/1.4/dataformat.1.4.inline.html).
+Both use four color entries irrespective of RGB endpoint order. Synthetic mapped
+guest blocks exercise all 16 explicit alpha levels and all eight indices in
+both BC3 endpoint modes, including indices spanning bytes. Optional external
+FFmpeg tests compare all 128 guest RGBA bytes per format. Only linear 2D,
+single-level textures are covered; no proprietary asset or game FPS is involved.
