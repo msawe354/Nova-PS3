@@ -29,7 +29,7 @@ struct ThreadState {
         xer_count=value&127;
     }
     Word id=1,priority=1001,stack{},stack_size{};
-    Word mutex{},condition{},depth{},joining{};
+    Word mutex{},condition{},depth{},joining{},spin_word{};
     Address deadline{},join_result{},queue_until{};
     Word queue_wait{};
     bool joinable{},ended{};

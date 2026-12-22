@@ -58,6 +58,13 @@ int main() try {
     spu.transfer(Spu::Dma::Get,p,data+0x80,0,4);
     require(spu.ls[0]==0x11 && spu.ls[3]==0x44,"SPU DMA read");
     denied([&]{spu.transfer(Spu::Dma::Put,p,data,0,4);});
+    // Guest strlen may traverse adjacent ranges but must never look into
+    // inaccessible padding to find a terminator, even within one host page.
+    auto length=resolve_hle("sys_libc",0x2f45d39c);
+    p.store(data+0x9c,0x41424344); p.store(data+0xa0,0x58595a00);
+    p.gpr[3]=data+0x9c; length(p); require(p.gpr[3]==7,"length across ranges");
+    p.store(data+0xbc,0x41424344); p.gpr[3]=data+0xbc;
+    denied([&]{length(p);});
     require(execute(p,3)==42,"guest execution");
     // Keep existing direct SysV entry behavior when code is at e_entry.
     e.store(28,low);

@@ -8,5 +8,36 @@
     "encrypted_load_segments": 2,
     "gameplay_fps": null,
     "test_run": null
+  },
+  {
+    "title_id": "CUBE00200",
+    "title": "ClassiCube",
+    "app_version": "01.40",
+    "status": "Boot",
+    "gameplay_fps": null,
+    "test_run": {
+      "source": "game",
+      "date_utc": "2026-12-22",
+      "emulator_commit": "c44aef9",
+      "observation": "Plain official PS3 ELF entered PPU startup at 0x103f8 and called sysSpinlockInitialize at 0x10f750; no output frame.",
+      "hardware": {
+        "os": "Debian 13 x86-64",
+        "cpu": "AMD EPYC 9V45",
+        "gpu": "Not reached by the game",
+        "driver": "Not used by the game; Mesa lavapipe 25.0.7 used in separate regression tests"
+      },
+      "last_error": "unresolved import sysPrxForUser NID=0x8c2bb498",
+      "issues": {
+        "missing_functions": [
+          "sysSpinlockInitialize (executed)"
+        ],
+        "graphics": null,
+        "audio": null,
+        "input": null
+      },
+      "recommended_settings": null,
+      "measurement": null,
+      "note": "docs/compatibility/ClassiCube.md"
+    }
   }
 ]
