@@ -133,7 +133,9 @@ if(NOVA_VULKAN_TESTS)
     if(NOVA_PPC64_COMPILER_TESTS)
         add_test(NAME compiled_rsx_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
             "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
-        set_tests_properties(compiled_rsx_scene PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+        add_test(NAME compiled_pad_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
+            "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>" pad)
+        set_tests_properties(compiled_rsx_scene compiled_pad_scene PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
     endif()
     nova_test(rsx_texture_reuse rendering/TestRSXTextureReuse.cpp)
     set_tests_properties(rsx_texture_reuse PROPERTIES TIMEOUT 60

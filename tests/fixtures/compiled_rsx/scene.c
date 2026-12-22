@@ -7,6 +7,9 @@ extern u32 gcm_flip_mode(u32),gcm_display(u32,u32,u32,u32,u32);
 extern addr gcm_control(void);
 extern u32 gcm_flip_handler(const u32*),gcm_config(u32*);
 extern const u32 flip_descriptor[];
+#ifdef NOVA_TEST_PAD_SCENE
+extern u32 pad_init(u32),pad_data(u32,u32*),pad_end(void);
+#endif
 volatile u32 flip_count;
 static const u32 xs[3][3]={
     {0xbf600000,0xbe000000,0xbf000000}, // -0.875, -0.125, -0.5
@@ -39,8 +42,22 @@ unsigned nova_scene(unsigned seed) {
     HEAD(0xa20,2);WORD(0x42800000);WORD(0x42100000);
     HEAD(0xa30,3);WORD(0x42800000);WORD(0x42100000);WORD(0x3f800000);
     ONE(0x1680,0x8000e000);ONE(0x1740,0x1042);
+#ifdef NOVA_TEST_PAD_SCENE
+    u32 pad[11],buttons=0,slot=1,observed_path=0; // left, centre, right
+    if(sysmodule_load(0x17)||pad_init(1)) return 11;
+#endif
     for(u32 frame=0;frame<3;frame++) {
+#ifdef NOVA_TEST_PAD_SCENE
+        if(pad_data(0,pad)) return 12;
+        if(pad[0]==8) buttons=pad[2]>>16;
+        else if(pad[0]!=0) return 13;
+        const u32 horizontal=buttons&0xa0;
+        if(horizontal==0x80 && slot>0) slot--;
+        if(horizontal==0x20 && slot<2) slot++;
+        const u32 id=slot==0?0:slot==2?1:2;
+#else
         const u32 id=(seed+frame)%3;
+#endif
         // Negative control: submit new colors but keep the old vertex positions.
 #ifdef NOVA_TEST_HOLD_GEOMETRY
         const u32 geometry=seed%3;
@@ -57,8 +74,19 @@ unsigned nova_scene(unsigned seed) {
         control[0]=end*4;
         for(u32 spin=0;flip_count!=frame+1;spin++) if(spin>50000) return 15;
         if(local[0]!=bg) return 16;
-        for(u32 probe=0;probe<3;probe++)
-            if(local[36*128+centers[probe]]!=(probe==id?colors[id]:bg)) return 20+frame*3+probe;
+        for(u32 probe=0;probe<3;probe++) {
+            const u32 pixel=local[36*128+centers[probe]];
+            if(pixel!=(probe==id?colors[id]:bg)) return 20+frame*3+probe;
+#ifdef NOVA_TEST_PAD_SCENE
+            // Encode the position observed in guest video memory, not the input.
+            if(pixel!=bg) observed_path=observed_path*3+probe;
+#endif
+        }
     }
+#ifdef NOVA_TEST_PAD_SCENE
+    if(pad_end()) return 14;
+    return 100+observed_path;
+#else
     return 42;
+#endif
 }
