@@ -3,14 +3,23 @@
 namespace nova {
 struct RawSpu final : Spu, MMIORegion {
     bool running{};
+    std::optional<U32> take_outbound(bool irq) {
+        auto& slot=irq?interrupt:outbox;
+        const auto word=slot;
+        if(word) {
+            slot.reset();
+            // A successful full->empty transition, not the empty level itself.
+            events|=irq?0x40u:0x80u; // CBEA Me / Le
+        }
+        return word;
+    }
     U32 read(U32 offset) override {
         if(offset<ls.size()) return word(offset);
         switch(offset) {
         case 0x44004: {
-            if(!outbox) throw std::runtime_error("SPU outbox empty");
-            auto value=*outbox;
-            outbox.reset();
-            return value;
+            auto word=take_outbound(false);
+            if(!word) throw std::runtime_error("SPU outbox empty");
+            return *word;
         }
         case 0x44014:
             return U32(outbox.has_value()) | (U32(4-inbox.size())<<8) |
