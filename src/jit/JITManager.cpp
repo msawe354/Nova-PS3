@@ -93,10 +93,28 @@ static bool compile(Block& block,const Ppu& cpu,unsigned window) {
             code.insert(code.end(),{0x48,0x05});
             imm(value);
             mem(0x89,t);
-        } else if(op==24) {
+        } else if(op>=24 && op<=27) { // ori, oris, xori, xoris
             mem(0x8b,t);
-            code.insert(code.end(),{0x48,0x0d});
-            imm(w&0xffff);
+            uint32_t mask=(w&0xffffu)<<((op&1)?16:0);
+            if(mask&0x80000000u) {
+                // REX.W logical imm32 sign-extends, unlike PPC. Loading r8d
+                // zero-extends the mask and preserves the Win64 trip counter.
+                code.insert(code.end(),{0x41,0xb8}); imm(mask); // mov r8d,imm32
+                code.insert(code.end(),{0x4c,uint8_t(op<26?0x09:0x31),0xc0});
+            } else {
+                code.insert(code.end(),{0x48,uint8_t(op<26?0x0d:0x35)});
+                imm(mask);
+            }
+            mem(0x89,a);
+        } else if(op==30 && !(w&1)) {
+            unsigned sh=((w>>11)&31)|((w&2)<<4), limit=((w>>6)&31)|(w&32);
+            unsigned md=(w>>2)&7;
+            bool left=md==1 && limit==63-sh; // rldicr: sldi
+            bool right=md==0 && limit==((64-sh)&63); // rldicl: srdi
+            if(!left && !right) break;
+            mem(0x8b,t);
+            unsigned count=left?sh:limit;
+            if(count) code.insert(code.end(),{0x48,0xc1,uint8_t(left?0xe0:0xe8),uint8_t(count)});
             mem(0x89,a);
         } else break;
         block.words.push_back(w);
