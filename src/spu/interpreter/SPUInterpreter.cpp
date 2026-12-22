@@ -98,8 +98,7 @@ void Spu::step(Ppu* cpu) {
                   code==0x1c4 || code==0x144) {
             auto local=(code==0x1c4 || code==0x144?src[0]+rhs[0]:
                         i16*4+((ri16&0x18)?pc:0))&0x3fff0;
-            if(code&0x80) for(unsigned i=0;i<4;i++) dst[i]=word(local+i*4);
-            else for(unsigned i=0;i<16;i++) ls[local+i]=byte(dst,i);
+            if(code&0x80) dst=load_quad(local); else store_quad(local,dst);
         } else if((code&~127u)==0x580) { // shufb, RT is the control register
             reg[(op>>21)&127]=bytes([&](unsigned i)->unsigned {
                 auto sel=byte(dst,i);
@@ -239,9 +238,9 @@ void Spu::step(Ppu* cpu) {
         else if((op>>24)==0x1c) { // AI
             for(unsigned i=0;i<4;++i) dst[i]=src[i]+imm;
         } else if((op>>24)==0x34) { // LQD
-            for(unsigned i=0;i<4;++i) dst[i]=word(addr+i*4);
+            dst=load_quad(addr);
         } else if((op>>24)==0x24) { // STQD
-            for(unsigned i=0;i<16;++i) ls[addr+i]=dst[i/4]>>(24-8*(i%4));
+            store_quad(addr,dst);
         } else {
             for(unsigned i=0;i<4;++i) {
                 auto a=src[i],b=reg[(op>>14)&127][i];

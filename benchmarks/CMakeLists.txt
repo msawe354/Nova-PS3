@@ -6,5 +6,8 @@ target_link_libraries(bench_jit PRIVATE nova_core)
 add_executable(bench_jit_constants cpu/BenchPPUConstants.cpp)
 target_link_libraries(bench_jit_constants PRIVATE nova_core)
 
+add_executable(bench_spu_local cpu/BenchSPULocal.cpp)
+target_link_libraries(bench_spu_local PRIVATE nova_core)
+
 add_executable(bench_audio audio/BenchAudioMixer.cpp)
 target_link_libraries(bench_audio PRIVATE nova_core)
