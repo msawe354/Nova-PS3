@@ -9,6 +9,10 @@
 #include <array>
 #include <bit>
 #include <cstring>
+#include <algorithm>
+#include <iterator>
+#include <map>
+#include <span>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -51,6 +55,18 @@ struct Ppu : ThreadState {
         }
         pages.require(a,n,access);
         return a;
+    }
+    // Readable prefix of one backing page. Sparse records can end before
+    // that page ends; bytes past their guest bounds are not string padding.
+    std::span<const uint8_t> read_page_chunk(Address a) const {
+        const auto offset=backing(a,1,MemoryManager::Read);
+        if(offset>=memory.size()) throw std::out_of_range("invalid guest backing");
+        auto n=std::min<Address>(memory.size()-offset,MemoryManager::page-offset%MemoryManager::page);
+        if(a>=0x10000000 && a<0x30000000 && !image_ranges.empty()) {
+            const auto it=std::prev(image_ranges.upper_bound(uint32_t(a))); // validated above
+            n=std::min<Address>(n,it->second.end-a);
+        }
+        return std::span<const uint8_t>(memory).subspan(offset,n);
     }
     bool can_fetch(Address pc) const {
         if(pc<0x10000000 || image_ranges.empty()) return pages.allows(pc,4,MemoryManager::Execute);

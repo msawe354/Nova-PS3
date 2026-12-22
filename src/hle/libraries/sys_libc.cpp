@@ -19,14 +19,12 @@ void compare(Ppu& p) {
 void length(Ppu& p) {
     auto start=p.gpr[3],addr=start;
     for(;;) {
-        auto offset=p.translate(addr,1,MemoryManager::Read);
-        auto n=std::min<uint64_t>(p.memory.size()-offset,MemoryManager::page-offset%MemoryManager::page);
-        auto ptr=p.memory.data()+offset;
-        if(auto end=static_cast<const uint8_t*>(std::memchr(ptr,0,n))) {
-            p.gpr[3]=addr-start+(end-ptr);
+        auto chunk=p.read_page_chunk(addr);
+        if(auto end=static_cast<const uint8_t*>(std::memchr(chunk.data(),0,chunk.size()))) {
+            p.gpr[3]=addr-start+(end-chunk.data());
             return;
         }
-        addr+=n;
+        addr+=chunk.size();
     }
 }
 }
