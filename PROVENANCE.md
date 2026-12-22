@@ -705,6 +705,14 @@ with a numeric ldexp oracle or checked for NaN class/sign. A mapped array
 crossing nonadjacent IO pages and an open 8×8 draw with separately backed
 half XY and RGB attributes exercise the actual frontend/Vulkan path.
 Immediate FIFO half packing, other vertex formats and gameplay FPS are not claimed.
+A Windows GTX 1650 diagnostic observed 0xff407fff for green 1/2 on all 64
+pixels for F16, F32, mixed-position/color inputs and a literal fragment.
+Mesa lavapipe observed 0xff4080ff; both observed 0xff4060ff for green 3/8.
+The [Vulkan fixed-point conversion rules](https://docs.vulkan.org/spec/latest/chapters/fundamentals.html#fundamentals-fpfixedconv)
+do not mandate one winner at 127.5. The tie check requires pixel-for-pixel
+F16/F32 equality and permits only those two whole ARGB words. Non-tie and
+endpoint draws require exact colors, independently of this check. These are
+host Vulkan observations, not a measurement of PS3 hardware rounding.
 
 Fragment texture instructions can use up to two simultaneous arbitrary guest samplers
 (0–15) per program, including multiple reads of the same unit. Register banks follow the

@@ -486,15 +486,37 @@ struct Scene {
         const std::array<uint32_t,4> pass={(1u<<24)|(1u<<13)|(15u<<9)|1,(7u<<18)|(0xe4u<<9)|1,0,0};
         for(unsigned i=0;i<4;i++) p.store(Context::local+fp+4*i,std::rotl(pass[i],16));
         // Half XY / two bytes guest padding. Z and W must default to 0 and 1.
-        constexpr unsigned pos=0x9000,col=0x8200;
+        constexpr unsigned pos=0x9000,pos32=0x9100,col=0x8200,col32=0x8240;
         for(unsigned i=0;i<3;++i) {
             uint16_t x=i==1?0x4200:0xbc00,y=i==2?0x4200:0xbc00;
             p.store(pos+6*i,(unsigned(x)<<16)|y);
+            p.store(pos32+8*i,std::bit_cast<unsigned>(i==1?3.f:-1.f));
+            p.store(pos32+8*i+4,std::bit_cast<unsigned>(i==2?3.f:-1.f));
         }
-        p.store(Context::local+col,0x34003800);p.store(Context::local+col+4,0x3c00dead);
-        packet({0x81680,pos|0x80000000u,col,0x81740,0x623,0x33,
-                0x41808,5,0x41814,0x02000000,0x41808,0,0x4e920,0});
-        for(unsigned i=0;i<64;++i) check(p.load(Context::local+4*i)==0xff4080ff,"wrong F16 geometry/color");
+        auto color16=[&](unsigned r,unsigned g,unsigned b) {
+            p.store(Context::local+col,(r<<16)|g);
+            p.store(Context::local+col+4,(b<<16)|0xdeadu);
+        };
+        auto draw=[&](bool half) {
+            std::array<uint32_t,64> result;
+            for(unsigned i=0;i<64;++i) p.store(Context::local+4*i,0x12345a78);
+            packet({0x81680,(half?pos:pos32)|0x80000000u,half?col:col32,
+                    0x81740,half?0x623u:0x822u,half?0x33u:0x32u,
+                    0x41808,5,0x41814,0x02000000,0x41808,0,0x4e920,0});
+            for(unsigned i=0;i<64;++i) result[i]=p.load(Context::local+4*i);
+            return result;
+        };
+        color16(0x3400,0x3600,0x3c00); // (1/4,3/8,1), no halfway channel.
+        for(auto pixel:draw(true)) check(pixel==0xff4060ff,"wrong F16 non-tie color or geometry");
+        color16(0,0x3c00,0); // Exact normalized endpoints, not a tolerance check.
+        for(auto pixel:draw(true)) check(pixel==0xff00ff00,"wrong F16 endpoint color or geometry");
+        color16(0x3400,0x3800,0x3c00);
+        p.store(Context::local+col32,0x3e800000);p.store(Context::local+col32+4,0x3f000000);
+        p.store(Context::local+col32+8,0x3f800000);
+        const auto from_half=draw(true),from_float=draw(false);
+        for(unsigned i=0;i<64;++i)
+            check(from_half[i]==from_float[i] && (from_half[i]==0xff407fff || from_half[i]==0xff4080ff),
+                  "F16/F32 tie paths differ or pixel is not one of the two exact ARGB words");
     }
     void draws() {
         geometry();
