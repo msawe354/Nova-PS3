@@ -18,19 +18,17 @@
     "test_run": {
       "source": "game",
       "date_utc": "2026-12-22",
-      "emulator_commit": "c44aef9",
-      "observation": "Plain official PS3 ELF entered PPU startup at 0x103f8 and called sysSpinlockInitialize at 0x10f750; no output frame.",
+      "emulator_commit": "58833d7",
+      "observation": "Both PPU modes passed spinlock initialization and reached .__getreent; no game frame was observed.",
       "hardware": {
         "os": "Debian 13 x86-64",
         "cpu": "AMD EPYC 9V45",
         "gpu": "Not reached by the game",
-        "driver": "Not used by the game; Mesa lavapipe 25.0.7 used in separate regression tests"
+        "driver": "Not used by the game"
       },
-      "last_error": "unresolved import sysPrxForUser NID=0x8c2bb498",
+      "last_error": "PPU read fault in .__getreent at PC 0xf8800, EA 0xffffffffffff9000; guest TLS register r13 was zero.",
       "issues": {
-        "missing_functions": [
-          "sysSpinlockInitialize (executed)"
-        ],
+        "missing_functions": null,
         "graphics": null,
         "audio": null,
         "input": null
