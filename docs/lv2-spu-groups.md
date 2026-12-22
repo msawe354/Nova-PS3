@@ -93,3 +93,20 @@ SPU timeslicing or preemption.
 peer DMA signal across yields and check the joined statuses through two
 starts. `direct_spu_yield_fairness` checks the donated scheduling pass and
 the preserved results with three workers in two groups.
+
+
+### Replacing ordinary thread startup arguments
+
+[PSL1GHT syscall 166](https://github.com/ps3dev/PSL1GHT/blob/57d5fc47aede/ppu/include/sys/spu.h)
+can replace a slot's four 64-bit startup arguments before its first start or
+after join. The implementation validates the full 32-byte input before
+copying all eight big-endian halves. Restart uses that saved snapshot; the
+guest buffer need not remain live. The call does not update executing or
+unjoined threads in this supported subset. Stale thread IDs do not refer
+to a newly created slot.
+
+The `direct_spu_replace-args_jit0/1` ELF sets and replaces all four
+arguments across two launches. Its SPU stores registers r3..r6 in local
+store and transfers all 64 bytes to the PPU by MFC PUT. PPU checks every
+lane and exit result, including after a short rejected replacement and
+after overwriting the caller's input. It leaves the peer slot unchanged.

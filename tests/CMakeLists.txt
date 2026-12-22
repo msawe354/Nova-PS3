@@ -108,7 +108,7 @@ nova_test(direct_spu_yield_fairness integration/TestDirectSPUYield.cpp)
 add_executable(direct_spu_fixture_generator integration/TestDirectSPUGroups.cpp)
 add_test(NAME direct_spu_fixture COMMAND direct_spu_fixture_generator)
 set_tests_properties(direct_spu_fixture PROPERTIES FIXTURES_SETUP open_direct_spu WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
-foreach(case threads group-exit embedded-elf yield)
+foreach(case threads group-exit embedded-elf yield replace-args)
     foreach(jit 0 1)
         add_test(NAME direct_spu_${case}_jit${jit} COMMAND "${CMAKE_COMMAND}" -E env NOVA_JIT=${jit}
             "$<TARGET_FILE:nova>" --elf direct-spu-${case}.elf)

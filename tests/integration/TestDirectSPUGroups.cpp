@@ -73,14 +73,22 @@ void imported_images(Driver& d) {
         d.val(table+40,16);d.val(table+44,0);
     }
 }
-void make(bool group_exit,const char* file,bool imported=false,bool yield=false){
+void make(bool group_exit,const char* file,bool imported=false,bool yield=false,bool replace=false){
     Driver d;word(d.data,0,0x7f454c46);word(d.data,4,0x02020100);
     word(d.data,16,0x00020015);word(d.data,20,1);word(d.data,28,entry);
     word(d.data,36,64);word(d.data,52,0x00400038);word(d.data,56,0x00010000);
     word(d.data,64,1);word(d.data,68,7);word(d.data,100,d.data.size());word(d.data,108,d.data.size());
     word(d.data,args,0xdeadbeef);word(d.data,args+4,5);word(d.data,args+8,20);word(d.data,args+12,17);
     word(d.data,cause,0xffffffff);word(d.data,status,0xffffffff);
-    SpuCode a;if(yield){a.emit(0x100);a.emit(0x100);}a.rd(3,5);a.emit((0x1fcu<<21)|(4u<<14)|(3u<<7)|6); // ROTQBYI: low uint32 of arg0
+    SpuCode a;
+    constexpr U observed=0x2600,newargs=0x2680;
+    if(replace){
+        // Snapshot *all* argument halves before any SPU register is reused.
+        a.li(24,0xa000);
+        for(U i=0;i<4;i++)a.emit((0x24u<<24)|(i<<14)|(24u<<7)|(3+i));
+        a.send(16,0xa000);a.send(18,observed);a.send(19,64);a.send(20,0);a.send(21,0x20);
+    }
+    if(yield){a.emit(0x100);a.emit(0x100);}a.rd(3,5);a.emit((0x1fcu<<21)|(4u<<14)|(3u<<7)|6); // ROTQBYI: low uint32 of arg0
     a.emit((0xc0u<<21)|(5u<<14)|(6u<<7)|6);a.exit(6,0x102);a.write(d,0);
     SpuCode b;
     // The guest PPU reaches its blocking join before this producer can exit.
@@ -110,24 +118,37 @@ void make(bool group_exit,const char* file,bool imported=false,bool yield=false)
         d.sc(172);d.ok();
     }
     for(U attempt=0;attempt<2;attempt++){
+    if(replace){
+        for(U i=0;i<8;i++){d.li(9,1+16*attempt+i);d.sw(9,newargs+4*i);}
+        d.lw(3,ids);d.li(4,newargs);d.sc(166);d.ok();
+        // The whole input block is an immediate snapshot; neither a rejected
+        // short replacement nor a later PPU write may patch live arguments.
+        d.lw(3,ids);d.li(4,0x2ff0);d.sc(166);d.err(0x8001000d);
+        d.li(9,0);d.sw(9,newargs+4);
+    }
     d.lw(3,group);d.sc(173);d.ok();
     d.lw(3,group);d.sc(171);d.err(0x8001000a);
     d.lw(3,group);d.li(4,cause);d.li(5,-4);d.sc(178);d.err(0x8001000d);
     if(!attempt){d.lw(7,cause);d.eq(7,-1);}
     d.lw(3,group);d.li(4,cause);d.li(5,status);d.sc(178);d.ok();
     d.val(cause,group_exit?1:2);d.val(status,group_exit?42:0);
-    if(!group_exit)for(U i=0;i<2;i++){d.lw(3,ids+4*i);d.li(4,out+4*i);d.sc(165);d.ok();d.val(out+4*i,i?7:42);}
+    if(!group_exit)for(U i=0;i<2;i++){d.lw(3,ids+4*i);d.li(4,out+4*i);d.sc(165);d.ok();d.val(out+4*i,i?7:replace?39+16*attempt:42);}
+    if(replace)for(U i=0;i<4;i++){
+        d.val(observed+16*i,1+16*attempt+2*i);d.val(observed+16*i+4,2+16*attempt+2*i);
+        d.val(observed+16*i+8,0);d.val(observed+16*i+12,0);
+    }
     }
     d.lw(3,group);d.sc(171);d.ok();
     // Recreate even after the scheduler is released. The old ID must not
     // refer to the newly initialized worker in the same slot.
     d.li(3,group);d.li(4,1);d.li(5,100);d.li(6,ga);d.sc(170);d.ok();
     d.li(3,out);d.lw(4,group);d.li(5,0);d.li(6,imgs);d.li(7,ta);d.li(8,args);d.sc(172);d.ok();
+    if(replace){d.lw(3,ids);d.li(4,newargs);d.sc(166);d.err(0x80010005);}
     d.lw(3,ids);d.li(4,0);d.li(5,1);d.sc(184);d.err(0x80010005);
     d.lw(3,group);d.sc(171);d.ok();
-    d.li(3,42);d.sc(3);d.pc=fail;d.li(3,35);d.sc(3);
+    d.li(3,42);d.sc(3);if(d.pc>=fail)throw std::runtime_error("guest overlap");d.pc=fail;d.li(3,35);d.sc(3);
     std::ofstream f(file,std::ios::binary);f.write(reinterpret_cast<const char*>(d.data.data()),d.data.size());if(!f)throw std::runtime_error("cannot write open fixture");
 }
 }
-int main()try{make(false,"direct-spu-threads.elf");make(true,"direct-spu-group-exit.elf");make(false,"direct-spu-embedded-elf.elf",true);make(false,"direct-spu-yield.elf",false,true);}
+int main()try{make(false,"direct-spu-threads.elf");make(true,"direct-spu-group-exit.elf");make(false,"direct-spu-embedded-elf.elf",true);make(false,"direct-spu-yield.elf",false,true);make(false,"direct-spu-replace-args.elf",false,false,true);}
 catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

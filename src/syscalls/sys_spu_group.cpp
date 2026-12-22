@@ -45,6 +45,11 @@ U unpack(Ppu& p,Addr image,Thread& target) {
     target.entry=pc;
     return has_entry?0:invalid;
 }
+std::array<Addr,4> read_args(Ppu& p,Addr at){
+    std::array<Addr,4> args;
+    for(U i=0;i<4;i++)args[i]=(Addr(p.load(at+8*i))<<32)|p.load(at+8*i+4);
+    return args;
+}
 U join_values(Ppu& p,Group& g){
     // Another PPU may have unmapped a result buffer while this one waited.
     // Recheck both before storing either result; permit a retry on EFAULT.
@@ -71,8 +76,15 @@ uint32_t Lv2::spu_group_call(Ppu& p) {
         s->direct.emplace(id,std::move(g));p.store(r[3],id);return 0;
     }
     if(!s)return missing;
-    if(r[11]==165){
+    if(r[11]==165 || r[11]==166){
         for(auto& [id,g]:s->direct)for(auto& t:g.threads)if(t && t->worker.id==r[3]){
+            if(r[11]==166){
+                // Ordinary managed thread arguments are per-slot startup
+                // state, not pointers kept alive or live SPU registers.
+                if(g.state!=State::created && g.state!=State::joined)return bad_state;
+                if(!input(p,r[4],32))return fault;
+                t->args=read_args(p,r[4]);return 0;
+            }
             if(!output(p,r[4]))return fault;
             if(!t->exit_status)return bad_state;
             p.store(r[4],*t->exit_status);return 0;
@@ -94,7 +106,7 @@ uint32_t Lv2::spu_group_call(Ppu& p) {
         if(p.sysutil.next_spu_id==UINT32_MAX)return resource;
         Thread t;
         if(auto rc=unpack(p,r[6],t))return rc;
-        for(U i=0;i<4;i++)t.args[i]=(Addr(p.load(r[8]+8*i))<<32)|p.load(r[8]+8*i+4);
+        t.args=read_args(p,r[8]);
         t.worker.id=++p.sysutil.next_spu_id;slot.emplace(std::move(t));p.store(r[3],slot->worker.id);return 0;
     }
     case 173:
