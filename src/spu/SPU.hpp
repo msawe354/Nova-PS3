@@ -47,9 +47,20 @@ struct Spu {
     U32 event_mask{},events{};
     U32 srr0{};
     bool interrupts_enabled{};
-    uint64_t decrementer_start=timebase();
-    U32 decrementer_value=UINT32_MAX;
-    bool decrementer_expired{};
+    static constexpr U32 timer_event=0x20;
+    uint64_t (*read_ticks)()=timebase;
+    uint64_t decrementer_sample{};
+    U32 decrementer_value{};
+    bool decrementer_running{};
+    void sample_decrementer(uint64_t now) {
+        if(!decrementer_running) return;
+        const uint64_t elapsed=now-decrementer_sample;
+        // Account for every 0 -> 0xffffffff underflow, including after
+        // whole 32-bit periods while the guest was not observing channels.
+        if(elapsed>decrementer_value) events|=timer_event;
+        decrementer_value-=U32(elapsed);
+        decrementer_sample=now;
+    }
     // Synchronous MFC transfers.
     enum class Dma { Get, Put };
     void transfer(Dma cmd, Ppu& cpu, U32 ea, U32 local, U32 size) {

@@ -47,25 +47,29 @@ bool transfer_list(Spu& spu,Ppu& p,Spu::Mfc::List& list) {
 }
 }
 bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
-    uint64_t elapsed=0;
-    if(channel==0 || channel==8) {
-        elapsed=timebase()-decrementer_start;
-        if(!decrementer_expired && elapsed>decrementer_value) {
-            events|=0x20;
-            decrementer_expired=true;
-        }
-    }
+    if(decrementer_running && (channel==0 || (channel==8 && code==0xd)))
+        sample_decrementer(read_ticks());
     if(code==0x10d) {
         auto value=data[0];
         switch(channel) {
         case 1: event_mask=value; return true;
-        case 2: events&=~value; return true;
-        case 14: srr0=value&0x3fffc;return true;
-        case 7:
-            decrementer_start=timebase();
-            decrementer_value=value;
-            decrementer_expired=false;
+        case 2:
+            if((value&timer_event) && decrementer_running) {
+                sample_decrementer(read_ticks());
+                if(!(event_mask&timer_event)) decrementer_running=false;
+            }
+            events&=~value;
             return true;
+        case 14: srr0=value&0x3fffc;return true;
+        case 7: {
+            const uint64_t now=read_ticks();
+            sample_decrementer(now);
+            if((~decrementer_value&value)>>31) events|=timer_event;
+            decrementer_value=value;
+            decrementer_sample=now;
+            decrementer_running=true;
+            return true;
+        }
         case 16: mfc.local=value; return true;
         case 17: mfc.high=value; return true;
         case 18: mfc.ea=value; return true;
@@ -153,7 +157,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
         case 0:
             if(!(events&event_mask)) return false;
             data={events&event_mask};return true;
-        case 8: data={decrementer_value-U32(elapsed)};return true;
+        case 8: data={decrementer_value};return true;
         case 11: data={event_mask};return true;
         case 12: data={mfc.mask};return true;
         case 13: data={U32(interrupts_enabled)};return true;
@@ -174,7 +178,7 @@ bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
     } else if(code==0xf) {
         switch(channel) {
         case 0: data={U32((events&event_mask)!=0)};return true;
-        case 8:case 11:case 12:case 13:case 14:case 15: data={1};return true;
+        case 7:case 8:case 11:case 12:case 13:case 14:case 15: data={1};return true;
         case 21: data={free_queue_slots(mfc)};return true;
         case 23: data={U32(!mfc.status)};return true;
         case 24: data={U32(mfc.status.has_value())};return true;

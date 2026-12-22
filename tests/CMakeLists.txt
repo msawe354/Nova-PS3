@@ -90,6 +90,7 @@ set_tests_properties(audio_guest PROPERTIES FIXTURES_REQUIRED open_audio_guest
     FAIL_REGULAR_EXPRESSION "PPU exit: 9|Stopped at PC=")
 nova_test(savedata integration/TestSaveData.cpp)
 nova_test(spu_channels unit/spu/TestSPUChannels.cpp)
+nova_test(spu_decrementer integration/TestSPUDecrementer.cpp)
 nova_test(mfc_lists unit/spu/TestMFCLists.cpp)
 nova_test(spu_integer unit/spu/TestSPUInteger.cpp)
 nova_test(spurs integration/TestGuestThreading.cpp)
