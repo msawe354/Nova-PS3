@@ -271,7 +271,9 @@ void draw_vertices(Ppu& p,Context& ctx) {
        (r(0x200)&65535) || (r(0x204)&65535) ||
        offset+uint64_t(f.height-1)*pitch+4*f.width>(host?IoMap::limit:Context::bytes))
         throw std::runtime_error("invalid GCM render target");
-    if(r(0x220)!=1 || (r(0x208)&0xff1f)!=0x108 || (dma && dma!=0xfeed0000 && !host) ||
+    const auto color_format=r(0x208)&0xff1f;
+    const bool xrgb=color_format==0x105; // X8R8G8B8_O8R8G8B8, linear
+    if(r(0x220)!=1 || (!xrgb && color_format!=0x108) || (dma && dma!=0xfeed0000 && !host) ||
        r(0xa68))
         throw std::runtime_error("unsupported GCM draw state");
     f.x=r(0x8c0)&65535;f.y=r(0x8c4)&65535;
@@ -334,6 +336,19 @@ void draw_vertices(Ppu& p,Context& ctx) {
     auto mask=r(0x324);
     f.mask=((mask>>16)&1)|((mask>>7)&2)|((mask&1)<<2)|((mask>>21)&8);
     f.blend=r(0x310)!=0;f.src=r(0x314);f.dst=r(0x318);f.equation=r(0x320);f.blend_constant=r(0x31c);
+    if(xrgb) {
+        // The guest X byte is not an alpha channel. Mask its writes so raw
+        // storage survives. For RGB blending the destination is always opaque;
+        // do not substitute one for the fragment's independent source alpha.
+        f.mask&=7;
+        const auto opaque_dst=[](unsigned factors) {
+            unsigned rgb=factors&0xffff;
+            if(rgb==0x304) rgb=1;                     // DST_ALPHA
+            else if(rgb==0x305 || rgb==0x308) rgb=0; // ONE_MINUS_DST_ALPHA or SRC_ALPHA_SATURATE
+            return (factors&0xffff0000u)|rgb;
+        };
+        f.src=opaque_dst(f.src);f.dst=opaque_dst(f.dst);
+    }
     if(r(0x304)) {
         f.alpha_reference=r(0x30c);
         if(f.alpha_reference>255) throw std::runtime_error("unsupported GCM ARGB8 alpha reference");

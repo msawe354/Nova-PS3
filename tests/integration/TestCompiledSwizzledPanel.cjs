@@ -5,8 +5,8 @@ const [cc,ld,core]=process.argv.slice(2),src=path.join(__dirname,'../fixtures/co
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nova-swizzled-panel-')),run=runner(dir);
 try {
     run(cc,[...flags,'-O2','-c',path.join(src,'swizzled_panel.c'),'-o','panel.o']);
-    for(const pitch of [0,1]) {
-        run(cc,[...flags,'-DNOVA_SEED='+pitch,'-c',path.join(src,'start.S'),'-o','start.o']);
+    for(const mode of [0,1,2]) {
+        run(cc,[...flags,'-DNOVA_SEED='+mode,'-c',path.join(src,'start.S'),'-o','start.o']);
         run(ld,['-m','elf64ppc','--build-id=none','-T',path.join(src,'scene.ld'),'start.o','panel.o','-o','open.elf']);
         for(const jit of ['0','1']) {
             const r=run(core,['--elf',path.join(dir,'open.elf')],{NOVA_JIT:jit,NOVA_CAPTURE_FRAME:'1',NOVA_FRAME_STATS:'1'});
@@ -22,5 +22,5 @@ try {
                 assert.equal(b.readUInt32LE(54+4*(8*y+x)),0xff000000+(13+31*x)*65536+(23+53*y)*256);
         }
     }
-    console.log('Indexed swizzled panel: zero / nominal pitch, JIT / interpreter, 128 scanout pixels passed');
+    console.log('Indexed swizzled panel: ARGB and XRGB targets, zero / nominal pitch, JIT / interpreter, 192 scanout pixels passed');
 } finally {fs.rmSync(dir,{recursive:true,force:true});}
