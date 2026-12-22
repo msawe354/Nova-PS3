@@ -79,7 +79,8 @@ struct Driver {
 }
 int main(int argc,char** argv) try {
     const bool withhold=argc==2 && std::string_view(argv[1])=="--withhold-signal";
-    if(argc>1 && !withhold)return 2;
+    const bool direct=argc==2 && std::string_view(argv[1])=="--direct-start";
+    if(argc>1 && !withhold && !direct)return 2;
     nova::Ppu p(512*1024);make_producer(p,!withhold);make_consumer(p);
     auto xyz=[](U index){return std::array<int,3>{8*(int((index*23)%127)-63),
         8*(int((index*47)%113)-56),8*(int((index*59)%107)-53)};};
@@ -89,8 +90,11 @@ int main(int argc,char** argv) try {
     std::fill(p.memory.begin()+output,p.memory.begin()+output+bytes,0xa5);
     Driver d{p};
     d.call("cellSysmodule",0x32267a31,{10});
-    d.call("cellSpurs",0x95180230,{attr,1,0,2,100,1001,1});
-    d.call("cellSpurs",0xaa6269a8,{group,attr});
+    if(direct)d.call("cellSpurs",0xacfc8dbc,{group,2,100,1001,1});
+    else {
+        d.call("cellSpurs",0x95180230,{attr,1,0,2,100,1001,1});
+        d.call("cellSpurs",0xaa6269a8,{group,attr});
+    }
     d.call("cellSpurs",0xc2acdf43,{task_attr,0});
     d.call("cellSpurs",0x4a6465e3,{group,set,task_attr});
     d.call("cellSpurs",0xe14ca62d,{set,tid0,job0,arg,0});

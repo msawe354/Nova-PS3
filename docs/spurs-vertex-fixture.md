@@ -24,3 +24,21 @@ after dispatch. No firmware, game files, or external toolchain are needed.
 The previous interpreter (7f87b5e, before fused operations) cannot finish
 this workload. This is an interpreter/SPURS/DMA integration checkpoint,
 not RSX rendering, a compatibility claim, or a game FPS benchmark.
+
+## Direct SPURS startup (open guest)
+
+The five-argument `spursInitialize` import (0xacfc8dbc) and the
+attribute-based import register the same cooperative workers and support the
+same task and queue operations. This is the ordinary 4 KiB SPURS ABI, not
+`Spurs2`. The open [PSL1GHT declarations](https://github.com/ps3dev/PSL1GHT/blob/57d5fc47aede107618d624ee1ee665bf098ea05a/ppu/include/spurs/spurs.h),
+[opaque object sizes and info layout](https://github.com/ps3dev/PSL1GHT/blob/57d5fc47aede107618d624ee1ee665bf098ea05a/ppu/include/spurs/types.h)
+and [export IDs](https://github.com/ps3dev/PSL1GHT/blob/57d5fc47aede107618d624ee1ee665bf098ea05a/ppu/sprx/libspurs/exports.h)
+are the API references; the PPC64 guest and worker implementation are NOVA code.
+
+`spurs_startup_jit0` and `spurs_startup_jit1` launch the generated ELF via
+`nova --elf`. It checks rejected startup, creates two workers, queries their
+IDs and priorities, transfers a 16-byte payload through a two-slot LFQueue,
+checks busy finalization until the event queue is detached, and reinitializes
+the context with a different idle flag. `spurs_vertices_direct_start` dispatches
+the same 256-vertex two-SPU computation as the attribute-based test through the
+direct initializer. This is not game or FPS evidence.

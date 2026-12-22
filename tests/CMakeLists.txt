@@ -116,7 +116,18 @@ foreach(case threads group-exit embedded-elf)
             FAIL_REGULAR_EXPRESSION "PPU exit: 35|Stopped at PC=")
     endforeach()
 endforeach()
+add_executable(spurs_startup_guest_generator integration/MakeSpursStartupGuest.cpp)
+add_test(NAME spurs_startup_fixture COMMAND spurs_startup_guest_generator)
+set_tests_properties(spurs_startup_fixture PROPERTIES FIXTURES_SETUP open_spurs_startup WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+foreach(jit 0 1)
+    add_test(NAME spurs_startup_jit${jit} COMMAND "${CMAKE_COMMAND}" -E env NOVA_JIT=${jit}
+        "$<TARGET_FILE:nova>" --elf open-spurs-startup.elf)
+    set_tests_properties(spurs_startup_jit${jit} PROPERTIES FIXTURES_REQUIRED open_spurs_startup
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}" TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 42"
+        FAIL_REGULAR_EXPRESSION "PPU exit: 35|Stopped at PC=")
+endforeach()
 nova_test(spurs_vertices integration/TestSpursVertices.cpp)
+add_test(NAME spurs_vertices_direct_start COMMAND spurs_vertices_tests --direct-start)
 add_test(NAME spurs_vertices_interpreter COMMAND spurs_vertices_tests)
 set_tests_properties(spurs_vertices_interpreter PROPERTIES ENVIRONMENT "NOVA_JIT=0")
 add_test(NAME spurs_vertices_no_signal COMMAND spurs_vertices_tests --withhold-signal)

@@ -7,36 +7,51 @@ namespace {
 // NOVA's private representation of the opaque 512-byte attribute object.
 constexpr uint32_t invalid=0x80410702, alignment=0x80410710, null_pointer=0x80410711;
 constexpr uint32_t busy=0x8041070a,state=0x8041070f;
-uint32_t initialize(Ppu& p) {
+// Both public 4 KiB SPURS launch forms create the same registered workers.
+// No guest scratch attribute is created by the direct five-argument ABI.
+uint32_t create_group(Ppu& p,uint64_t addr,uint32_t count,uint32_t priority,
+                      uint32_t ppu_priority,uint32_t exit_when_idle,std::string_view name={}) {
+    if(!count || count>6 || priority>255 || ppu_priority>3071 || exit_when_idle>1) return invalid;
     auto& sys=p.sysutil;
-    auto addr=p.gpr[3],attr=p.gpr[4];
-    if(!sys.spurs) return state;
-    if(!addr || !attr) return null_pointer;
-    if((addr&127) || (attr&7)) return alignment;
+    if(sys.scheduler) {
+        if(sys.scheduler->groups.size()>=16) return busy;
+        for(auto& [other,g]:sys.scheduler->groups)
+            if(addr<other+4096ull && other<addr+4096) return busy;
+    }
+    if(sys.next_spu_id>UINT32_MAX-1-count) return busy;
     auto base=p.translate(addr,4096,MemoryManager::Write);
-    auto src=p.translate(attr,512,MemoryManager::Read);
-    if(base<src+512 && src<base+4096) return invalid;
-    auto count=p.load(attr+8),priority=p.load(attr+12),ppu_priority=p.load(attr+16);
-    auto length=p.load(attr+40);
-    if(!count || count>6 || priority>255 || ppu_priority>3071 || length>15) return invalid;
-    if(!sys.scheduler) sys.scheduler=std::make_shared<SpursScheduler>();
-    auto& scheduler=*sys.scheduler;
-    if(scheduler.groups.size()>=16 || sys.next_spu_id>UINT32_MAX-1-count) return busy;
-    for(auto& [other,g]:scheduler.groups)
-        if(addr<other+4096ull && other<addr+4096) return busy;
     SpursScheduler::Group g;
     g.address=uint32_t(addr);
     g.priority=priority;
     g.ppu_priority=ppu_priority;
-    g.exit_when_idle=p.load(attr+20)!=0;
-    g.name.assign(reinterpret_cast<char*>(p.memory.data()+src+24),length);
-    g.id=++sys.next_spu_id;
+    g.exit_when_idle=exit_when_idle!=0;
+    g.name=name;
     g.workers.resize(count);
-    for(auto& w:g.workers) w.id=++sys.next_spu_id;
-    scheduler.groups.emplace(addr,std::move(g));
+    auto next=sys.next_spu_id;
+    g.id=++next;
+    for(auto& w:g.workers) w.id=++next;
+    if(!sys.scheduler) sys.scheduler=std::make_shared<SpursScheduler>();
+    sys.scheduler->groups.emplace(g.address,std::move(g));
+    sys.next_spu_id=next;
     std::fill_n(p.memory.data()+base,4096,0);
     p.store(addr+0x100,UINT32_MAX);
     return 0;
+}
+uint32_t initialize(Ppu& p,bool with_attribute) {
+    const auto& r=p.gpr;
+    const auto addr=r[3],attr=r[4];
+    if(!p.sysutil.spurs) return state;
+    if(!addr || (with_attribute && !attr)) return null_pointer;
+    if((addr&127) || (with_attribute && (attr&7))) return alignment;
+    if(!with_attribute)
+        return create_group(p,addr,uint32_t(r[4]),uint32_t(r[5]),uint32_t(r[6]),uint8_t(r[7]));
+    auto base=p.translate(addr,4096,MemoryManager::Write);
+    auto src=p.translate(attr,512,MemoryManager::Read);
+    if(base<src+512 && src<base+4096) return invalid;
+    auto length=p.load(attr+40);
+    if(length>15) return invalid;
+    return create_group(p,addr,p.load(attr+8),p.load(attr+12),p.load(attr+16),p.load(attr+20),
+                        {reinterpret_cast<const char*>(p.memory.data()+src+24),length});
 }
 template<unsigned Operation> void service(Ppu& p) {
     auto& scheduler=p.sysutil.scheduler;
@@ -108,7 +123,8 @@ HostCall spurs_function(uint32_t nid) {
     if(auto fn=spurs_queue_function(nid)) return fn;
     if(auto fn=spurs_event_function(nid)) return fn;
     if(auto fn=workload_function(nid)) return fn;
-    if(nid==0xaa6269a8) return [](Ppu& p){p.gpr[3]=initialize(p);};
+    if(nid==0xacfc8dbc) return [](Ppu& p){p.gpr[3]=initialize(p,false);};
+    if(nid==0xaa6269a8) return [](Ppu& p){p.gpr[3]=initialize(p,true);};
     if(nid==0xca4c4600) return service<0>;
     if(nid==0xc56defb5) return service<1>;
     if(nid==0x39c173fb) return service<2>;
