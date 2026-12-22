@@ -31,7 +31,7 @@ _start:
     li 11,3
     sc
     trap
-#if defined(NOVA_TEST_PACED) || defined(NOVA_OPEN_DEMO)
+#if defined(NOVA_TEST_PACED) || defined(NOVA_OPEN_DEMO) || defined(NOVA_TEST_POLLED_FLIP)
 .globl wait_for_vblank_poll
 wait_for_vblank_poll:
     li 3,4000
@@ -68,6 +68,12 @@ entry gcm_display
 entry gcm_control
 entry gcm_flip_handler
 entry gcm_config
+#ifdef NOVA_TEST_POLLED_FLIP
+entry gcm_flip_reset
+entry gcm_flip_status
+entry gcm_flip_submit
+entry gcm_flip_wait
+#endif
 #ifdef NOVA_TEST_PAD_SCENE
 entry pad_init
 entry pad_data
@@ -86,12 +92,22 @@ padstubs: .long pad_init_guest_import,pad_data_guest_import,pad_end_guest_import
 sysids: .long 0x32267a31
 sysstubs: .long sysmodule_load_guest_import
 gcmids: .long 0x15bae46b,0x4ae8d215,0xa53d12ae,0xa547adde,0xa41ef7e8,0xe315a0b2
+#ifdef NOVA_TEST_POLLED_FLIP
+.long 0xb2e761d4,0x72a577ce,0xdc09357e,0x983fb9aa
+#endif
 gcmstubs: .long gcm_init_guest_import,gcm_flip_mode_guest_import,gcm_display_guest_import,gcm_control_guest_import,gcm_flip_handler_guest_import,gcm_config_guest_import
+#ifdef NOVA_TEST_POLLED_FLIP
+.long gcm_flip_reset_guest_import,gcm_flip_status_guest_import,gcm_flip_submit_guest_import,gcm_flip_wait_guest_import
+#endif
 .globl flip_descriptor
 flip_descriptor: .long on_flip,0
 imports:
 .long 0x2c000001,1,0,0,sysname,sysids,sysstubs,0,0,0,0
+#ifdef NOVA_TEST_POLLED_FLIP
+.long 0x2c000001,10,0,0,gcmname,gcmids,gcmstubs,0,0,0,0
+#else
 .long 0x2c000001,6,0,0,gcmname,gcmids,gcmstubs,0,0,0,0
+#endif
 #ifdef NOVA_TEST_PAD_SCENE
 .long 0x2c000001,3,0,0,padname,padids,padstubs,0,0,0,0
 #endif

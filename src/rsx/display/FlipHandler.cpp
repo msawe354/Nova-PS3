@@ -1,4 +1,5 @@
 #include "rsx/RSXContext.hpp"
+#include <span>
 #include "gpu/vulkan/VulkanRenderer.hpp"
 #include "cpu/ppu/PPU.hpp"
 #include <cstdio>
@@ -65,11 +66,13 @@ void consume(Ppu& p,Context& ctx) {
                     " flags="+std::to_string(header&~0x5ffcfffcU));
             if(std::getenv("NOVA_TRACE_FIFO"))
                 std::fprintf(stderr,"IO %08x method=%04x count=%u\n",get,method,count);
-            if(method==0x68) {
+            const bool paired_acquire=method==0x64 && count==2 && stride==4;
+            if(method==0x68 || paired_acquire) {
+                if(paired_acquire) surface_method(p,ctx,0x64,word(p,get+4));
                 auto offset=ctx.registers[0x64/4];
-                if(count!=1 || offset>=4096 || (offset&3))
+                if((!paired_acquire && count!=1) || offset>=4096 || (offset&3))
                     throw std::runtime_error("invalid GCM semaphore acquire");
-                if(p.load(ctx.labels()+offset)!=word(p,get+4)) return;
+                if(p.load(ctx.labels()+offset)!=word(p,paired_acquire?get+8:get+4)) return;
                 get=end;
                 p.store(ctl+4,get);
                 continue;
@@ -124,18 +127,31 @@ void capture(const Context& ctx) {
     if(out.flush()) best=std::max(best,range);
 }
 }
+namespace {
+bool append(Ppu& p,uint64_t descriptor,std::span<const uint32_t> packet) {
+    if(!descriptor || descriptor>UINT32_MAX-16 || (descriptor&3)) return false;
+    auto begin=p.load(descriptor),end=p.load(descriptor+4),current=p.load(descriptor+8);
+    const auto bytes=4*packet.size();
+    if((current&3) || current<begin || uint64_t(current)+bytes>end) return false;
+    p.translate(current,bytes,MemoryManager::Write);
+    p.translate(descriptor+8,4,MemoryManager::Write);
+    for(size_t n=0;n<packet.size();n++) p.store(current+4*n,packet[n]);
+    p.store(descriptor+8,current+uint32_t(bytes));
+    return true;
+}
+}
 uint32_t enqueue_flip(Ppu& p) {
     auto& ctx=p.sysutil.gcm.context;
-    auto descriptor=p.gpr[3],id=p.gpr[4];
-    if(!ctx || !descriptor || descriptor>UINT32_MAX-16 || (descriptor&3) ||
-       id>=ctx->buffers.size() || !ctx->buffers[id].width) return failure;
-    auto begin=p.load(descriptor),end=p.load(descriptor+4),current=p.load(descriptor+8);
-    if((current&3) || current<begin || uint64_t(current)+8>end) return failure;
-    p.translate(current,8,MemoryManager::Write);
-    p.translate(descriptor+8,4,MemoryManager::Write);
-    p.store(current,flip_packet); p.store(current+4,id);
-    p.store(descriptor+8,current+8);
-    return 0;
+    const auto id=p.gpr[4];
+    if(!ctx || id>=ctx->buffers.size() || !ctx->buffers[id].width) return failure;
+    const std::array<uint32_t,2> packet{flip_packet,uint32_t(id)};
+    return append(p,p.gpr[3],packet)?0:failure;
+}
+void enqueue_wait_flip(Ppu& p) {
+    // The GPU (not the calling PPU) waits on display semaphore 1.
+    const std::array<uint32_t,3> packet{0x00080064,16,0};
+    if(!p.sysutil.gcm.context || !append(p,p.gpr[3],packet))
+        throw std::runtime_error("invalid GCM flip-wait context or unsupported FIFO refill");
 }
 // One virtual output. A guest flip can display an unchanged image.
 void service_display(Ppu& p,uint64_t now) {
@@ -176,6 +192,10 @@ void service_display(Ppu& p,uint64_t now) {
             const auto us=duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
             std::fprintf(stderr,"NOVA_FRAME_TICK %lld %d\n",static_cast<long long>(us),int(ctx.draw_since_flip));
         }
+        // Publishing or queuing a flip is not completion. Only a real
+        // display update releases the reserved semaphore and CPU status.
+        for(unsigned n=0;n<16;n+=4) p.store(ctx.labels()+16+n,0);
+        ctx.flip_waiting=false;
         ctx.draw_since_flip=false;
         ctx.front=ctx.pending;
         ctx.pending=UINT32_MAX;

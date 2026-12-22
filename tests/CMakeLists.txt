@@ -36,6 +36,9 @@ if(NOVA_PPC64_COMPILER_TESTS)
         BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/open-demo-start.o" "${CMAKE_CURRENT_BINARY_DIR}/open-demo-scene.o"
         VERBATIM)
     add_custom_target(nova_open_pad_demo DEPENDS "${demo_elf}")
+    add_test(NAME compiled_polled_flip COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPolledFlip.cjs"
+        "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
+    set_tests_properties(compiled_polled_flip PROPERTIES TIMEOUT 60)
     add_test(NAME compiled_launcher_blit COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledLauncherBlit.cjs"
         "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
     set_tests_properties(compiled_launcher_blit PROPERTIES TIMEOUT 60)
@@ -58,6 +61,7 @@ nova_test(cell integration/TestPPUSPUCommunication.cpp)
 nova_test(elf unit/loader/TestELFLoader.cpp)
 nova_test(fifo unit/rsx/TestFIFO.cpp)
 nova_test(rsx_scaled_image unit/rsx/TestScaledImage.cpp)
+nova_test(rsx_flip_polling unit/rsx/TestFlipPolling.cpp)
 nova_test(sfo unit/loader/TestSFOParser.cpp)
 nova_test(game_param_buffers integration/TestGameParamBuffers.cpp)
 nova_test(boot integration/TestGameBoot.cpp)
