@@ -62,6 +62,12 @@ struct Context {
         uint32_t dma{},format{},pitch{},offset{},point{},output{},input{},cursor{};
         uint32_t source_format=4,operation=3;
     } transfer;
+    // Subchannel 6 source and operation. The destination surface is shared
+    // with the subchannel 5 inline image engine through subchannel 3.
+    struct ScaledImage {
+        uint32_t dma{},surface{},conversion{},format{},operation{},clip_point{},clip_size{};
+        uint32_t out_point{},out_size{},step_x{},step_y{},input_size{},input_format{},offset{};
+    } scaled;
     std::optional<uint32_t> fifo_return;
     bool flip_event{},queue_event{};
     uint64_t next_vblank{};

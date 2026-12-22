@@ -1018,3 +1018,25 @@ were checked against the [ps3ida module catalog](https://github.com/kakaroto/ps3
 No SDK, external implementation, guest sample code or sample media is copied.
 The original guest test emits its own PPC64 instructions, uses synthetic AUs
 and checks callback-side output bytes against a separate FFmpeg invocation.
+
+### Local software framebuffer transfers
+
+The open ClassiCube PS3 [window backend](https://github.com/ClassiCube/ClassiCube/blob/b234c4fd/src/ps3/Window_PS3.c)
+presents its software framebuffer through
+[`Gfx_TransferImage`](https://github.com/ClassiCube/ClassiCube/blob/b234c4fd/src/ps3/Graphics_PS3.c).
+The method order, DMA handles, clipping fields and 1024-pixel tiling here are
+based on [PSL1GHT's public `SetTransferImage`](https://github.com/ps3dev/PSL1GHT/blob/f649a08f/ppu/librsx/commands_impl.h).
+Subchannel 6 supports linear local-to-local ARGB8 source copy only:
+matching clip/output rectangles, corner origin, nearest sampling, identity
+scale, nonoverlapping spans. A padded input width never extends the visible
+read. Bound tile regions, overlapping spans, other formats/operations, host
+buffers, scaling and filtering are not implemented by this path.
+
+`compiled_launcher_blit` builds an original PPC64 program, submits two
+subchannel 6 packets per flip and checks full and partial framebuffer copies,
+unequal pitches, preserved destination padding, a source offset, a 1024-pixel
+tile seam and all four stored bytes. Four application runs (JIT/interpreter)
+compare 16,480 captured pixels and report four **non-draw** flips. The
+unit test also checks refresh after PPU writes, reservation invalidation,
+and rejection without partial output. This is a software-blit regression,
+not a capture of the ClassiCube launcher, a 3D render or a frame-rate result.
