@@ -1,4 +1,5 @@
 #include "hle/HLEModule.hpp"
+#include "filesystem/VFSFileTable.hpp"
 #include "hle/storage/cellGameData.hpp"
 #include "rsx/RSXContext.hpp"
 #include "storage/trophies/TrophyDatabase.hpp"
@@ -43,7 +44,8 @@ void unload(Ppu& p) {
     if(id==0x10 && s.gcm.context && s.gcm.context->interrupted) {p.gpr[3]=0x80012004;return;}
     *loaded=false;
     switch(id) {
-    case 0xe: s.files.reset(); break;
+    // Unloading the library closes descriptors, not the mounted volume.
+    case 0xe: if(s.files) s.files->slots={}; break;
     case 0x10: release_gcm(p); break;
     case 0x11: release_audio(p); break;
     case 0x15: s.callbacks={}; s.pending.clear(); s.dialog.reset(); break;

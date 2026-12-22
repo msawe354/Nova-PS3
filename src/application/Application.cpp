@@ -21,6 +21,6 @@ int run(const CommandLineOptions& options, std::ostream& log) {
     const auto action = options.mode == Mode::Check ? BootAction::CheckImports :
                         options.mode == Mode::Inspect ? BootAction::Inspect : BootAction::Execute;
     auto sampler=options.pad_replay.empty()?PadSampler{}:load_pad_replay(options.pad_replay);
-    return boot(path,disc,action,log,std::move(sampler));
+    return boot(path,disc,action,log,std::move(sampler),options.cache);
 }
 }

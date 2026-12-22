@@ -1,0 +1,84 @@
+#include "cpu/ppu/PPU.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string_view>
+
+namespace {
+constexpr uint32_t proc=0x500,imports=0x540,mount=0x600,clear=0x604;
+constexpr uint32_t param=0x620,dir=0x6a0,path=0x6e0,fd=0x750,bytes=0x758,data=0x760;
+constexpr uint32_t fail=0x4e0;
+void write_elf(const std::filesystem::path& file,std::string_view mode) {
+    nova::Ppu image(2048);
+    auto text=[&](unsigned addr,std::string_view value) {
+        std::memcpy(image.memory.data()+addr,value.data(),value.size());
+    };
+    image.store(0,0x7f454c46);image.store(4,0x02020100);
+    image.store(16,0x00020015);image.store(20,1);image.store(28,256);
+    image.store(36,64);image.store(52,0x00400038);image.store(56,0x00020000);
+    image.store(64,1);image.store(68,7);
+    image.store(100,image.memory.size());image.store(108,image.memory.size());
+    image.store(120,0x60000002);image.store(140,proc);image.store(164,32);
+    image.store(proc,32);image.store(proc+4,0x1b434cec);
+    image.store(proc+24,imports);image.store(proc+28,imports+44);
+    image.store(imports,0x2c000001);image.store(imports+4,2);
+    image.store(imports+16,0x580);image.store(imports+20,0x590);image.store(imports+24,0x598);
+    text(0x580,"cellSysutil");
+    image.store(0x590,0x1e7bff94);image.store(0x594,0x744c1544);
+    image.store(0x598,mount);image.store(0x59c,clear);
+    image.store(mount,0x4e800020);image.store(clear,0x4e800020);
+    text(param,mode=="other"?"NOVA-B":"NOVA-A");
+    text(dir,"/dev_hdd1/cache/nested");
+    text(path,"/dev_hdd1/cache/nested/synthetic.txt");
+    if(mode=="write") image.store(data,0x00005445);
+    unsigned pc=256;
+    const auto emit=[&](uint32_t instruction) {image.store(pc,instruction);pc+=4;};
+    const auto li=[&](unsigned r,unsigned value) {emit(0x38000000|(r<<21)|value);};
+    const auto lwz=[&](unsigned r,unsigned addr) {emit(0x80000000|(r<<21)|addr);};
+    const auto syscall=[&](unsigned nr) {li(11,nr);emit(0x44000002);};
+    const auto bl=[&](unsigned dest) {emit(0x48000001|((dest-pc)&0x03fffffc));};
+    const auto require_eq=[&](unsigned reg,unsigned expected) {
+        emit(0x2c000000|(reg<<16)|expected); // cmpwi
+        emit(0x40820000|((fail-pc)&0xfffc)); // bne to exit with failure
+    };
+    if(mode=="before-mount") {
+        li(3,path);li(4,0);li(5,fd);syscall(801);
+        emit(0x6c638001); // xoris r3,r3,0x8001
+        require_eq(3,6); // ENOENT even if a previous launch saved a snapshot
+    }
+    li(3,param);bl(mount);
+    require_eq(3,(mode=="write" || mode=="other")?0:1);
+    if(mode=="write") {
+        li(3,dir);li(4,0700);syscall(811);require_eq(3,0);
+        li(3,path);li(4,0x201);li(5,fd);syscall(801);require_eq(3,0);
+        lwz(3,fd);li(4,data);li(5,4);li(6,bytes);syscall(803);require_eq(3,0);
+        lwz(7,bytes+4);require_eq(7,4);
+        lwz(3,fd);syscall(804);require_eq(3,0);
+    } else if(mode=="clear" || mode=="interrupted") {
+        bl(clear);require_eq(3,0);
+        if(mode=="interrupted") emit(0); // Trap after changing the in-memory cache.
+    } else {
+        li(3,path);li(4,0);li(5,fd);syscall(801);
+        if(mode=="read" || mode=="before-mount") {
+            require_eq(3,0);lwz(3,fd);li(4,data);li(5,4);li(6,bytes);syscall(802);require_eq(3,0);
+            lwz(7,bytes+4);require_eq(7,4);
+            lwz(7,data);require_eq(7,0x5445);
+        } else {
+            // Compare full guest ENOENT without adding fixture constants.
+            emit(0x6c638001); // xoris r3,r3,0x8001
+            require_eq(3,6);
+        }
+    }
+    li(3,42);syscall(3);
+    if(pc>=fail) throw std::runtime_error("fixture overlaps its failure handler");
+    pc=fail;li(3,9);syscall(3);
+    std::ofstream out(file,std::ios::binary);
+    out.write(reinterpret_cast<const char*>(image.memory.data()),image.memory.size());
+    if(!out) throw std::runtime_error("could not write synthetic ELF");
+}
+}
+int main(int argc,char**) try {
+    if(argc!=1) return 2;
+    for(auto mode:{"write","read","clear","other","missing","interrupted","before-mount"}) write_elf(std::string(mode)+".elf",mode);
+    return 0;
+} catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
