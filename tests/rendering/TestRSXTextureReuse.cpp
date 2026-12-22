@@ -104,6 +104,108 @@ struct Scene {
     }
 };
 
+void projective_lookup() {
+    Scene s(8,4,true);
+    constexpr unsigned unit=7,delta=32*unit,always=7u<<18;
+    s.packet({0xc1a00+delta,texture,0x0001a521,0x303,0x41a0c+delta,0x80000000,
+              0x41a10+delta,0xaae4,0x41a14+delta,0x01010000,
+              0x41a18+delta,(s.w<<16)|s.h,0x41840+4*unit,s.row,0x41a0c,0});
+    auto color=[](unsigned x,unsigned y){return 0xff803000u+16*y+x;};
+    for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++) s.cpu_write(x,y,color(x,y));
+    for(unsigned i=0;i<3;i++) { // Z is not the 2D projective divisor. Vary W over the primitive.
+        s.p.store(vertices+32*i+24,std::bit_cast<uint32_t>(0.25f));
+        s.p.store(vertices+32*i+28,std::bit_cast<uint32_t>(i==1?3.f:1.f));
+    }
+    auto inst=[&](unsigned opcode,unsigned swizzle,unsigned kind) {
+        const Quad q{(opcode<<24)|(unit<<17)|(4u<<13)|(15u<<9)|1u,always|(swizzle<<9)|kind,0,0};
+        for(unsigned i=0;i<4;i++) s.p.store(s.c.local+fp+4*i,std::rotl(q[i],16));
+    };
+    for(unsigned opcode:{24u,23u,24u}) {
+        inst(opcode,0xe4,1);s.draw();
+        for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++) {
+            // Q=1+(x+.5)/8. Divide *interpolated* UV, not the vertex attributes.
+            const unsigned sx=opcode==23?x:8*(2*x+1)/(17+2*x);
+            const unsigned sy=opcode==23?y:8*(2*y+1)/(17+2*x);
+            check(s.pixel(x,y)==color(sx,sy),"TEX/TXP did not sample the expected interpolated texel");
+        }
+    }
+    // TXP with an inline constant, xywz: the divisor is the negative source Z.
+    inst(24,0xb4,2);
+    constexpr auto literal=std::bit_cast<Quad>(std::array{-1.375f,-0.75f,-2.f,0.25f});
+    for(unsigned i=0;i<4;i++) s.p.store(s.c.local+fp+16+4*i,std::rotl(literal[i],16));
+    s.draw();
+    for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++)
+        check(s.pixel(x,y)==color(5,1),"TXP ignored source swizzle, literal or divisor sign");
+}
+
+void fragment_window_w() {
+    Scene s(8,4,true);
+    constexpr unsigned mov=(1u<<24)|(15u<<9)|1,always=7u<<18;
+    for(unsigned i=0;i<3;i++) {
+        const float w=i?2.f:1.f;
+        const std::array<float,4> pos={(i==1?3.f:-1.f)*w,(i==2?3.f:-1.f)*w,0.f,w};
+        for(unsigned j=0;j<4;j++) s.p.store(vertices+32*i+4*j,std::bit_cast<unsigned>(pos[j]));
+    }
+    auto source=[&](unsigned swizzle) {
+        const Quad op{mov,always|(swizzle<<9)|1u,0,0}; // MOV R0, WPOS.<swizzle>
+        for(unsigned j=0;j<4;j++) s.p.store(s.c.local+fp+4*j,std::rotl(op[j],16));
+    };
+    source(0xff);s.draw();
+    check(shaders_for_draw(s.p,s.c).fragment.inputs==0,"WPOS must not consume a vertex varying");
+    for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++) {
+        // Screen-space interpolation of 1/clipW: barycentrics B=(2x+1)/32,
+        // C=(2y+1)/16, and 1/W=1-(B+C)/2. No conversion lands on a UNORM tie.
+        const unsigned k=64-(2*x+1)-2*(2*y+1),v=(255*k+32)/64;
+        check(s.pixel(x,y)==v*0x01010101u,"fragment WPOS.w is not interpolated reciprocal clip W");
+    }
+    // RCP R0, WPOS.wwww with a 1/4 result scale. This is *not* 1/W.
+    s.p.store(s.c.local+fp,std::rotl((26u<<24)|(15u<<9)|1u,16));
+    s.p.store(s.c.local+fp+8,std::rotl(6u<<28,16));s.draw();
+    for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++) {
+        const unsigned k=64-(2*x+1)-2*(2*y+1),v=(255*16+k/2)/k;
+        check(s.pixel(x,y)==v*0x01010101u,"fragment RCP(WPOS.w) did not recover scaled clip depth");
+    }
+    source(0xe4); // X/Y origin and pixel-center conventions aren't implemented here.
+    try {(void)shaders_for_draw(s.p,s.c);throw std::runtime_error("accepted unsupported WPOS lanes");}
+    catch(const std::runtime_error& e) {
+        if(std::string_view(e.what())!="unsupported GCM fragment position components") throw;
+    }
+}
+
+void fragment_reciprocal_specials() {
+    Scene s(8,4,true);
+    constexpr unsigned all=15u<<9,always=7u<<18,id=0xe4u<<9;
+    auto classify=[&](unsigned input,bool twice,unsigned expected,bool nan=false,bool equal=true) {
+        unsigned pc=0;
+        auto emit=[&](Quad q) {
+            for(unsigned i=0;i<4;i++) s.p.store(s.c.local+fp+16*pc+4*i,std::rotl(q[i],16));
+            ++pc;
+        };
+        // Only the first component of the swizzled operand (Y here) is read.
+        emit({(26u<<24)|all|2,always|(0xe1u<<9)|2,0,0});
+        emit({0x7fc00000,input,0x41200000,0xbf800000});
+        if(twice) emit({(26u<<24)|all|2,always|id|4,0,0}); // signed zero => signed infinity
+        if(nan) emit({(14u<<24)|all|1,always|id|4,id|4,0}); // SNE R1,R1 observes NaN
+        else {
+            emit({(15u<<24)|all|1,always|id|4,id|2,0}); // SEQ before UNORM
+            emit({expected,expected,expected,expected});
+        }
+        for(unsigned i=0;i<s.w*s.h;i++) s.p.store(s.c.local+4*i,0x12345678);
+        s.draw();
+        for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++)
+            check(s.pixel(x,y)==(equal?0xffffffffu:0u),"fragment RCP classification or replication failed");
+    };
+    classify(0x41000000,false,0x3e000000); // 8 -> 1/8 across every lane
+    classify(0xc1000000,false,0xbe000000);
+    classify(0x41000000,false,0x3f000000,false,false);
+    for(unsigned sign:{0u,0x80000000u}) {
+        classify(sign,false,sign|0x7f800000);
+        classify(sign|0x7f800000,false,0);
+        classify(sign|0x7f800000,true,sign|0x7f800000);
+    }
+    classify(0x7fc01234,false,0,true);
+}
+
 void writes_and_reuse() {
     Scene s(128,72,true);
     s.draw();s.verify_all();s.draw();
@@ -733,11 +835,16 @@ int main(int argc,char** argv) try {
     if(argc==2 && std::string_view(argv[1])=="--bc1-reference") block_texture(true);
     else if(argc==2 && std::string_view(argv[1])=="--bc2-reference") block_alpha(false,true);
     else if(argc==2 && std::string_view(argv[1])=="--bc3-reference") block_alpha(true,true);
+    else if(argc==2 && std::string_view(argv[1])=="--rcp") {fragment_window_w();fragment_reciprocal_specials();}
+    else if(argc==2 && std::string_view(argv[1])=="--wpos") fragment_window_w();
+    else if(argc==2 && std::string_view(argv[1])=="--txp") projective_lookup();
     else if(argc==2 && std::string_view(argv[1])=="--benchmark") {
         Scene warm(1280,720,false);warm.draw();
         for(bool dense:{false,true})
             for(unsigned i=0;i<5;i++) {bench(i&1,dense);bench(!(i&1),dense);}
     } else {
+        fragment_window_w();fragment_reciprocal_specials();
+        projective_lookup();
         writes_and_reuse();
         staging_and_predecessor();
         replace_mapping();

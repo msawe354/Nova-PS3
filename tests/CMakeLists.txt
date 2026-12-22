@@ -228,6 +228,9 @@ if(NOVA_VULKAN_TESTS)
                 "$<TARGET_FILE:sdl_demo_fixture>")
             set_tests_properties(sdl_open_demo PROPERTIES FIXTURES_REQUIRED built_open_demo TIMEOUT 45 SKIP_RETURN_CODE 77)
         endif()
+        add_test(NAME compiled_fragment_depth COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledFragmentDepth.cjs"
+            "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
+        set_tests_properties(compiled_fragment_depth PROPERTIES TIMEOUT 60)
         add_test(NAME compiled_rsx_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
             "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
         add_test(NAME compiled_pad_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"

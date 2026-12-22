@@ -17,6 +17,7 @@ struct Builder {
     Id next=1,ext=next++,void_t=next++,fn=next++,f32=next++,vec=next++,vec2=next++,vec3=next++,main=next++;
     Id image_type{},sampled{},boolean{},boolvec{},u32{};
     std::array<Id,Context::max_draw_textures> samplers{};
+    Id fragcoord{};
     bool fragment;
     static void emit(Words& dst,Id op,const Words& args) {
         dst.push_back((Id(args.size()+1)<<16)|op);
@@ -67,6 +68,15 @@ struct Builder {
         emit(decorations,71,{id,position?11u:30u,position?0u:index});
         return id;
     }
+    Id fragment_coord() {
+        if(!fragcoord) {
+            const Id var=variable(1,vec);
+            interfaces.push_back(var);
+            emit(decorations,71,{var,11,15}); // BuiltIn FragCoord, not a varying location
+            fragcoord=op(61,{var});
+        }
+        return fragcoord;
+    }
     Id input(unsigned i) {
         if(i>=16) throw std::runtime_error("unsupported GCM shader input");
         if(!inputs.contains(i)) inputs[i]=op(61,{io(1,i)});
@@ -77,7 +87,7 @@ struct Builder {
         if(!position) shader.outputs|=1u<<i;
         emit(body,62,{io(3,i,position),data});
     }
-    Id texture(unsigned unit,Id uv) {
+    Id texture(unsigned unit,Id uv,bool projective) {
         if(!fragment || unit>=16) throw std::runtime_error("unsupported GCM texture unit");
         const unsigned n=std::popcount(shader.textures);
         unsigned slot=0;
@@ -96,6 +106,9 @@ struct Builder {
             shader.textures|=1u<<unit;
         }
         Id image=op(61,{samplers[slot]},sampled);
+        // The supported image type is non-array 2D. For TXP, SPIR-V expects
+        // (s,t,q), whereas the guest stores q in W, not in Z.
+        if(projective) return op(91,{image,op(79,{uv,uv,0,1,3},vec3)}); // OpImageSampleProjImplicitLod
         return op(87,{image,op(79,{uv,uv,0,1},vec2)});
     }
     Id merge(Id prior,Id current,unsigned mask) {
