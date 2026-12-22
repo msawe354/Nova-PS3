@@ -21,7 +21,9 @@ void reorder(uint8_t* dst,const uint8_t* src,unsigned bytes) {
         std::memcpy(dst+i,&pixel,4);
     }
 }
-Texture load_texture(Ppu& p,Context& ctx) {
+// Bpp is the guest-memory stride; the Vulkan upload is always RGBA8.
+template<unsigned Bpp>
+Texture load_linear(Ppu& p,Context& ctx) {
     auto r=[&](int m){return ctx.registers[m/4];};
     unsigned format=r(0x1a04),location=format&3,kind=(format>>8)&255;
     unsigned pitch=r(0x1840)&0xfffff,remap=r(0x1a10),address=r(0x1a00);
@@ -30,10 +32,10 @@ Texture load_texture(Ppu& p,Context& ctx) {
     t.s=r(0x1a08)&15;t.t=(r(0x1a08)>>8)&15;
     t.min=(r(0x1a14)>>16)&7;t.mag=(r(0x1a14)>>24)&7;
     if(!(r(0x1a0c)>>31) || (location!=1 && location!=2) || ((format>>4)&15)!=2 ||
-       (kind!=0xa5 && kind!=0xbe) || (remap>>16) || (format&4) || (format>>16)!=1)
+       (remap>>16) || (format&4) || (format>>16)!=1)
         throw std::runtime_error("unsupported GCM texture layout");
-    if(!t.width || !t.height || t.width>4096 || t.height>4096 || pitch<t.width*4 ||
-       ((pitch|address)&3) || address+uint64_t(t.height-1)*pitch+t.width*4>
+    if(!t.width || !t.height || t.width>4096 || t.height>4096 || pitch<t.width*Bpp ||
+       ((pitch|address)&(Bpp-1)) || address+uint64_t(t.height-1)*pitch+t.width*Bpp>
             (location==1?Context::bytes:IoMap::limit))
         throw std::runtime_error("invalid GCM texture bounds");
     unsigned map[4];
@@ -46,8 +48,8 @@ Texture load_texture(Ppu& p,Context& ctx) {
     auto visit=[&](TextureRect region,auto consume) {
         for(unsigned y=region.y;y<region.y+region.height;++y) {
             unsigned x=region.x;
-            unsigned pos=address+y*pitch+4*x;
-            for(unsigned left=region.width*4;left;) {
+            unsigned pos=address+y*pitch+Bpp*x;
+            for(unsigned left=region.width*Bpp;left;) {
                 // Translate current mappings at every use, including aliases
                 // and rows crossing separately backed IO/page boundaries.
                 unsigned bytes=std::min(left,4096-(pos&4095));
@@ -55,13 +57,29 @@ Texture load_texture(Ppu& p,Context& ctx) {
                 if(!ea) throw std::runtime_error("unmapped GCM texture");
                 auto src=p.memory.data()+p.translate(*ea,bytes,MemoryManager::Read);
                 if(!consume(src,x,y,bytes)) return false;
-                left-=bytes;pos+=bytes;x+=bytes/4;
+                left-=bytes;pos+=bytes;x+=bytes/Bpp;
             }
         }
         return true;
     };
     const auto decode=[&](uint8_t* dst,const uint8_t* src,unsigned bytes) {
-        if(remap==0xaae4) reorder<true>(dst,src,bytes);
+        if constexpr(Bpp==2) {
+            const auto unorm=[](unsigned n,unsigned max)->uint8_t {return (n*255+max/2)/max;};
+            for(unsigned i=0;i<bytes;i+=2) {
+                const unsigned word=(unsigned(src[i])<<8)|src[i+1];
+                uint8_t channels[6]={255,0,0,0,0,255}; // A, R, G, B, zero, one
+                if(kind==0xa3) { // A4R4G4B4
+                    for(unsigned c=0;c<4;++c) channels[c]=((word>>(12-4*c))&15)*17;
+                } else {
+                    const bool rgb565=kind==0xa4;
+                    channels[0]=rgb565 || (word&0x8000)?255:0;
+                    channels[1]=unorm((word>>(rgb565?11:10))&31,31);
+                    channels[2]=unorm((word>>5)&(rgb565?63:31),rgb565?63:31);
+                    channels[3]=unorm(word&31,31);
+                }
+                for(unsigned lane:map) *dst++=channels[lane];
+            }
+        } else if(remap==0xaae4) reorder<true>(dst,src,bytes);
         else if(remap==0xa9e4) reorder<true,true>(dst,src,bytes);
         else for(unsigned i=0;i<bytes;i+=4) {
             const uint8_t channels[]={src[i],src[i+1],src[i+2],src[i+3],0,255};
@@ -69,6 +87,7 @@ Texture load_texture(Ppu& p,Context& ctx) {
         }
     };
     const auto offset=[&](unsigned x,unsigned y) {return (y*t.width+x)*4;};
+    const auto source_offset=[&](unsigned x,unsigned y) {return (y*t.width+x)*Bpp;};
     const auto bytes=full.bytes();
     auto& memo=ctx.texture_memo;
     constexpr unsigned max_memo_bytes=16u<<20;
@@ -89,16 +108,16 @@ Texture load_texture(Ppu& p,Context& ctx) {
        memo->format==format && memo->remap==remap) {
         unsigned left=t.width,top=t.height,right=0,bottom=0;
         const auto completed=visit(full,[&](const uint8_t* src,unsigned x,unsigned y,unsigned count) {
-            const auto* old=memo->source.data()+offset(x,y);
+            const auto* old=memo->source.data()+source_offset(x,y);
             if(std::memcmp(old,src,count)==0) return true;
             if(!ctx.texture_partial) return false;
             unsigned first=0,last=count;
-            // This chunk differs; at least one 32-bit texel is different.
-            while(first<last && std::memcmp(old+first,src+first,4)==0) first+=4;
-            while(last>first && std::memcmp(old+last-4,src+last-4,4)==0) last-=4;
+            // This chunk differs; at least one guest texel is different.
+            while(first<last && std::memcmp(old+first,src+first,Bpp)==0) first+=Bpp;
+            while(last>first && std::memcmp(old+last-Bpp,src+last-Bpp,Bpp)==0) last-=Bpp;
             if(first==last) return true;
-            left=std::min(left,x+first/4);
-            right=std::max(right,x+last/4);
+            left=std::min(left,x+first/Bpp);
+            right=std::max(right,x+last/Bpp);
             top=std::min(top,y);
             bottom=y+1;
             // One compact rectangle; widely spread or dense edits use a
@@ -113,9 +132,9 @@ Texture load_texture(Ppu& p,Context& ctx) {
             const TextureRect rect{left,top,right-left,bottom-top};
             const auto previous=memo->decoded->bytes();
             std::vector<uint8_t> rgba(previous.begin(),previous.end());
-            std::vector<uint8_t> changed(rect.bytes());
+            std::vector<uint8_t> changed(rect.texels()*Bpp);
             visit(rect,[&](const uint8_t* src,unsigned x,unsigned y,unsigned count) {
-                const auto compact=((y-rect.y)*rect.width+x-rect.x)*4;
+                const auto compact=((y-rect.y)*rect.width+x-rect.x)*Bpp;
                 std::memcpy(changed.data()+compact,src,count);
                 decode(rgba.data()+offset(x,y),src,count);
                 return true;
@@ -125,19 +144,19 @@ Texture load_texture(Ppu& p,Context& ctx) {
             t.snapshot=next;
             // Publish the memo only after all guest accesses and allocations
             // succeeded. The decoded payload never aliases guest memory.
-            const auto row_bytes=rect.width*4;
+            const auto row_bytes=rect.width*Bpp;
             for(unsigned y=0;y<rect.height;++y)
-                std::memcpy(memo->source.data()+offset(rect.x,rect.y+y),changed.data()+y*row_bytes,row_bytes);
+                std::memcpy(memo->source.data()+source_offset(rect.x,rect.y+y),changed.data()+y*row_bytes,row_bytes);
             memo->decoded=std::move(next);
             ++ctx.texture_work.decoded;
             return t;
         }
     }
-    TextureMemo next{t.width,t.height,format,remap,std::vector<uint8_t>(bytes),{}};
+    TextureMemo next{t.width,t.height,format,remap,std::vector<uint8_t>(full.texels()*Bpp),{}};
     std::vector<uint8_t> decoded(bytes);
     visit(full,[&](const uint8_t* src,unsigned x,unsigned y,unsigned count) {
         auto at=offset(x,y);
-        std::memcpy(next.source.data()+at,src,count);
+        std::memcpy(next.source.data()+source_offset(x,y),src,count);
         decode(decoded.data()+at,src,count);
         return true;
     });
@@ -146,6 +165,13 @@ Texture load_texture(Ppu& p,Context& ctx) {
     memo=std::move(next);
     ++ctx.texture_work.decoded;
     return t;
+}
+Texture load_texture(Ppu& p,Context& ctx) {
+    switch((ctx.registers[0x1a04/4]>>8)&255) {
+    case 0xa2:case 0xa3:case 0xa4:return load_linear<2>(p,ctx);
+    case 0xa5:case 0xbe:return load_linear<4>(p,ctx);
+    default:throw std::runtime_error("unsupported GCM texture layout");
+    }
 }
 }
 

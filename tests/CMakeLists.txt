@@ -11,9 +11,13 @@ if(NOVA_NODE AND NOVA_GIT)
     set_tests_properties(publication_guard PROPERTIES TIMEOUT 60)
     add_test(NAME frame_metrics COMMAND "${NOVA_NODE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestFrameMetrics.cjs")
+    add_test(NAME paired_frame_runs COMMAND "${NOVA_NODE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestPairedFrameRuns.cjs")
 endif()
 nova_test(ppu unit/ppu/TestPPUInteger.cpp)
 nova_test(ppu_xer differential/PPUXerAddition.cpp)
+nova_test(ppu_rotate differential/PPURotateMask.cpp)
+nova_test(ppu_jit_constants differential/PPUJITConstants.cpp)
 nova_test(vmx unit/ppu/TestPPUVector.cpp)
 nova_test(cell integration/TestPPUSPUCommunication.cpp)
 nova_test(elf unit/loader/TestELFLoader.cpp)
@@ -155,5 +159,20 @@ if(WIN32)
             "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestEncryptedSelf.ps1"
             "$<TARGET_FILE:nova>" "${CMAKE_BINARY_DIR}/nova-demo.self")
         set_tests_properties(encrypted_self PROPERTIES FIXTURES_REQUIRED plain_self)
+    endif()
+endif()
+
+if(NOVA_MPEG2_DECODE)
+    add_executable(mpeg2_decoder_state_tests integration/TestMpeg2DecoderState.cpp)
+    target_link_libraries(mpeg2_decoder_state_tests PRIVATE nova_mpeg2_decode)
+    add_test(NAME mpeg2_decoder_state COMMAND mpeg2_decoder_state_tests)
+    if(NOVA_FFMPEG_TESTS)
+        add_executable(vdec_guest_memory_tests integration/TestVdecGuestMemory.cpp)
+        target_link_libraries(vdec_guest_memory_tests PRIVATE nova_mpeg2_decode nova_core)
+        add_test(NAME mpeg2_native_reference COMMAND "${CMAKE_COMMAND}"
+            "-DFFMPEG=${NOVA_FFMPEG}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
+            "-DGUEST=$<TARGET_FILE:vdec_guest_memory_tests>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestNativeMpeg2.cmake")
+        set_tests_properties(mpeg2_native_reference PROPERTIES TIMEOUT 30)
     endif()
 endif()
