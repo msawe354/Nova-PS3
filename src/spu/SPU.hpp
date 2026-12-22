@@ -90,6 +90,10 @@ struct Spu {
             uint64_t(ea)+size>0x100000000ull ||
             local>ls.size() || size>ls.size()-local)
             throw std::out_of_range("invalid MFC transfer");
+        if(ea>=0xf0000000u) {
+            transfer_peer(cmd,cpu,ea,local,size);
+            return;
+        }
         // LV2 mapper objects start on 64 KiB or 1 MiB boundaries. A
         // single MFC command may span two unrelated backing allocations.
         // Validate both before touching LS, RAM or any reservation.
@@ -142,5 +146,7 @@ struct Spu {
 
     void step(Ppu* cpu=nullptr);
     bool channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data);
+private:
+    void transfer_peer(Dma cmd,Ppu& cpu,U32 ea,U32 local,U32 size);
 };
 }

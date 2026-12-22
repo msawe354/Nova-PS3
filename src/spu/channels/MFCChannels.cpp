@@ -56,11 +56,7 @@ void start_dma(Spu& spu,Ppu& p,const Spu::Mfc::Descriptor& d) {
         const auto offset=d.ea&0xfffff;
         if(d.ea<0xf0000000u || (offset!=0x5400c && offset!=0x5c00c))
             throw std::runtime_error("unsupported MFC signal target");
-        const auto index=(d.ea-0xf0000000u)>>20;
-        auto& scheduler=p.sysutil.scheduler;
-        auto* peer=scheduler?scheduler->peer(spu,index):nullptr;
-        if(!peer) throw std::runtime_error("unmapped MFC signal peer");
-        peer->spu.notify_signal(offset==0x5c00c,spu.word(d.local));
+        spu.transfer(Spu::Dma::Put,p,d.ea,d.local,4);
         return;
     }
     if(d.cmd==0xb8) { // PUTQLLUC: 128 bytes, tag completion, no atomic-status response
@@ -90,6 +86,25 @@ void resume_ordered(Spu& spu,Ppu& p,unsigned tag) {
         if(spu.mfc.lists[tag]) break; // a new distinct stall requires its own ACK
     }
 }
+}
+// Caller has already checked the source LS extent, transfer alignment and size.
+void Spu::transfer_peer(Dma cmd,Ppu& cpu,U32 ea,U32 local,U32 size) {
+    auto& scheduler=cpu.sysutil.scheduler;
+    const auto index=(ea-0xf0000000u)>>20, offset=ea&0xfffffu;
+    auto* worker=scheduler?scheduler->peer(*this,index):nullptr;
+    if(!worker) throw std::out_of_range("unmapped MFC peer");
+    auto& target=worker->spu;
+    if(offset<target.ls.size() && size<=target.ls.size()-offset) {
+        auto* local_bytes=ls.data()+local;
+        auto* peer_bytes=target.ls.data()+offset;
+        // The indexed worker may be the caller; avoid overlapping-copy UB.
+        if(cmd==Dma::Get) std::memmove(local_bytes,peer_bytes,size);
+        else std::memmove(peer_bytes,local_bytes,size);
+    } else if(cmd==Dma::Put && size==4 && (offset==0x5400c || offset==0x5c00c)) {
+        target.notify_signal(offset==0x5c00c,word(local));
+    } else {
+        throw std::out_of_range("invalid MFC peer LS or problem-state range");
+    }
 }
 bool Spu::channel_op(Ppu* cpu,U32 code,U32 channel,Quad& data) {
     // Sample invalidated tickets before reads, explicit ACK, or reacquisition.
