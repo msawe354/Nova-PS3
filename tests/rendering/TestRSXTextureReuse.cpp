@@ -104,6 +104,40 @@ struct Scene {
     }
 };
 
+void projective_lookup() {
+    Scene s(8,4,true);
+    constexpr unsigned unit=7,delta=32*unit,always=7u<<18;
+    s.packet({0xc1a00+delta,texture,0x0001a521,0x303,0x41a0c+delta,0x80000000,
+              0x41a10+delta,0xaae4,0x41a14+delta,0x01010000,
+              0x41a18+delta,(s.w<<16)|s.h,0x41840+4*unit,s.row,0x41a0c,0});
+    auto color=[](unsigned x,unsigned y){return 0xff803000u+16*y+x;};
+    for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++) s.cpu_write(x,y,color(x,y));
+    for(unsigned i=0;i<3;i++) { // Z is not the 2D projective divisor. Vary W over the primitive.
+        s.p.store(vertices+32*i+24,std::bit_cast<uint32_t>(0.25f));
+        s.p.store(vertices+32*i+28,std::bit_cast<uint32_t>(i==1?3.f:1.f));
+    }
+    auto inst=[&](unsigned opcode,unsigned swizzle,unsigned kind) {
+        const Quad q{(opcode<<24)|(unit<<17)|(4u<<13)|(15u<<9)|1u,always|(swizzle<<9)|kind,0,0};
+        for(unsigned i=0;i<4;i++) s.p.store(s.c.local+fp+4*i,std::rotl(q[i],16));
+    };
+    for(unsigned opcode:{24u,23u,24u}) {
+        inst(opcode,0xe4,1);s.draw();
+        for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++) {
+            // Q=1+(x+.5)/8. Divide *interpolated* UV, not the vertex attributes.
+            const unsigned sx=opcode==23?x:8*(2*x+1)/(17+2*x);
+            const unsigned sy=opcode==23?y:8*(2*y+1)/(17+2*x);
+            check(s.pixel(x,y)==color(sx,sy),"TEX/TXP did not sample the expected interpolated texel");
+        }
+    }
+    // TXP with an inline constant, xywz: the divisor is the negative source Z.
+    inst(24,0xb4,2);
+    constexpr auto literal=std::bit_cast<Quad>(std::array{-1.375f,-0.75f,-2.f,0.25f});
+    for(unsigned i=0;i<4;i++) s.p.store(s.c.local+fp+16+4*i,std::rotl(literal[i],16));
+    s.draw();
+    for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++)
+        check(s.pixel(x,y)==color(5,1),"TXP ignored source swizzle, literal or divisor sign");
+}
+
 void writes_and_reuse() {
     Scene s(128,72,true);
     s.draw();s.verify_all();s.draw();
@@ -570,11 +604,13 @@ int main(int argc,char** argv) try {
     if(argc==2 && std::string_view(argv[1])=="--bc1-reference") block_texture(true);
     else if(argc==2 && std::string_view(argv[1])=="--bc2-reference") block_alpha(false,true);
     else if(argc==2 && std::string_view(argv[1])=="--bc3-reference") block_alpha(true,true);
+    else if(argc==2 && std::string_view(argv[1])=="--txp") projective_lookup();
     else if(argc==2 && std::string_view(argv[1])=="--benchmark") {
         Scene warm(1280,720,false);warm.draw();
         for(bool dense:{false,true})
             for(unsigned i=0;i<5;i++) {bench(i&1,dense);bench(!(i&1),dense);}
     } else {
+        projective_lookup();
         writes_and_reuse();
         staging_and_predecessor();
         replace_mapping();
