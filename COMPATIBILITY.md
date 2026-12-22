@@ -3,7 +3,7 @@
 | Объект | Источник | Уровень / ограничение |
 |---|---|---|
 | God of War III, BCES00510, версия 01.00 | [База](database/compatibility/games.json) и [сообщение в README](README.md) | В базе early_ppu_startup, gameplay_fps = null. Исторически наблюдался экран копирайта. В этом аудите игра не запускалась. |
-| ClassiCube, CUBE00200, 01.40 | [Протокол запуска](docs/compatibility/ClassiCube.md) | Boot на 58833d7: после sysSpinlockInitialize игра доходит до чтения локальных данных потока; оба режима PPU останавливаются в __getreent (PC 0xf8800). Кадр, меню и FPS не подтверждены. |
+| ClassiCube, CUBE00200, 01.40 | [Протокол запуска](docs/compatibility/ClassiCube.md) | Boot на 4ca7c1f: пройдены инициализация TLS и системный вызов 337. Игра останавливается в Platform_Init при загрузке модуля сети (PC 0x1116d0). Кадр, меню и FPS не подтверждены. |
 | Открытый тест экранного диалога | [TestOpenMenu](tests/rendering/TestOpenMenu.cjs) | Синтетический PPC64-ELF реагирует на Cross; отдельные отрицательные сценарии. Не доказательство меню игры. |
 | Открытая сцена 128×72 | [TestRSXGuestPacing](tests/rendering/TestRSXGuestPacing.cjs) | Рисование раз в два VSYNC flip. Не замена сцене игры. |
 

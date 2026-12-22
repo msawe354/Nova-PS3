@@ -18,17 +18,19 @@
     "test_run": {
       "source": "game",
       "date_utc": "2026-12-22",
-      "emulator_commit": "58833d7",
-      "observation": "Both PPU modes passed spinlock initialization and reached .__getreent; no game frame was observed.",
+      "emulator_commit": "4ca7c1f",
+      "observation": "Both PPU modes passed TLS startup and LV2 search-and-map, entering Platform_Init and requesting SYSMODULE_NET; no game frame was observed.",
       "hardware": {
         "os": "Debian 13 x86-64",
         "cpu": "AMD EPYC 9V45",
         "gpu": "Not reached by the game",
         "driver": "Not used by the game"
       },
-      "last_error": "PPU read fault in .__getreent at PC 0xf8800, EA 0xffffffffffff9000; guest TLS register r13 was zero.",
+      "last_error": "cellSysmoduleLoadModule (NID 0x32267a31) at PC 0x1116d0: unimplemented system module 0 (NET).",
       "issues": {
-        "missing_functions": null,
+        "missing_functions": [
+          "Initialization of SYSMODULE_NET, requested by the game"
+        ],
         "graphics": null,
         "audio": null,
         "input": null
