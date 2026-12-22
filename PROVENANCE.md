@@ -536,3 +536,18 @@ Host instance IDs, not compacting device indices, distinguish hotplug and port
 replacement. The CTest creates its own virtual devices and drives an original
 PPU import; it skips if a pre-existing physical/virtual controller is present.
 No input recordings, device names, USB identifiers or hardware claims are used.
+
+### Open disc startup: typed game parameters
+
+The PSL1GHT [game parameter declarations](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/include/sysutil/game.h)
+and [export list](https://github.com/ps3dev/PSL1GHT/blob/939fba25e8a3/ppu/sprx/libsysgame/exports.h)
+identify the guest parameter types, IDs and NIDs. The public [SFO format](https://www.psdevwiki.com/ps3/PARAM.SFO#Internal_Structure)
+distinguishes little-endian 32-bit integers and terminated strings. An original
+freestanding PPC64 guest uses real module imports to load the game library,
+check the open disc, obtain its USRDIR, and read three integers and three
+distinct version strings. It is externally compiled and run through the normal
+`nova --check` and `nova --boot` CLI on generated SFOs and a **plain ELF**.
+Different manifests change the same guest's result. Missing and reserved
+integer fields are not returned as zero. Exact guest error values for missing
+fields have not been verified on a console. No commercial disc launch, FPS,
+other emulator, game binary, or firmware is part of this test.

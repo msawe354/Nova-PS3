@@ -43,14 +43,39 @@ void permit(Ppu& p) {
     p.sysutil.content_pending=false;
     r[3]=0;
 }
+// Write only ordinary translated guest memory (including mapper-backed buffers).
+// A rejected request must neither enter MMIO nor leave a partially written field.
+bool output(Ppu& p,uint64_t address,const void* bytes,size_t count) {
+    if(!address || address>=0xe0000000) return false;
+    try {
+        const auto physical=p.translate(address,count,MemoryManager::Write);
+        std::memcpy(p.memory.data()+physical,bytes,count);
+        return true;
+    } catch(const std::out_of_range&) {return false;}
+}
+void param_int(Ppu& p) {
+    auto& r=p.gpr;
+    const auto& m=p.sysutil.metadata;
+    const auto id=uint32_t(r[3]);
+    const auto* field=id==102?&m.parental_level:id==103?&m.resolution:id==104?&m.sound_format:nullptr;
+    if(!field || !*field) {r[3]=invalid;return;}
+    auto value=**field;
+    if constexpr(std::endian::native==std::endian::little) value=std::byteswap(value);
+    r[3]=output(p,r[4],&value,sizeof(value))?0:invalid;
+}
 void param(Ppu& p) {
     auto& r=p.gpr;
     const auto& m=p.sysutil.metadata;
-    auto value=r[3]==0?&m.title:r[3]==100?&m.id:r[3]==106?&m.version:nullptr;
-    if(!value || !r[4] || value->size()>=r[5]) {r[3]=invalid;return;}
-    p.pages.require(r[4],value->size()+1,MemoryManager::Write);
-    std::memcpy(p.memory.data()+r[4],value->c_str(),value->size()+1);
-    r[3]=0;
+    const auto id=uint32_t(r[3]);
+    const std::string* value=nullptr;
+    switch(id) {
+    case 0: value=&m.title;break;
+    case 100: value=&m.id;break;
+    case 101: if(m.content_version) value=&*m.content_version;break;
+    case 105: if(m.system_version) value=&*m.system_version;break;
+    case 106: value=&m.version;break;
+    }
+    r[3]=value && value->size()<uint32_t(r[5]) && output(p,r[4],value->c_str(),value->size()+1)?0:invalid;
 }
 }
 HostCall game_function(uint32_t nid) {
@@ -62,6 +87,7 @@ HostCall game_function(uint32_t nid) {
     case 0x42a2e133: return create_game_data;
     case 0x70acec67: return permit;
     case 0x3a5d726a: return param;
+    case 0xb7a45caf: return param_int;
     default: return nullptr;
     }
 }
