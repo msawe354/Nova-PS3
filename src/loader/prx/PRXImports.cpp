@@ -1,7 +1,8 @@
 #include "lle/HybridModuleManager.hpp"
 namespace nova {
 // Static, already relocated guest addresses. Function entries only.
-void HybridModuleManager::read_parameters(const Ppu& cpu,uint32_t param) {
+void HybridModuleManager::read_parameters(const Ppu& cpu,uint32_t param,
+                                           const std::map<uint32_t,unsigned>& inferred_counts) {
     uint64_t base=param;
     cpu.pages.require(base,32,MemoryManager::Read);
     if(cpu.load(base)<32 || cpu.load(base+4)!=0x1b434cec)
@@ -16,6 +17,10 @@ void HybridModuleManager::read_parameters(const Ppu& cpu,uint32_t param) {
             if(len<28 || len%4 || len>end-pos || !remaining--)
                 throw std::runtime_error("bad PRX record size");
             unsigned count=cpu.load(pos+4)&0xffff;
+            if(importing) {
+                auto recovered=inferred_counts.find(uint32_t(pos));
+                if(recovered!=inferred_counts.end()) count=recovered->second;
+            }
             if(count>remaining || (cpu.load(pos+8)!=0))
                 throw std::runtime_error("unsupported PRX variable imports or excessive functions");
             remaining-=count;

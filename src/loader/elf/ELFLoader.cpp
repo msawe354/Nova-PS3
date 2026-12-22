@@ -1,4 +1,5 @@
 #include "loader/elf/ELFLoader.hpp"
+#include "loader/elf/PSL1GHTImports.hpp"
 
 namespace nova {
 Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) {
@@ -141,7 +142,8 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
             if(field(h,4)!=0x60000002) continue;
             U addr=field(h+16,8);
             if(addr>UINT32_MAX || field(h+40,8)<32) throw std::runtime_error("PRX parameter range");
-            staged.read_parameters(cpu,addr);
+            if(psl1ght) staged.read_parameters(cpu,addr,psl1ght_import_counts(image,cpu,uint32_t(addr)));
+            else staged.read_parameters(cpu,addr);
         }
         *modules=std::move(staged);
     }

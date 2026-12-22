@@ -40,3 +40,28 @@ Neither binary is included here.
 
 Release regression: 82/82 CTest passed on Linux x86-64, including the sparse
 startup tests, Mesa lavapipe Vulkan tests and FFmpeg reference tests.
+
+## Raw import records
+
+In the SDK's plain link output a .lib.stub record can describe a library with
+a zero count and nonempty NID and function-slot arrays. For the documented
+44-byte function-only layout, the next library's NID start (or section end)
+bounds the run; its independent slot run must contain exactly as many words.
+The two arrays need not order libraries alike. The loader validates the named
+ELF section ranges against the actual file-backed PT_LOAD ranges and rights,
+requires valid aligned targets in .sceStub.text, and stages host bindings
+without modifying any guest code, data or source file. It refuses to infer
+counts when section evidence is absent, contradictory or malformed. References:
+PSL1GHT [exports.S](https://github.com/ps3dev/PSL1GHT/blob/57d5fc4/ppu/sprx/common/exports.S)
+and [linker.c](https://github.com/ps3dev/PSL1GHT/blob/57d5fc4/tools/sprxlinker/linker.c).
+
+For the same unmodified ClassiCube ELF, static checking now finds six
+libraries, 398 imports: 91 existing HLE bindings, 307 missing, zero invalid
+addresses. These are static counts, **not** 307 functions proven necessary to
+reach the menu. Both JIT and interpreter reach the same first missing call:
+sysPrxForUser / sysSpinlockInitialize, NID 0x8c2bb498, PC 0x10f750.
+No game frame was observed. The regression fixture independently runs a real
+existing HLE string operation through an inferred import and rejects malformed
+ranges, record counts and targets. Windows has not been tested for this change.
+
+Release regression: 83/83 CTest passed on Linux x86-64 with Mesa lavapipe and FFmpeg.
