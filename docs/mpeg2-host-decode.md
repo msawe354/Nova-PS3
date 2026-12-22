@@ -217,3 +217,25 @@ original elementary streams, exercise extended aspect ratios and color fields,
 preserve ABI padding, and reject a too-small or unwritable result buffer before
 any field changes. `cellPamfReaderGetEsFilterId` (0x71df326a) returns the filter
 for that same selection, without requiring a separate type/channel call.
+
+## Guest-loaded native decoder provider
+
+With `NOVA_MPEG2_DECODE=ON`, a guest loading sysmodule 0x24 (MPEG-2) or 0x25
+(AVC) gets a provider for the corresponding installed libavcodec decoder. It
+does not claim a loaded decoder if that codec is missing. With the option off,
+the original platform path is unchanged; FFmpeg is not required for the
+default build. The native adapter now owns the real decoder's sequence,
+separate per-session picture and notification queues, and validated guest AU
+and picture transfers. Four waiting pictures apply backpressure before another
+AU is accepted. Draining produces delayed reordered pictures exactly once.
+Output storage and pending notifications have separate hard bounds. A failed
+guest picture destination does not discard the queue head.
+
+The reference tests load each module using an original imported guest ELF.
+The harness opens its native session, feeds guest AU descriptors, deliberately
+overwrites submitted input, retries under pressure and compares every guest
+output byte against the original clips. One session cannot consume another's
+notifications. These notifications are **not yet delivered as guest callbacks**;
+only sysmodule loading in this test is invoked through guest imports. The
+adapter does not by itself implement `cellVdecOpen`, `cellVdecDecodeAu`, or
+full movie playback.

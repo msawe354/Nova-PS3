@@ -16,6 +16,7 @@ struct SaveSession;
 struct Dialog;
 struct TrophyDatabase;
 struct AudioSink;
+struct HostVideoModule;
 struct AudioContext {
     std::shared_ptr<AudioSink> sink;
     uint32_t downmix{};
@@ -43,7 +44,7 @@ struct SysutilContext {
     bool avconf{};
     bool pamf{}; // Explicit load state of the implemented PAMF metadata subset.
     float gamma=1.f;
-    std::array<std::shared_ptr<void>,2> video;
+    std::array<std::shared_ptr<HostVideoModule>,2> video;
     bool game{},content_pending{};
     SFOMetadata metadata;
     struct TrophyService {

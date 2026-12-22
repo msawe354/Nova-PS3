@@ -1,4 +1,8 @@
 #include <memory>
+#include "hle/media/HostVideoModule.hpp"
+#ifdef NOVA_NATIVE_VDEC
+#include "hle/media/NativeVdecSession.hpp"
+#endif
 #include <stdexcept>
 #ifdef _WIN32
 #include <windows.h>
@@ -9,7 +13,7 @@
 namespace nova {
 #ifdef _WIN32
 namespace {
-struct Decoder {
+struct Decoder:HostVideoModule {
     IMFTransform* transform{};
     bool com{},mf{};
     ~Decoder() {
@@ -20,8 +24,11 @@ struct Decoder {
 };
 }
 #endif
-std::shared_ptr<void> create_decoder(unsigned index) {
-#ifdef _WIN32
+std::shared_ptr<HostVideoModule> create_decoder(unsigned index) {
+#ifdef NOVA_NATIVE_VDEC
+    if(index>1)throw std::invalid_argument("unknown native video codec");
+    return std::make_shared<media::NativeVideoModule>(index?media::VideoCodec::AvcAnnexB:media::VideoCodec::Mpeg2);
+#elif defined(_WIN32)
     auto decoder=std::make_shared<Decoder>();
     auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     decoder->com=SUCCEEDED(hr);

@@ -14,7 +14,7 @@ HostCall np_function(uint32_t nid);
 HostCall trophy_function(uint32_t nid);
 HostCall game_function(uint32_t nid);
 HostCall video_function(uint32_t nid);
-std::shared_ptr<void> create_decoder(unsigned index);
+std::shared_ptr<HostVideoModule> create_decoder(unsigned index);
 void release_audio(Ppu& p);
 void release_gcm(Ppu& p);
 namespace {

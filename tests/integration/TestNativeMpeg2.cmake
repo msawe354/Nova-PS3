@@ -51,3 +51,4 @@ endforeach()
 execute_process(COMMAND "${GUEST}" "${ps}" "${dir}/oracle.yuv" "${dir}/display-order.txt"
     "${dir}/bt601.argb" "${dir}/bt709.argb"
     COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${SESSION}" mpeg "${dir}/moving.ps" "${dir}/oracle.yuv" COMMAND_ERROR_IS_FATAL ANY)

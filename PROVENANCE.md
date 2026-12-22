@@ -569,3 +569,9 @@ CellPamfM2vInfo and CellPamfLpcmInfo fields and enums in the module references
 above. Profile, level and visible dimensions were independently checked by
 FFprobe of each original generated elementary stream. No codec library source
 or third-party ABI implementation is included.
+
+Native video module IDs and guest AU/notification terminology are checked
+against the open [PSL1GHT sysmodule header](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/ppu/include/sysmodule/sysmodule.h)
+and [video decoder example](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/samples/video/vdectest/source/main.c).
+The bounded host-side sequence, original module-load ELF and generated-media
+regressions do not import source or media from the example.
