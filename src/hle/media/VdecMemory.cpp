@@ -44,6 +44,9 @@ VdecGuestAu read_vdec_au(const Ppu& p, uint64_t address) {
     return result;
 }
 void write_vdec_picture(Ppu& p, uint64_t format, uint64_t buffer, const Yuv420Picture& pic) {
+    // Only advertise the DMA-aligned picture buffers exercised by the open
+    // PSL1GHT hardware sample. This adapter does not invent a guest error code.
+    if(!buffer || buffer % 128) throw std::invalid_argument("vdec output requires 128-byte alignment");
     const auto raw = descriptor<12>(p, format, 4);
     const auto type = word(raw.data()), matrix = word(raw.data() + 4);
     if((type != 0 && type != 1 && type != 3) || matrix > 1)

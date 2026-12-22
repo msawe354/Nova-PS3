@@ -43,7 +43,7 @@ int main(int argc, char** argv) try {
     });
     Mpeg2AccessUnits units(demux, 0xe0);
     constexpr uint32_t seg = 65536, base = 0x30000000, au = 4*seg, format = au+64;
-    constexpr uint32_t input = base+seg-16, output = base+3*seg-32;
+    constexpr uint32_t input = base+seg-16, output = base+3*seg-128;
     Ppu p=vdec_test::load_guest();
     // Four consecutive virtual slices with deliberately unordered host backing.
     const std::array<uint32_t,4> backing{2*seg,0,3*seg,seg};
@@ -68,12 +68,16 @@ int main(int argc, char** argv) try {
         // Failed preflight of a later mapping may neither alter the first
         // segment nor invalidate a CPU reservation on that segment.
         p.memory[phys(output-1)]=0xa1; p.memory[phys(output+uint32_t(n))]=0xa2;
-        std::fill_n(p.memory.data()+phys(output),32,0x5a);
+        std::fill_n(p.memory.data()+phys(output),128,0x5a);
         auto ticket=p.reservations.reserve(phys(output),p.memory);
+        rejects<std::invalid_argument>([&]{ write_vdec_picture(p,format,output+4,picture); });
+        require(ticket->valid && std::all_of(p.memory.begin()+phys(output),
+            p.memory.begin()+phys(output)+128, [](auto b){return b==0x5a;}),
+            "unaligned output altered memory");
         p.vm.objects.at(4).read_only=true;
         rejects<std::out_of_range>([&]{ write_vdec_picture(p,format,output,picture); });
         require(ticket->valid && std::all_of(p.memory.begin()+phys(output),
-            p.memory.begin()+phys(output)+32, [](auto b){return b==0x5a;}), "partial output");
+            p.memory.begin()+phys(output)+128, [](auto b){return b==0x5a;}), "partial output");
         p.vm.objects.at(4).read_only=false;
         p.store(format, 2);
         rejects<std::invalid_argument>([&]{ write_vdec_picture(p,format,output,picture); });

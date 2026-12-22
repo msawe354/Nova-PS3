@@ -1,4 +1,5 @@
 #include "gpu/vulkan/VulkanRenderer.hpp"
+#include "rsx/geometry/QuadElements.hpp"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -208,7 +209,7 @@ vk::StencilOp stencil_op(uint32_t value) {
 }
 vk::PrimitiveTopology topology(unsigned v) {
     switch(v) {
-    case 5:return vk::PrimitiveTopology::eTriangleList;
+    case 5:case 8:case 9:return vk::PrimitiveTopology::eTriangleList;
     case 6:return vk::PrimitiveTopology::eTriangleStrip;
     case 7:return vk::PrimitiveTopology::eTriangleFan;
     default:throw std::runtime_error("unsupported GCM primitive");
@@ -232,7 +233,7 @@ struct DrawResources {
     void reserve(Device& d,size_t bytes) {
         if(capacity>=bytes) return;
         using B=vk::BufferUsageFlagBits;
-        vr::Buffer next(d.device,vk::BufferCreateInfo({},bytes,B::eTransferSrc|B::eTransferDst|B::eVertexBuffer));
+        vr::Buffer next(d.device,vk::BufferCreateInfo({},bytes,B::eTransferSrc|B::eTransferDst|B::eVertexBuffer|B::eIndexBuffer));
         auto allocation=d.allocate(next.getMemoryRequirements(),
             vk::MemoryPropertyFlagBits::eHostVisible|vk::MemoryPropertyFlagBits::eHostCoherent);
         next.bindMemory(*allocation,0);
@@ -306,7 +307,10 @@ size_t draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex
         resources.uploaded==tex.delta->previous && tex.delta->rect.inside(tex.width,tex.height);
     const auto rect=patch?tex.delta->rect:TextureRect{0,0,tex.width,tex.height};
     const size_t upload_bytes=upload?rect.bytes():0;
-    const size_t texPos=vertices.size_bytes(),colorPos=texPos+upload_bytes;
+    const QuadElements quads(frame.mode,static_cast<unsigned>(vertices.size()));
+    const size_t indexPos=vertices.size_bytes();
+    // Quad groups contribute twelve bytes each; transfer offsets remain 4-byte aligned.
+    const size_t texPos=indexPos+quads.count()*sizeof(uint16_t),colorPos=texPos+upload_bytes;
     const size_t depthPos=colorPos+clipBytes,stencilPos=depthPos+frame.depth.size()*sizeof(uint32_t);
     const size_t size=stencilPos+(stencil?frame.stencil_values.size():0);
     resources.reserve(d,size);
@@ -314,6 +318,7 @@ size_t draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex
     auto& memory=resources.memory;
     auto data=static_cast<uint8_t*>(memory.mapMemory(0,size));
     std::memcpy(data,vertices.data(),vertices.size_bytes());
+    quads.write(data+indexPos);
     if(patch) {
         const auto row_bytes=4*rect.width;
         for(unsigned y=0;y<rect.height;++y)
@@ -446,7 +451,11 @@ size_t draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex
     cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,*pipeline);
     vk::DeviceSize start=0;
     cmd.bindVertexBuffers(0,*buffer,start);
-    cmd.draw(uint32_t(vertices.size()),1,0,0);
+    if(!quads.enabled) cmd.draw(uint32_t(vertices.size()),1,0,0);
+    else if(quads.count()) {
+        cmd.bindIndexBuffer(*buffer,indexPos,vk::IndexType::eUint16);
+        cmd.drawIndexed(quads.count(),1,0,0,0);
+    }
     cmd.endRenderPass();
     target.barrier(cmd,Layout::eColorAttachmentOptimal,Layout::eTransferSrcOptimal,Stage::eColorAttachmentOutput,
         Stage::eTransfer,Access::eColorAttachmentWrite,Access::eTransferRead);

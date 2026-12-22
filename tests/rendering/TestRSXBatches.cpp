@@ -1,5 +1,6 @@
 #include "cpu/ppu/PPU.hpp"
 #include "rsx/RSXContext.hpp"
+#include "rsx/geometry/QuadElements.hpp"
 #include <iostream>
 
 using namespace nova;
@@ -32,6 +33,15 @@ struct Scene {
         check(p.load(c->control()+4)==write,"FIFO not consumed");
     }
     void index_tests() {
+        for(auto mode:{8u,9u}) {
+            QuadElements hi(mode,65536);
+            check(hi.count()==(mode==8?98304u:196602u),"quad limit truncated output count");
+            std::vector<uint16_t> elements(hi.count()+2,0x55aa);
+            hi.write(reinterpret_cast<uint8_t*>(elements.data()+1));
+            check(elements.front()==0x55aa && elements.back()==0x55aa &&
+                  elements[hi.count()-(mode==9)]==65535,"quad limit wrapped or wrote out of range");
+            reject([&]{QuadElements invalid(mode,65537);},"invalid GCM vertex count");
+        }
         auto& a=c->vertex_indices;
         packet({0x41808,5,0x41814,0xff000003,0x41814,0x01000103});
         check(a.size()==258 && a.front()==3 && a[255]==258 && a.back()==260,"batch lengths");
@@ -205,6 +215,37 @@ struct Scene {
                 check(p.load(Context::local+4*i)==background,"unsupported blend wrote guest color");
         }
     }
+    void quad_draws() {
+        geometry();
+        // Add 64 red per covered pixel, so even a one-pixel overlap shows up.
+        p.store(Context::local+fp+16,std::rotl(std::bit_cast<unsigned>(0.25f),16));
+        packet({0x40310,1,0x80314,0x10001,0x10001,0x40320,0x80068006});
+        auto set=[&](unsigned index,unsigned x,unsigned y) {
+            const std::array value={float(x)/4-1,float(y)/4-1,0.f,1.f};
+            for(unsigned k=0;k<4;++k) p.store(verts+index*16+4*k,std::bit_cast<unsigned>(value[k]));
+        };
+        auto verify=[&](auto inside) {
+            for(unsigned y=0;y<8;++y) for(unsigned x=0;x<8;++x) {
+                const unsigned want=inside(x,y)?0xff400000u:0;
+                check(p.load(Context::local+4*(y*8+x))==want,"wrong quad coverage or double blend");
+                p.store(Context::local+4*(y*8+x),0);
+            }
+        };
+        set(0,1,1);set(1,4,1);set(2,4,3);set(3,1,3);
+        set(4,5,4);set(5,7,4);set(6,7,7);set(7,5,7);
+        set(8,0,0);set(9,8,0);set(10,0,8); // Incomplete trailing quad: no triangle.
+        packet({0x41808,8,0x41814,0x02000000,0x41814,0x07000003,0x41808,0,0x4e920,0});
+        verify([](unsigned x,unsigned y){return (x>=1 && x<4 && y>=1 && y<3) ||
+                                                       (x>=5 && x<7 && y>=4 && y<7);});
+        // Paired strip vertices are physically shuffled; guest indices select
+        // the order (top-left, bottom-left), then two more pairs.
+        set(3,1,2);set(1,1,6);set(5,4,2);set(2,4,6);set(6,7,2);set(4,7,6);set(7,8,8);
+        packet({0x41808,9,0x4180c,0x00010003,0x4180c,0x00020005,0x4180c,0x00040006,
+                0x41810,7,0x41808,0,0x4e920,0});
+        verify([](unsigned x,unsigned y){return x>=1 && x<7 && y>=2 && y<6;});
+        packet({0x41808,9,0x41814,0x02000000,0x41808,0,0x4e920,0});
+        verify([](unsigned,unsigned){return false;});
+    }
     void draws() {
         geometry();
         // Split a triangle across packets; no packet contains a whole one.
@@ -242,6 +283,7 @@ int main(int argc,char**) try {
         Scene{}.depth_draw();
         Scene{}.stencil_draw();
         Scene{}.blend_equations();
+        Scene{}.quad_draws();
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

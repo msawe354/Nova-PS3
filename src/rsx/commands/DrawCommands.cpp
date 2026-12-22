@@ -1,5 +1,6 @@
 #include "gpu/vulkan/VulkanRenderer.hpp"
 #include "cpu/ppu/PPU.hpp"
+#include "rsx/texture/SwizzledRows.hpp"
 #include <algorithm>
 #include <bit>
 #include <cstdio>
@@ -67,8 +68,8 @@ void decode_bc(const uint8_t* block,unsigned kind,uint8_t* image,unsigned w,unsi
 }
 // Guest rows are counted in units (texels or 4x4 compressed blocks).
 // The Vulkan upload and its dirty rectangle are always expressed in RGBA8 texels.
-template<unsigned UnitBytes,unsigned Side=1>
-Texture load_linear(Ppu& p,Context& ctx) {
+template<unsigned UnitBytes,unsigned Side=1,bool Swizzled=false>
+Texture load_layout(Ppu& p,Context& ctx) {
     auto r=[&](int m){return ctx.registers[m/4];};
     unsigned format=r(0x1a04),location=format&3,kind=(format>>8)&255;
     unsigned pitch=r(0x1840)&0xfffff,remap=r(0x1a10),address=r(0x1a00);
@@ -80,6 +81,12 @@ Texture load_linear(Ppu& p,Context& ctx) {
        (remap>>16) || (format&4) || (format>>16)!=1)
         throw std::runtime_error("unsupported GCM texture layout");
     const TextureRect full{0,0,(t.width+Side-1)/Side,(t.height+Side-1)/Side};
+    if constexpr(Swizzled) {
+        static_assert(Side==1 && UnitBytes==4);
+        if(pitch || !std::has_single_bit(t.width) || !std::has_single_bit(t.height))
+            throw std::runtime_error("unsupported GCM swizzled layout");
+        pitch=t.width*4; // linear-equivalent size for the overall bounds check only
+    }
     if(!t.width || !t.height || t.width>4096 || t.height>4096 || pitch<full.width*UnitBytes ||
        ((pitch|address)&(UnitBytes-1)) || address+uint64_t(full.height-1)*pitch+full.width*UnitBytes>
             (location==1?Context::bytes:IoMap::limit))
@@ -91,6 +98,7 @@ Texture load_linear(Ppu& p,Context& ctx) {
         map[(i+3)&3]=mode==2?(remap>>(2*i))&3:4+mode;
     }
     auto visit=[&](TextureRect region,auto consume) {
+        if constexpr(Swizzled) return visit_swizzled_argb(p,location,address,t.width,t.height,region,consume);
         for(unsigned y=region.y;y<region.y+region.height;++y) {
             unsigned x=region.x;
             unsigned pos=address+y*pitch+UnitBytes*x;
@@ -217,10 +225,11 @@ Texture load_linear(Ppu& p,Context& ctx) {
 }
 Texture load_texture(Ppu& p,Context& ctx) {
     switch((ctx.registers[0x1a04/4]>>8)&255) {
-    case 0xa6:return load_linear<8,4>(p,ctx);
-    case 0xa7:case 0xa8:return load_linear<16,4>(p,ctx);
-    case 0xa2:case 0xa3:case 0xa4:return load_linear<2>(p,ctx);
-    case 0xa5:case 0xbe:return load_linear<4>(p,ctx);
+    case 0x85:return load_layout<4,1,true>(p,ctx);
+    case 0xa6:return load_layout<8,4>(p,ctx);
+    case 0xa7:case 0xa8:return load_layout<16,4>(p,ctx);
+    case 0xa2:case 0xa3:case 0xa4:return load_layout<2>(p,ctx);
+    case 0xa5:case 0xbe:return load_layout<4>(p,ctx);
     default:throw std::runtime_error("unsupported GCM texture layout");
     }
 }

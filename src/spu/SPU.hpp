@@ -3,6 +3,8 @@
 #include "timing/Timebase.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstring>
 #include <cstdint>
 #include <span>
 #include <deque>
@@ -98,10 +100,27 @@ struct Spu {
         if(first<size) copy(tail,first,size-first);
     }
 
-    U32 word(U32 addr) const {
-        U32 w=0;
-        for(unsigned j=0;j<4;++j) w=w*256+ls.at(addr+j);
+    static U32 local_endian(U32 w) {
+        if constexpr(std::endian::native==std::endian::little) return std::byteswap(w);
         return w;
+    }
+    U32 word(U32 addr) const {
+        if(uint64_t(addr)+4>ls.size()) throw std::out_of_range("invalid local word");
+        U32 w;
+        std::memcpy(&w,ls.data()+addr,4);
+        return local_endian(w);
+    }
+    Quad load_quad(U32 addr) const {
+        if(uint64_t(addr)+16>ls.size()) throw std::out_of_range("invalid local quadword");
+        Quad value;
+        std::memcpy(value.data(),ls.data()+addr,16);
+        for(auto& lane:value) lane=local_endian(lane);
+        return value;
+    }
+    void store_quad(U32 addr,Quad value) {
+        if(uint64_t(addr)+16>ls.size()) throw std::out_of_range("invalid local quadword");
+        for(auto& lane:value) lane=local_endian(lane);
+        std::memcpy(ls.data()+addr,value.data(),16);
     }
 
     void step(Ppu* cpu=nullptr);

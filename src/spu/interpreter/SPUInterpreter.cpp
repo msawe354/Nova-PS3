@@ -1,4 +1,5 @@
 #include "spu/SPU.hpp"
+#include "ExtendedSingle.hpp"
 #include <atomic>
 
 
@@ -8,14 +9,6 @@ using Quad=Spu::Quad;
 using U32=Spu::U32;
 uint8_t byte(const Quad& q,unsigned index) {
     return uint8_t(q[index/4]>>(24-8*(index%4)));
-}
-// IBM SPU ISA 9.1: exponent zero denotes zero regardless of sign and
-// fraction; exponent 255 denotes a finite extended-range normal. Order
-// the encodings without passing them through an IEEE host float.
-U32 float_order_key(U32 raw,bool magnitude_only) {
-    const U32 mag=raw&0x7fffffffu;
-    if(mag<0x00800000u) return 0x80000000u;
-    return !magnitude_only && (raw>>31)?~raw:mag|0x80000000u;
 }
 template<class F> Quad bytes(F fn) {
     Quad q{};
@@ -105,8 +98,7 @@ void Spu::step(Ppu* cpu) {
                   code==0x1c4 || code==0x144) {
             auto local=(code==0x1c4 || code==0x144?src[0]+rhs[0]:
                         i16*4+((ri16&0x18)?pc:0))&0x3fff0;
-            if(code&0x80) for(unsigned i=0;i<4;i++) dst[i]=word(local+i*4);
-            else for(unsigned i=0;i<16;i++) ls[local+i]=byte(dst,i);
+            if(code&0x80) dst=load_quad(local); else store_quad(local,dst);
         } else if((code&~127u)==0x580) { // shufb, RT is the control register
             reg[(op>>21)&127]=bytes([&](unsigned i)->unsigned {
                 auto sel=byte(dst,i);
@@ -210,11 +202,18 @@ void Spu::step(Ppu* cpu) {
                 }
                 dst[i]=result;
             }
+        } else if((op>>22)==0x1d8 || (op>>22)==0x1d9) { // CFLTS, CFLTU (RI8)
+            const unsigned i8=(op>>14)&255,scale=173u-i8;
+            // Outside 0..127 the result is architecturally undefined:
+            // choose zero without allowing an invalid shift or a host trap.
+            const bool uns=(op>>22)&1;
+            for(unsigned i=0;i<4;++i)
+                dst[i]=scale<=127?spu_single::to_fixed(src[i],scale,uns):0;
         } else if(code==0x3c2 || code==0x3ca || code==0x2c2 || code==0x2ca) {
             // fceq, fcmeq, fcgt, fcmgt. Comparisons raise no FPSCR flags.
             bool magnitude=code&8, equal=code&0x100;
             for(unsigned i=0;i<4;++i) {
-                auto a=float_order_key(src[i],magnitude),b=float_order_key(rhs[i],magnitude);
+                auto a=spu_single::order_key(src[i],magnitude),b=spu_single::order_key(rhs[i],magnitude);
                 dst[i]=(equal?a==b:a>b)?UINT32_MAX:0;
             }
         } else if(code==0x1f0) {
@@ -239,9 +238,9 @@ void Spu::step(Ppu* cpu) {
         else if((op>>24)==0x1c) { // AI
             for(unsigned i=0;i<4;++i) dst[i]=src[i]+imm;
         } else if((op>>24)==0x34) { // LQD
-            for(unsigned i=0;i<4;++i) dst[i]=word(addr+i*4);
+            dst=load_quad(addr);
         } else if((op>>24)==0x24) { // STQD
-            for(unsigned i=0;i<16;++i) ls[addr+i]=dst[i/4]>>(24-8*(i%4));
+            store_quad(addr,dst);
         } else {
             for(unsigned i=0;i<4;++i) {
                 auto a=src[i],b=reg[(op>>14)&127][i];

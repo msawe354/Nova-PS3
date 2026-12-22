@@ -578,3 +578,30 @@ guest blocks exercise all 16 explicit alpha levels and all eight indices in
 both BC3 endpoint modes, including indices spanning bytes. Optional external
 FFmpeg tests compare all 128 guest RGBA bytes per format. Only linear 2D,
 single-level textures are covered; no proprietary asset or game FPS is involved.
+
+### RSX two-dimensional swizzled A8R8G8B8
+
+The open [PSL1GHT texture descriptor](https://bucanero.github.io/PSL1GHT/struct__gcmTexture.html)
+distinguishes linear and swizzled storage. The X-first 2D Morton layout on
+power-of-two extents can also be checked against the independently published
+[PS3 texture converter](https://github.com/316austin316/CTXR-Converter/blob/main/ps3_ctxr_module.py).
+Only a single-level, zero-pitch, normalized 2D A8R8G8B8 descriptor is newly
+accepted. The decoder walks mapped guest bytes and returns logical rows to
+the existing validated cache. Open FIFO cases check both rectangle orientations,
+both singleton axes, separate IO backing, 4 KiB boundaries, sparse changes and
+rejection of NPOT swizzles. A second independent fixture writes 128×32 in
+recursive quadrant order and compares every pixel. No external texture data,
+commercial executable, or performance/compatibility claim is involved.
+
+### RSX planar convex QUADS and QUAD_STRIP
+
+Mode values are from [PSL1GHT GCM](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h).
+Independent quadruples and successive pairs follow the documented
+[primitive vertex order](https://learn.microsoft.com/en-us/windows/win32/opengl/glbegin).
+The Vulkan renderer emits six host-native 16-bit triangle indices per complete
+quad, draws from the original vertex stream, and ignores incomplete tails.
+Open guest FIFO tests cover separate quads across packet boundaries, an indexed
+strip with shuffled vertex addresses, overlap-sensitive color blending, and all
+64 distinct texels of a textured quad. The largest allowed input and final
+index are checked without GPU-specific assumptions. This is not an assertion
+of RSX-specific diagonal choice for nonplanar quads, flat shading or game FPS.

@@ -316,6 +316,93 @@ void block_alpha(bool bc3,bool reference=false) {
     }
     if(reference) export_dds(s,addr,32,16,bc3?0x35545844:0x33545844);
 }
+void swizzled_argb() {
+    // Storage order for a 4x4 tile, listed independently of the address code.
+    constexpr unsigned order[]={0,1,4,5,2,3,6,7,8,9,12,13,10,11,14,15};
+    for(unsigned w:{8u,4u}) {
+        const unsigned h=32/w;const bool io=w==8;
+        Scene s(w,h,true);
+        const unsigned addr=io?page-64:texture;
+        auto color=[](unsigned n){return 0x63110203u+n*0x00030701;};
+        auto store=[&](unsigned slot,unsigned value) {
+            const unsigned pos=addr+4*slot;
+            auto ea=io?s.p.sysutil.gcm.translate(pos,true).value():s.c.local+pos;
+            s.p.store(ea,value);
+        };
+        for(unsigned k=0;k<32;k++) {
+            unsigned x=order[k%16]%4+(io && k>=16?4:0),y=order[k%16]/4+(!io && k>=16?4:0);
+            store(k,color(w*y+x));
+        }
+        s.packet({0x81a00,addr,io?0x18522u:0x18521u,0x41840,0});
+        auto verify=[&](bool modified) {
+            s.draw();
+            for(unsigned y=0;y<h;y++) for(unsigned x=0;x<w;x++)
+                check(s.pixel(x,y)==(modified && x==w-1 && y==h-1?cpu_color:color(y*w+x)),
+                      "wrong swizzled 2D packed color or stale texel");
+        };
+        verify(false);verify(false);store(31,cpu_color);verify(true);
+        check(s.c.texture_work.decoded==2 && s.c.texture_work.uploaded_bytes==132 &&
+              s.c.texture_work.partial_uploads==1,"wrong swizzled upload region");
+    }
+    for(const bool tall:{false,true}) {
+        const unsigned w=tall?1:8,h=tall?8:1;
+        Scene s(w,h,false);
+        for(unsigned k=0;k<8;k++) s.p.store(s.c.local+texture+4*k,base_color+k);
+        s.packet({0x41a04,0x18521,0x41840,0});s.draw();
+        for(unsigned i=0;i<8;i++) check(s.pixel(tall?0:i,tall?i:0)==base_color+i,
+                                         "swizzled singleton axis lost tail bits");
+    }
+    // Four macrotiles, recursively enumerated instead of interleaving bits.
+    // A single row can touch several 4 KiB spans in nonadjacent IO mappings.
+    {
+        Scene s(128,32,true);
+        constexpr unsigned addr=page-8192;
+        unsigned slots=0,first=0,second=0;
+        auto store=[&](unsigned slot,unsigned value) {
+            s.p.store(s.p.sysutil.gcm.translate(addr+4*slot,true).value(),value);
+        };
+        const auto quad=[&](auto&& self,unsigned x,unsigned y,unsigned side)->void {
+            if(side==1) {
+                if(y==16 && x==63) first=slots;
+                if(y==16 && x==64) second=slots;
+                store(slots++,base_color+y*128+x);return;
+            }
+            const auto n=side/2;
+            for(auto dy:{0u,n}) for(auto dx:{0u,n}) self(self,x+dx,y+dy,n);
+        };
+        for(unsigned x=0;x<s.w;x+=s.h) quad(quad,x,0,s.h);
+        check(slots==s.w*s.h && first<2048 && second>=2048,"invalid recursive swizzle fixture");
+        s.packet({0x81a00,addr,0x18522,0x41840,0});
+        for(const bool changed:{false,true}) {
+            if(changed) {store(first,cpu_color);store(second,clear_color);}
+            s.draw();
+            for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++)
+                check(s.pixel(x,y)==(changed && y==16 && x==63?cpu_color:
+                                     changed && y==16 && x==64?clear_color:base_color+y*128+x),
+                      "wrong page or macrotile in swizzled readback");
+        }
+        check(s.c.texture_work.partial_uploads==1 && s.c.texture_work.uploaded_bytes==16392,
+              "nonadjacent swizzled bytes did not map to a two-pixel Vulkan patch");
+    }
+    Scene bad(7,4,true);
+    bad.packet({0x41a04,0x18521,0x41840,0});
+    try {bad.draw();throw std::runtime_error("accepted unsupported NPOT swizzle");}
+    catch(const std::runtime_error& e) {if(std::string_view(e.what())!="unsupported GCM swizzled layout") throw;}
+}
+void textured_quad() {
+    Scene s(8,8,false);
+    // Distinct texels expose any collision between generated indices, vertex
+    // attributes, texture staging and the framebuffer transfer.
+    for(unsigned y=0;y<s.h;++y) for(unsigned x=0;x<s.w;++x)
+        s.p.store(s.c.local+texture+4*(s.w*y+x),base_color+(y*8+x)*0x00020103);
+    for(unsigned i=0;i<4;++i) {
+        const float u=(i==1 || i==2)?1.f:0.f,v=i>=2?1.f:0.f;
+        const std::array attrib={2*u-1,2*v-1,0.f,1.f,u,v,0.f,1.f};
+        for(unsigned k=0;k<8;++k) s.p.store(vertices+32*i+4*k,std::bit_cast<unsigned>(attrib[k]));
+    }
+    s.packet({0x41808,8,0x41814,0x03000000,0x41808,0});
+    s.verify_all();
+}
 void bench(bool partial,bool dense) {
     Scene s(1280,720,true);
     s.c.texture_partial=partial;
@@ -368,7 +455,7 @@ int main(int argc,char** argv) try {
         replace_mapping();
         packed_textures();
         block_texture();
-        block_alpha(false);block_alpha(true);
+        block_alpha(false);block_alpha(true);swizzled_argb();textured_quad();
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
