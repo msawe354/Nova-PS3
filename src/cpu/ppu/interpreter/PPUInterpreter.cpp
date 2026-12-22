@@ -63,6 +63,10 @@ void Ppu::step_fetched(Word op) {
         case 30: {
             unsigned sh=((op>>11)&31)|((op&2)<<4);
             unsigned mb=((op>>6)&31)|(op&32);
+            // MDS uses the RB field and a four-bit XO instead of
+            // splitting an immediate shift around a three-bit XO (MD).
+            unsigned mds=(op>>1)&15;
+            if(mds==8 || mds==9) sh=gpr[(op>>11)&31]&63;
             auto v=std::rotl(gpr[t],int(sh));
             Address mask=~Address(0)>>mb;
             switch((op>>2)&7) {
@@ -72,6 +76,7 @@ void Ppu::step_fetched(Word op) {
                 mask=mb+sh<=63?mask&(~Address(0)<<sh):mask|(~Address(0)<<sh);
                 gpr[a]=(v&mask)|(((op>>2)&1)?(gpr[a]&~mask):0);
                 break;
+            case 4: gpr[a]=v&((mds==8)?mask:(~Address(0)<<(63-mb))); break;
             default: throw std::runtime_error("unsupported rotate");
             }
             if(op&1) record(gpr[a]);
@@ -79,9 +84,12 @@ void Ppu::step_fetched(Word op) {
         }
         case 20: case 21: case 23: {
             unsigned mb=(op>>6)&31,me=(op>>1)&31,s=(op>>11)&31;
-            Word left=~Word(0)>>mb,right=~Word(0)<<(31-me);
+            // MASK(MB+32,ME+32) wraps across the WHOLE doubleword; ROTL32's
+            // input is the low word replicated twice, not a zero extension.
+            Address left=~Address(0)>>(32+mb),right=~Address(0)<<(31-me);
             Address mask=mb<=me?(left&right):(left|right);
-            Word v=std::rotl(Word(gpr[t]),int((op>>26)==23?(gpr[s]&31):s));
+            Address v=std::rotl(Word(gpr[t]),int((op>>26)==23?(gpr[s]&31):s));
+            v|=v<<32;
             gpr[a]=(v&mask)|((op>>26)==20?(gpr[a]&~mask):0);
             if(op&1) record(gpr[a]);
             break;
