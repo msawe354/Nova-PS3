@@ -1,5 +1,6 @@
 #include "spu/SPU.hpp"
 #include "ExtendedSingle.hpp"
+#include "ExtendedArithmetic.hpp"
 #include "ShuffleBytes.hpp"
 #include <atomic>
 
@@ -200,6 +201,10 @@ void Spu::step(Ppu* cpu) {
                 }
                 dst[i]=result;
             }
+        } else if(code>=0x2c4 && code<=0x2c6) { // FA, FS, FM
+            for(unsigned i=0;i<4;++i)
+                dst[i]=code==0x2c6?spu_single::multiply(src[i],rhs[i],fpscr[i]):
+                                   spu_single::add_sub(src[i],rhs[i],code==0x2c5,fpscr[i]);
         } else if(code==0x398) { // FSCRRD, reserved bits are kept zero
             dst=fpscr;
         } else if(code==0x3ba) { // FSCRWR, RT is a false target and is not changed
