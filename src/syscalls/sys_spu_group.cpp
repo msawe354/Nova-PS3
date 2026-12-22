@@ -1,4 +1,5 @@
 #include "kernel/LV2Kernel.hpp"
+#include "memory/GuestBufferRange.hpp"
 #include "scheduler/guest/SpursScheduler.hpp"
 
 namespace nova {
@@ -13,17 +14,8 @@ constexpr U invalid=0x80010002,missing=0x80010005,busy=0x8001000a,
             fault=0x8001000d,bad_state=0x8001000f,resource=0x80010001;
 constexpr unsigned ls_size=256*1024;
 
-bool range(Ppu& p,Addr ptr,U size,MemoryManager::Access perm){
-    if(!ptr || ptr>UINT32_MAX || size>0x100000000ull-ptr)return false;
-    // Output preflight is not a write: do not invalidate a reservation
-    // until the successful store. The ordinary guest store translates again.
-    try{
-        if(ptr>=0x30000000){p.vm.physical(ptr,size,perm==MemoryManager::Write);return true;}
-        return p.pages.allows(ptr,size,perm);
-    }catch(const std::out_of_range&){return false;}
-}
-bool input(Ppu& p,Addr ptr,U size){return range(p,ptr,size,MemoryManager::Read);}
-bool output(Ppu& p,Addr ptr){return !(ptr&3) && range(p,ptr,4,MemoryManager::Write);}
+bool input(Ppu& p,Addr ptr,U size){return guest_buffer_range(p,ptr,size,MemoryManager::Read);}
+bool output(Ppu& p,Addr ptr){return !(ptr&3) && guest_buffer_range(p,ptr,4,MemoryManager::Write);}
 U name(Ppu& p,U addr,U size){
     if(size>128)return invalid;
     if(size && !input(p,addr,size))return fault;

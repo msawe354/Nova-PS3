@@ -49,3 +49,31 @@ and [group exit](
 https://github.com/ps3dev/PSL1GHT/blob/8dbf1bf917e7/spu/libsputhread/spu_thread_group_exit.c).
 Register layout follows the IBM [SPU ABI, argument passing](
 https://ps3linux.net/ps3-filez/cellsdk-docs/3.1/standards/SPU_ABI-Specification_1.9.pdf#page=18).
+
+## Embedded plain SPU ELF
+
+The ordinary `sysPrxForUser` imports `sysSpuElfGetInformation` (0x1ed454ce)
+and `sysSpuElfGetSegments` (0xdb6b3250) turn a guest's **plain
+big-endian ELF32 ET_EXEC, EM_SPU** into the entry point, descriptor count
+and caller-allocated table for this path. For PT_LOAD, the file-backed
+span is a COPY using a *guest effective address*, not an emulator pointer;
+the remaining memory span is a zero FILL. Empty spans and PT_NULL take
+no slots. The supported subset rejects other program-header types, an
+entry outside executable file bytes, invalid local-store ranges, short
+tables and inaccessible outputs. It does not parse container files,
+perform relocation, or implement image import by path.
+
+The third generated PPC64 ELF imports both routines. Instead of giving the
+PPU prefabricated segment tables, it embeds two ELF32 SPU executables
+with their own program headers and asks the emulated library to generate
+the tables. The PPU checks the BSS record, then starts and joins the
+two threads twice. Before this path the same client stopped at the first
+unresolved import. The standalone differential tests check mixed
+COPY/FILL, guest-virtual source and destination aliases, output canaries,
+a malformed late segment and retry-safe error handling.
+
+Additional provenance: PSL1GHT [two published NIDs](
+https://github.com/ps3dev/PSL1GHT/blob/8dbf1bf917e7/ppu/sprx/liblv2/exports.h),
+[module name](https://github.com/ps3dev/PSL1GHT/blob/8dbf1bf917e7/ppu/sprx/liblv2/config.h),
+and [System V ELF program headers](
+https://refspecs.linuxfoundation.org/elf/elfspec.pdf#page=40).

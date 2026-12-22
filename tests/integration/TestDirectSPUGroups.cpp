@@ -32,7 +32,7 @@ struct SpuCode {
     void rd(U ch,U r){emit((0xdu<<21)|(ch<<7)|r);}
     void exit(U r,U code){wr(28,r);emit(code);}
     void write(Driver& d,U idx){
-        const U img=imgs+16*idx,table=segs+32*idx,code=0x1000+0x800*idx;
+        const U img=imgs+16*idx,table=segs+64*idx,code=0x1000+0x800*idx;
         // Public user-provided sysSpuImage: one COPY and one FILL descriptor.
         word(d.data,img+4,0x3000);word(d.data,img+8,table);word(d.data,img+12,2);
         word(d.data,table,1);word(d.data,table+4,0x3000);word(d.data,table+8,0x200);word(d.data,table+12,code);
@@ -40,7 +40,40 @@ struct SpuCode {
         for(U i=0;i<ops.size();i++)word(d.data,code+4*i,ops[i]);
     }
 };
-void make(bool group_exit,const char* file){
+void imported_images(Driver& d) {
+    constexpr U proc=0x2800,imports=0x2880,name=0x2940,nids=0x2980,addresses=0x2990,stubs=0x29a0;
+    word(d.data,56,0x00020000);word(d.data,120,0x60000002);word(d.data,140,proc);word(d.data,164,32);
+    word(d.data,proc,32);word(d.data,proc+4,0x1b434cec);word(d.data,proc+24,imports);word(d.data,proc+28,imports+44);
+    word(d.data,imports,0x2c000001);word(d.data,imports+4,2);word(d.data,imports+16,name);
+    word(d.data,imports+20,nids);word(d.data,imports+24,addresses);
+    constexpr std::string_view lib="sysPrxForUser";std::copy(lib.begin(),lib.end(),d.data.begin()+name);
+    word(d.data,nids,0x1ed454ce);word(d.data,nids+4,0xdb6b3250);
+    for(U i=0;i<2;i++){word(d.data,addresses+4*i,stubs+4*i);word(d.data,stubs+4*i,0x4e800020);}
+    auto call=[&](U idx){d.emit(0x48000001|((stubs+4*idx-d.pc)&0x03fffffc));d.ok();};
+    for(U i=0;i<2;i++){
+        const U elf=0x1e00+0x500*i,code=0x1000+0x800*i,img=imgs+16*i,table=segs+64*i;
+        word(d.data,elf,0x7f454c46);word(d.data,elf+4,0x01020100);
+        word(d.data,elf+16,0x00020017);word(d.data,elf+20,1);word(d.data,elf+24,0x3000);
+        word(d.data,elf+28,52);word(d.data,elf+40,0x00340020);word(d.data,elf+44,0x00020000);
+        auto ph=[&](U off,U source,U local,U files,U mem,U flags){
+            const U pos=elf+52+off;word(d.data,pos,1);word(d.data,pos+4,source);word(d.data,pos+8,local);
+            word(d.data,pos+12,local);word(d.data,pos+16,files);word(d.data,pos+20,mem);
+            word(d.data,pos+24,flags);word(d.data,pos+28,16);
+        };
+        ph(0,0x100,0x3000,0x200,0x200,5);ph(32,0x300,0x8000,16,32,6);
+        std::copy_n(d.data.begin()+code,0x200,d.data.begin()+elf+0x100);word(d.data,elf+0x300,7);
+        std::fill_n(d.data.begin()+table,64,0xcd);word(d.data,img+4,0);word(d.data,img+12,0);
+        d.li(3,elf);d.li(4,img+4);d.li(5,img+12);call(0);
+        d.val(img+4,0x3000);d.val(img+12,3);
+        d.li(3,elf);d.li(4,table);d.lw(5,img+12);call(1);
+        // BSS is distinct from both file-backed segments, with no host pointer leakage.
+        d.val(table+32,2);d.lw(7,table+36);
+        d.li(9,0);d.emit((24u<<26)|(9u<<21)|(9u<<16)|0x8010);
+        d.emit(0x7c000000|(7u<<16)|(9u<<11));d.emit(0x40820000|((fail-d.pc)&0xfffc));
+        d.val(table+40,16);d.val(table+44,0);
+    }
+}
+void make(bool group_exit,const char* file,bool imported=false){
     Driver d;word(d.data,0,0x7f454c46);word(d.data,4,0x02020100);
     word(d.data,16,0x00020015);word(d.data,20,1);word(d.data,28,entry);
     word(d.data,36,64);word(d.data,52,0x00400038);word(d.data,56,0x00010000);
@@ -61,7 +94,7 @@ void make(bool group_exit,const char* file){
         b.emit((0x1fcu<<21)|(4u<<14)|(7u<<7)|7); // place the preferred word at DMA low offset 12
         b.li(8,0x9000);b.emit((0x24u<<24)|(8u<<7)|7);
         b.send(16,0x900c);b.send(18,0xf005400c);b.send(19,4);b.send(20,0);b.send(21,0xa2);b.exit(6,0x102);
-    }b.write(d,1);
+    }b.write(d,1);if(imported)imported_images(d);
     d.li(3,2);d.li(4,0);d.sc(169);d.ok();
     d.li(3,group);d.li(4,2);d.li(5,100);d.li(6,ga);d.sc(170);d.ok();
     // A late out-of-LS fill must not publish the first thread or its ID.
@@ -95,5 +128,5 @@ void make(bool group_exit,const char* file){
     std::ofstream f(file,std::ios::binary);f.write(reinterpret_cast<const char*>(d.data.data()),d.data.size());if(!f)throw std::runtime_error("cannot write open fixture");
 }
 }
-int main()try{make(false,"direct-spu-threads.elf");make(true,"direct-spu-group-exit.elf");}
+int main()try{make(false,"direct-spu-threads.elf");make(true,"direct-spu-group-exit.elf");make(false,"direct-spu-embedded-elf.elf",true);}
 catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

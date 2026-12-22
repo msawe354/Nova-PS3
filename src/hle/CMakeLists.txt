@@ -1,5 +1,5 @@
 target_sources(nova_core PRIVATE libraries/sys_libc.cpp)
-target_sources(nova_core PRIVATE libraries/sysPrxForUser.cpp)
+target_sources(nova_core PRIVATE libraries/sysPrxForUser.cpp libraries/SpuElfSegments.cpp)
 target_sources(nova_core PRIVATE system/cellSysmodule.cpp system/cellSysutil.cpp system/SystemParamString.cpp)
 target_sources(nova_core PRIVATE input/cellPad.cpp)
 target_sources(nova_core PRIVATE audio/cellAudio.cpp)
