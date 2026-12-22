@@ -127,3 +127,24 @@ reference test, independently muxed AVC and 720 ms of distinct synthetic
 left/right tones share one file. The 18 video frames are compared with the
 original video reference, and all 34,560 PCM stereo frames with the original
 WAV sample data (no encoding loss, no extra padding).
+
+## Guest metadata queries (not guest decoding)
+
+The HLE resolver exposes exactly two ordinary `cellPamf` imports for version
+0041: `cellPamfGetHeaderSize` (0xca8181c1) and
+`cellPamfGetStreamOffsetAndSize` (0x44f5c9e3). Guests can explicitly load/query/unload the limited HLE module through
+`cellSysmodule` (ID 0x12); this does not make unimplemented imports resolvable.
+Both size queries read just the 16-byte
+container prefix. Sizes in guest memory are 64-bit big-endian byte counts,
+not sector counts. A supplied nonzero file size must match the full extent;
+an omitted output is not touched. All requested writable ranges are checked
+before either is changed. A malformed prefix, unsupported version or bad
+guest pointer is rejected. These prefix queries do not validate nested tracks
+or claim the entire movie is valid. Reader/verify/seek, demux and decode
+imports are not registered by this implementation.
+
+`ctest -R pamf_metadata` runs an original guest ELF through Nova's normal
+import loader in interpreter and JIT modes. With the external muxer enabled,
+`pamf_generated_reference` also passes the generated A/V file's actual prefix
+and size through the same ELF. Direct tests cover out-of-range memory and
+64-bit results larger than 4 GiB without allocating or reading those extents.

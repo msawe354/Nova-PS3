@@ -541,3 +541,13 @@ installed [PAMFtool v1.6.0](https://github.com/ravenDS/PAMFtool/releases/tag/v1.
 The external GPLv3 program is not linked, bundled or copied. The limited stereo
 LPCM (16-bit, 48 kHz) path was checked on newly generated, different left/right
 tones in a two-track PAMF, comparing every sample to its source WAV.
+
+### Guest PAMF extent queries
+The module ID 0x12 is documented by [PSL1GHT](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sysmodule/sysmodule.h).
+The two names and NIDs are also recorded in the open
+[ps3ida module catalog](https://github.com/kakaroto/ps3ida/blob/master/ps3.xml).
+The public [RPCS3 cellPamf module](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellPamf.cpp)
+and its [error declarations](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellPamf.h)
+were consulted for call signatures, optional outputs and return values. The
+0041 prefix reader, guest memory scatter-write preflight, and guest ELF tests
+are independently implemented; no third-party implementation is bundled.

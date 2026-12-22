@@ -1,4 +1,5 @@
 #include "media/PamfProgram.hpp"
+#include "media/PamfExtent.hpp"
 #include <algorithm>
 #include <array>
 #include <stdexcept>
@@ -19,15 +20,15 @@ void take(MpegProgramStream::Read& read,std::span<uint8_t> out) {
 }
 PamfProgram::PamfProgram(MpegProgramStream::Read read,uint64_t file_size):source_(std::move(read)) {
     if(!source_) throw std::invalid_argument("missing PAMF source");
-    constexpr uint32_t sector=2048;
     std::array<uint8_t,0x88> h;
     take(source_,h);
     auto u32=[&](size_t at){return be32(h.data()+at);};
-    if(u32(0)!=0x50414d46 || u32(4)!=0x30303431)
-        throw std::runtime_error("expected PAMF version 0041");
-    offset_=uint64_t(u32(8))*sector;size_=uint64_t(u32(12))*sector;
-    if(!offset_ || offset_>16*1024*1024 || !size_ || offset_+size_!=file_size)
-        throw std::runtime_error("unsupported PAMF sector extent");
+    PamfExtent extent;
+    if(!file_size || pamf_extent(std::span(h).first<16>(),file_size,extent)!=PamfExtentStatus::Ok ||
+       extent.offset>16*1024*1024 || !extent.bytes)
+        throw std::runtime_error("invalid or unsupported PAMF 0041 extent");
+    offset_=extent.offset;
+    size_=extent.bytes;
     // Reject optional header sections not interpreted by this reader.
     if(u32(0x10)||u32(0x14)||u32(0x18)||u32(0x1c))
         throw std::runtime_error("unsupported PAMF header sections");

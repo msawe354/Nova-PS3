@@ -58,3 +58,12 @@ if(no_audio EQUAL 0)
     message(FATAL_ERROR "accepted video-only input as audio")
 endif()
 message(STATUS "two-track PAMF: 18 complete pictures and 34560 exact stereo sample pairs")
+
+# Load our ordinary ELF into Nova. It calls both guest imports, comparing their
+# outputs with the actual muxed file size and one-sector header of this fixture.
+execute_process(COMMAND "${GUESTMETA}" --fixture "${dir}/guest.elf" "${dir}/av.pam" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${NOVA}" --elf "${dir}/guest.elf" OUTPUT_VARIABLE guest_stdout
+    ERROR_VARIABLE guest_stderr RESULT_VARIABLE guest_rc)
+if(NOT "${guest_stdout}${guest_stderr}" MATCHES "PPU exit: 42" OR guest_rc)
+    message(FATAL_ERROR "PAMF guest metadata check failed: ${guest_rc}: ${guest_stdout} ${guest_stderr}")
+endif()

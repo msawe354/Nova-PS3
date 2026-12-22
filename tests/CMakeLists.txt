@@ -221,8 +221,19 @@ if(NOVA_PAMF_ORACLE)
     set_tests_properties(mpeg2_native_reference PROPERTIES FIXTURES_SETUP generated_mpeg2_clip)
     set_tests_properties(avc_guest_reference PROPERTIES FIXTURES_SETUP generated_avc_clip)
     add_test(NAME pamf_generated_reference COMMAND "${CMAKE_COMMAND}" "-DFFMPEG=${NOVA_FFMPEG}"
+        "-DGUESTMETA=$<TARGET_FILE:pamf_guest_metadata_tests>" "-DNOVA=$<TARGET_FILE:nova>"
         "-DPCM=$<TARGET_FILE:nova_pamf_pcm>" "-DPAMFTOOL=${NOVA_PAMF_ORACLE}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestPamfOracle.cmake")
     set_tests_properties(pamf_generated_reference PROPERTIES FIXTURES_REQUIRED "generated_mpeg2_clip;generated_avc_clip"
         TIMEOUT 60)
 endif()
+
+nova_test(pamf_guest_metadata integration/TestPamfGuest.cpp)
+add_test(NAME pamf_metadata_fixture COMMAND pamf_guest_metadata_tests --fixture pamf-metadata.elf)
+set_tests_properties(pamf_metadata_fixture PROPERTIES FIXTURES_SETUP generated_pamf_guest)
+foreach(jit IN ITEMS 0 1)
+    add_test(NAME pamf_metadata_elf_jit${jit} COMMAND "${CMAKE_COMMAND}" -E env "NOVA_JIT=${jit}"
+        "$<TARGET_FILE:nova>" --elf pamf-metadata.elf)
+    set_tests_properties(pamf_metadata_elf_jit${jit} PROPERTIES FIXTURES_REQUIRED generated_pamf_guest
+        TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 42" FAIL_REGULAR_EXPRESSION "Stopped at PC=|PPU exit: 9")
+endforeach()
