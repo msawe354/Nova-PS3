@@ -551,3 +551,7 @@ and its [error declarations](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Em
 were consulted for call signatures, optional outputs and return values. The
 0041 prefix reader, guest memory scatter-write preflight, and guest ELF tests
 are independently implemented; no third-party implementation is bundled.
+
+The PAMF filter descriptor layout and type/channel mapping use the same public
+module declarations and ps3ida NID catalog above. The descriptor is tested on
+independently generated video and LPCM PES, with no third-party source copied.

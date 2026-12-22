@@ -14,6 +14,26 @@ void put_u64(Ppu& p,const WriteSpan& out,uint64_t value) {
         return true;
     });
 }
+uint32_t stream_filter(Ppu& p) {
+    constexpr uint32_t invalid=0x80610503;
+    const auto type=uint8_t(p.gpr[3]),channel=uint8_t(p.gpr[4]);
+    if(channel>=16 || (type!=0 && type!=1 && type!=3)) return invalid;
+    std::array<uint8_t,16> raw{};
+    // All four fields are BE u32. AVC and MPEG-2 share video PES IDs; the
+    // first supplemental field distinguishes their decoder configuration.
+    raw[3]=type==3?0xbd:uint8_t(0xe0|channel);
+    raw[7]=type==3?uint8_t(0x40|channel):0;
+    raw[11]=type==0?1:0;
+    try {
+        WriteSpan out(p,p.gpr[5],raw.size());
+        size_t at=0;
+        out.write(p,[&](auto part) {
+            std::copy_n(raw.begin()+at,part.size(),part.begin());
+            at+=part.size();return true;
+        });
+        return 0;
+    } catch(const std::out_of_range&) {return invalid;}
+}
 enum class Query { Header, Both, HeaderWithFlags };
 uint32_t sizes(Ppu& p,Query query) {
     constexpr uint32_t bad_argument=0x80610503;
@@ -61,6 +81,7 @@ uint32_t sizes(Ppu& p,Query query) {
 }
 HostCall pamf_function(uint32_t nid) {
     switch(nid) {
+    case 0x01067e22: return [](Ppu& p){p.gpr[3]=stream_filter(p);};
     case 0xca8181c1: return [](Ppu& p){p.gpr[3]=sizes(p,Query::Header);};
     case 0x44f5c9e3: return [](Ppu& p){p.gpr[3]=sizes(p,Query::Both);};
     case 0x90fc9a59: return [](Ppu& p){p.gpr[3]=sizes(p,Query::HeaderWithFlags);};

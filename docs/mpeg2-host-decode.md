@@ -130,7 +130,7 @@ WAV sample data (no encoding loss, no extra padding).
 
 ## Guest metadata queries (not guest decoding)
 
-The HLE resolver exposes exactly three ordinary `cellPamf` imports for version
+The HLE resolver exposes three size-query `cellPamf` imports for version
 0041: `cellPamfGetHeaderSize` (0xca8181c1),
 `cellPamfGetStreamOffsetAndSize` (0x44f5c9e3) and `cellPamfGetHeaderSize2`
 (0x90fc9a59). Guests can explicitly load/query/unload the limited HLE module through
@@ -160,3 +160,11 @@ host does not supply a decoded header or a prefilled input buffer. A generated
 empty pack exercises this without external dependencies; with the optional
 muxer it also runs against the independent two-track A/V fixture. This is a
 guest read and metadata/seek check, not guest video or audio playback.
+
+The guest can also call `cellPamfStreamTypeToEsFilterId` (0x01067e22) for
+AVC, MPEG-2 or LPCM and channels 0–15. It writes the complete four-word
+big-endian filter, including the AVC discriminator used with shared video PES
+IDs. Other types are outside this subset. In the external two-track test, the
+native program-stream reader checks the guest-produced filters against the
+actual multiplexed packets, including all 138,240 bytes of stereo payload;
+this is not a guest `cellDmux` decoder.

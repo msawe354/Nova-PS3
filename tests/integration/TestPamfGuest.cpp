@@ -1,6 +1,7 @@
 #include "hle/HLEModule.hpp"
 #include "filesystem/devices/DevBDVD.hpp"
 #include "loader/elf/ELFLoader.hpp"
+#include "media/PamfProgram.hpp"
 #include "../fixtures/SFO.hpp"
 #include <array>
 #include <fstream>
@@ -9,7 +10,8 @@
 #include <string_view>
 
 namespace {
-constexpr uint32_t header_nid=0xca8181c1,extents_nid=0x44f5c9e3,header2_nid=0x90fc9a59;
+constexpr uint32_t header_nid=0xca8181c1,extents_nid=0x44f5c9e3,header2_nid=0x90fc9a59,filter_nid=0x01067e22;
+constexpr unsigned video_filter=0x760,audio_filter=0x770;
 void check(bool ok,const char* what) {if(!ok) throw std::runtime_error(what);}
 void direct() {
     nova::Ppu p(4*65536);
@@ -24,6 +26,18 @@ void direct() {
     };
     check(!system(0x63ff6ff9) && !system(0x32267a31) && !system(0x96c07adf) &&
           system(0x5a59e258)==0x80012003,"finalizing sysmodules retained explicit PAMF load");
+    for(uint32_t type:{0u,1u,3u}) for(unsigned ch=0;ch<16;++ch) {
+        check(!call(filter_nid,type,ch,video_filter,0) &&
+            p.load(video_filter)==(type==3?0xbd:(0xe0|ch)) &&
+            p.load(video_filter+4)==(type==3?(0x40|ch):0) &&
+            p.load(video_filter+8)==(type==0) && !p.load(video_filter+12),"wrong PES filter bytes");
+    }
+    const auto prefilter=p.memory;
+    auto filter_ticket=p.reservations.reserve(p.memory.size()-4,p.memory);
+    for(auto [type,ch,out]:std::array<std::array<uint32_t,3>,4>{{{0,16,video_filter},{5,0,video_filter},
+            {3,0,uint32_t(p.memory.size()-4)},{0,0,0}}})
+        check(call(filter_nid,type,ch,out,0)==0x80610503 && p.memory==prefilter && filter_ticket->valid,
+              "invalid filter partly wrote or destroyed a reservation");
     constexpr uint32_t h=512,dst=8192;
     const auto prefix=[&](uint32_t at,uint32_t a,uint32_t b) {
         p.store(at,0x50414d46);p.store(at+4,0x30303431);p.store(at+8,a);p.store(at+12,b);
@@ -76,11 +90,13 @@ void fixture(const char* filename,const char* own_pam,bool mounted=false) {
     image.store(100,image.memory.size());image.store(108,image.memory.size());
     image.store(120,0x60000002);image.store(140,proc);image.store(164,32);
     image.store(proc,32);image.store(proc+4,0x1b434cec);image.store(proc+24,imports);image.store(proc+28,imports+88);
-    image.store(imports,0x2c000001);image.store(imports+4,3);image.store(imports+16,name);
+    image.store(imports,0x2c000001);image.store(imports+4,4);image.store(imports+16,name);
     image.store(imports+20,nids);image.store(imports+24,stubs);
     std::memcpy(image.memory.data()+name,"cellPamf",9);
-    image.store(nids,header_nid);image.store(nids+4,extents_nid);image.store(nids+8,header2_nid);
-    image.store(stubs,code);image.store(stubs+4,code+4);image.store(stubs+8,code+8);image.store(code+8,0x4e800020);image.store(code,0x4e800020);image.store(code+4,0x4e800020);
+    constexpr std::array<uint32_t,4> ids{header_nid,extents_nid,header2_nid,filter_nid};
+    for(unsigned i=0;i<ids.size();++i) {
+        image.store(nids+4*i,ids[i]);image.store(stubs+4*i,code+4*i);image.store(code+4*i,0x4e800020);
+    }
     constexpr std::array<uint32_t,3> lifecycle{0x5a59e258,0x32267a31,0x112a5ee9}; // query, load, unload
     image.store(imports+44,0x2c000001);image.store(imports+48,lifecycle.size());
     image.store(imports+60,0x600);image.store(imports+64,0x620);image.store(imports+68,0x630);
@@ -137,13 +153,17 @@ void fixture(const char* filename,const char* own_pam,bool mounted=false) {
     args(input_size);imm(5,2);imm(6,out);bl(code+8);check_r3(0);check_word(out+4,own_pam?0xe8:0xb8);
     args(input_size+1);bl(code+4);check_r3(0x80610502);check_word(out+12,input_size-2048);
     args(0);imm(5,out+8);bl(code);check_r3(0);check_word(out+12,2048);
+    imm(3,0);imm(4,0);imm(5,video_filter);bl(code+12);check_r3(0);
+    check_word(video_filter,0xe0);check_word(video_filter+8,1);
+    imm(3,3);imm(4,0);imm(5,audio_filter);bl(code+12);check_r3(0);
+    check_word(audio_filter,0xbd);check_word(audio_filter+4,0x40);
     module(2,0);module(0,0x80012003);
     auto quit=[&](uint32_t result){imm(3,result);imm(11,3);emit(0x44000002);};
     quit(42);check(pc<fail,"test ELF exceeds code budget");pc=fail;quit(9);
     std::ofstream f(filename,std::ios::binary);
     f.write(reinterpret_cast<const char*>(image.memory.data()),image.memory.size());check(bool(f),"ELF write failed");
 }
-void stream_from_disc(const char* own_clip,const std::filesystem::path& root) {
+void stream_from_disc(const char* own_clip,const std::filesystem::path& root,bool packets=false) {
     // No EBOOT or disc boot path is used. Load only the original generated ELF.
     const auto game=root/"PS3_GAME";std::filesystem::create_directories(game/"USRDIR");
     std::filesystem::copy_file(own_clip,game/"USRDIR"/"open.pam",std::filesystem::copy_options::overwrite_existing);
@@ -157,6 +177,31 @@ void stream_from_disc(const char* own_clip,const std::filesystem::path& root) {
     nova::HybridModuleManager modules;auto cpu=nova::load_elf(bytes,&modules);
     cpu.sysutil.disc=std::make_shared<nova::Bdvd>(root);
     check(nova::execute(cpu,1000000,&modules)==42,"PPU could not read, size, seek and identify a real pack");
+    if(packets) {
+        // The native harness, not a guest demux API, checks the guest-written
+        // filters against actual packets from the independent external mux.
+        auto parse=[&](bool audio) {
+            std::ifstream test(own_clip,std::ios::ate|std::ios::binary);
+            const auto size=test.tellg();check(size>0,"missing reference input");test.seekg(0);
+            nova::media::PamfProgram clip([&](std::span<uint8_t> dst){
+                test.read(reinterpret_cast<char*>(dst.data()),dst.size());return size_t(test.gcount());
+            },uint64_t(size));
+            nova::media::MpegProgramStream ps([&](auto dst){return clip.read(dst);});
+            const unsigned base=audio?audio_filter:video_filter;
+            const uint32_t major=cpu.load(base),minor=cpu.load(base+4);
+            size_t count=0,bytes=0;
+            while(auto packet=audio?ps.next_private1():ps.next_video()) {
+                if(packet->stream_id!=major || (audio && (packet->bytes.empty() || packet->bytes[0]!=minor))) continue;
+                if(audio) check(packet->bytes.size()>=4,"short LPCM private subheader");
+                ++count;bytes+=packet->bytes.size()-(audio?4:0);
+            }
+            check(count && bytes,"guest filter did not select actual PES payload");
+            if(audio) check(bytes==34560*4,"guest filter lost or included incorrect stereo PCM payload");
+            return count;
+        };
+        const auto v=parse(false),a=parse(true);
+        std::cout<<"Guest-produced AVC/LPCM filters matched "<<v<<" video PES and "<<a<<" audio PES"<<'\n';
+    }
     std::cout<<"PPU exit: 42; guest filesystem read header and first program-stream pack"<<'\n';
 }
 
@@ -186,7 +231,7 @@ int main(int argc,char** argv) try {
     if(argc==1) direct();
     else if((argc==3 || argc==4) && std::string_view(argv[1])=="--fixture")
         fixture(argv[2],argc==4?argv[3]:nullptr);
-    else if(argc==3 && std::string_view(argv[1])=="--mounted") stream_from_disc(argv[2],"pamf-open-external-disc");
+    else if(argc==3 && std::string_view(argv[1])=="--mounted") stream_from_disc(argv[2],"pamf-open-external-disc",true);
     else if(argc==2 && std::string_view(argv[1])=="--mini") minimal_disc();
     else return 2;
     return 0;
