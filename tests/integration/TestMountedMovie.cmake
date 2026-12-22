@@ -5,10 +5,10 @@ execute_process(COMMAND "${ASSEMBLER}" -mppc64 -mbig -o "${root}/player.o" "${SO
 execute_process(COMMAND "${COPY}" -O binary -j .text "${root}/player.o" "${root}/player.bin" COMMAND_ERROR_IS_FATAL ANY)
 set(pam "${CMAKE_CURRENT_BINARY_DIR}/pamf-oracle/av.pam")
 set(argb "${CMAKE_CURRENT_BINARY_DIR}/avc-reference/bt709.argb")
-execute_process(COMMAND "${PLAYER}" --disc-player "${root}/player.bin" "${pam}" "${argb}" "${disc}"
+execute_process(COMMAND "${PLAYER}" --disc-player "${root}/player.bin" "${pam}" "${argb}" "${CMAKE_CURRENT_BINARY_DIR}/pamf-oracle/stereo-ref.pcm" "${disc}"
     COMMAND_ERROR_IS_FATAL ANY)
 function(boot jit expected count)
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "NOVA_JIT=${jit}" NOVA_FRAME_STATS=1
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=NOVA_AUDIO "NOVA_JIT=${jit}" NOVA_FRAME_STATS=1
         "${NOVA}" --boot "${disc}" OUTPUT_VARIABLE out ERROR_VARIABLE trace RESULT_VARIABLE rc TIMEOUT 15)
     string(REGEX MATCHALL "NOVA_FRAME_TICK [0-9]+ [01]" ticks "${trace}")
     list(LENGTH ticks actual)

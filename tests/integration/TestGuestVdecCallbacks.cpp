@@ -5,6 +5,7 @@
 #include "media/VideoDecoder.hpp"
 #include "rsx/RSXContext.hpp"
 #include "filesystem/devices/DevBDVD.hpp"
+#include "audio/AudioSink.hpp"
 #include "../fixtures/SFO.hpp"
 #include <filesystem>
 #include <array>
@@ -52,21 +53,25 @@ B make_elf(bool avc,const std::vector<B>& units,bool show,std::span<const uint8_
     size_t input=0;for(auto& u:units)input+=u.size();
     Ppu p(mounted?mount_entry+player.size():payload+input);p.store(0,0x7f454c46);p.store(4,0x02020100);p.store(16,0x00020015);p.store(20,1);
     p.store(28,mounted?mount_entry:entry);p.store(36,64);p.store(52,0x00400038);p.store(56,0x00020000);
-    p.store(64,1);p.store(68,7);p.store(100,p.memory.size());p.store(108,show?io+(1u<<20):outputs+stride*(units.size()+1));
+    p.store(64,1);p.store(68,7);p.store(100,p.memory.size());p.store(108,mounted?0x400000:show?io+(1u<<20):outputs+stride*(units.size()+1));
     p.store(120,0x60000002);p.store(140,0x400);p.store(164,32);p.store(0x400,32);
-    p.store(0x404,0x1b434cec);p.store(0x418,0x440);p.store(0x41c,0x440+88+(show?44:0)+(mounted?44:0));
+    const unsigned base=mounted?0x200:0x440;
+    p.store(0x404,0x1b434cec);p.store(0x418,base);p.store(0x41c,base+88+(show?44:0)+(mounted?88:0));
     constexpr std::array<uint32_t,2> sm{0x32267a31,0x112a5ee9};
     constexpr std::array<uint32_t,6> ops{0xb6bbcd5d,0xc757c2aa,0x2bf4ddd2,0x824433f0,0x807c861a,0x16698e83};
-    lib(p,0x440,0x500,"cellSysmodule",0x520,0x540,sys,sm);lib(p,0x46c,0x510,"cellVdec",0x580,0x5a0,vd,ops);
+    lib(p,base,0x500,"cellSysmodule",0x520,0x540,sys,sm);lib(p,base+44,0x510,"cellVdec",0x580,0x5a0,vd,ops);
     if(show) {
         constexpr std::array<uint32_t,7> gcm{0x15bae46b,0x4ae8d215,0xa53d12ae,0xa547adde,
                                             0xa41ef7e8,0xe315a0b2,0x21397818};
-        lib(p,0x498,0x800,"cellGcmSys",0x810,0x830,gstubs,gcm);
+        lib(p,base+88,0x800,"cellGcmSys",0x810,0x830,gstubs,gcm);
         p.store(flipdesc,gcallback);p.store(flipdesc+4,toc);
     }
     if(mounted) {
         constexpr std::array<uint32_t,6> ids{0xb8436ee5,0x37f723f7,0x461534b4,0x9ab20793,0x71df326a,0x44f5c9e3};
-        lib(p,0x4c4,0x8d0,"cellPamf",0x8e0,0x900,0x920,ids);
+        lib(p,base+132,0x8d0,"cellPamf",0x8e0,0x900,0x920,ids);
+        constexpr std::array<uint32_t,10> audio{0x0b168f92,0xcd7bc431,0x74a66af0,0x04af134e,0x377e0cd9,
+                                               0x89be28f2,0x5b1e2c73,0xff3626fd,0x4129fe2d,0xca5ac370};
+        lib(p,base+176,0xa00,"cellAudio",0xa10,0xa40,0xa80,audio);
         constexpr char file[]="/dev_bdvd/PS3_GAME/USRDIR/open.pam";
         std::memcpy(p.memory.data()+mount_path,file,sizeof(file));
         std::copy(player.begin(),player.end(),p.memory.begin()+mount_entry);
@@ -133,6 +138,7 @@ B make_elf(bool avc,const std::vector<B>& units,bool show,std::span<const uint8_
     const auto retry=a.pc;hcall(5);a.imm(7,0);a.cmp(3,7);
     auto closed=a.placeholder(0x41820000);a.expect(3,0x80610103);a.imm(3,200);a.syscall(141);a.jump(retry);
     a.condpatch(closed,a.pc);hcall(1);a.expect(3,0x80610101); // stale handle cannot restart
+    if(mounted)a.jump(mount_entry+8,true); // drain and close guest audio port
     a.imm(3,0x24+avc);a.jump(sys+4,true);a.expect(3,0);a.quit(42);
     check(a.pc<fail,"guest program overlaps exit path");a.pc=fail;a.quit(9);
     a.pc=cb;a.emit(0x7fc802a6); // mflr r30
@@ -152,6 +158,7 @@ B make_elf(bool avc,const std::vector<B>& units,bool show,std::span<const uint8_
         a.lw(8,pics);a.emit(0x71090001); // andi. r9,r8,1
         a.emit(0x5528801e); // slwi r8,r9,16
         a.lw(7,display);a.emit(0x7ca83a14);a.imm(4,fmt);hcall(4);a.expect(3,0,cbfail);
+        if(mounted)a.jump(mount_entry+4,true); // present against the audio read cursor
         a.lw(8,pics);a.emit(0x71040001);a.lw(3,drawbuf);gcm(6);a.expect(3,0,cbfail);
         a.lw(8,pics);a.emit(0x39080001);a.sw(8,pics);
         a.emit(0x1d080008); // next FIFO PUT offset = 8 * accepted flips
@@ -172,7 +179,7 @@ B make_elf(bool avc,const std::vector<B>& units,bool show,std::span<const uint8_
 }
 }
 int main(int argc,char** argv) try {
-    if(argc==6 && std::string_view(argv[1])=="--disc-player") {
+    if(argc==7 && std::string_view(argv[1])=="--disc-player") {
         // Only a newly assembled player is embedded. The PAMF is a separate disc
         // file; only guest LV2 reads expose it to the emulator. Pixels are an
         // external assertion in the presenter, never injected into guest RAM.
@@ -186,33 +193,52 @@ int main(int argc,char** argv) try {
         };
         auto player=readfile(argv[2]);check(!player.empty(),"empty assembled player");
         const auto generated=make_elf(true,{},true,player);
-        auto root=std::filesystem::path(argv[5]),game=root/"PS3_GAME",usr=game/"USRDIR";
+        auto root=std::filesystem::path(argv[6]),game=root/"PS3_GAME",usr=game/"USRDIR";
         std::filesystem::create_directories(usr);write(usr/"EBOOT.BIN",generated);write(game/"PARAM.SFO",sample_sfo());
         std::filesystem::copy_file(argv[3],usr/"open.pam",std::filesystem::copy_options::overwrite_existing);
-        auto ref=readfile(argv[4]);
+        auto ref=readfile(argv[4]);const auto audio_ref=readfile(argv[5]);
+        struct Capture final : AudioSink {
+            std::vector<int16_t> samples;
+            void submit(const StereoBlock& block) override {samples.insert(samples.end(),block.begin(),block.end());}
+        };
         auto verify=[&](bool playable,unsigned selected_index) {
-            size_t shown=0;
+            size_t shown=0,max_late=0;
             HybridModuleManager mods;auto cpu=load_elf(generated,&mods);cpu.sysutil.disc=std::make_shared<Bdvd>(root);
+            auto sink=std::make_shared<Capture>();cpu.sysutil.audio.sink=sink;
             cpu.sysutil.present_frame=[&](std::span<const uint8_t> image,uint32_t w,uint32_t h){
                 check(w==128 && h==72 && image.size()==w*h*4 && shown+image.size()<=ref.size(),"wrong disc movie frame");
                 check(std::equal(image.begin(),image.end(),ref.begin()+shown),"disc movie pixels differ");
+                const size_t want=(shown/image.size())*1920,heard=sink->samples.size()/2;
+                check(heard>=want,"guest flip is ahead of the audio cursor");
+                max_late=std::max(max_late,heard-want);
                 shown+=image.size();
             };
             auto rc=execute(cpu,5000000,&mods);
             if(!playable) {
-                check(rc==9 && !shown && !cpu.load(aus) && !cpu.load(flips),"unselected bytes reached the screen");
+                check(rc==9 && !shown && !cpu.load(aus) && !cpu.load(flips) && sink->samples.empty(),"unselected bytes reached the screen");
                 return;
             }
             check(rc==42 && shown==18*128*72*4 && shown==ref.size() &&
                   cpu.load(aus)==18 && cpu.load(pics)==18 && cpu.load(flips)==18 &&
                   cpu.load(0x7400+32)==selected_index,"disc player did not deliver all 18 pictures from its selection");
-            std::cout<<"mounted two-track PAMF: AVC index "<<selected_index<<", 18 video flips, "<<shown<<" matching ARGB bytes\n";
+            check(audio_ref.size()==138240 && sink->samples.size()*2>=audio_ref.size(),"truncated audio output");
+            check(!cpu.sysutil.audio.initialized && !cpu.sysutil.audio.loaded && !cpu.event_queues.has_audio_subscribers(),
+                  "guest movie left audio resources active");
+            for(size_t i=0;i<audio_ref.size()/2;++i)
+                check(uint16_t(sink->samples[i])==(uint16_t(audio_ref[i*2])|(uint16_t(audio_ref[i*2+1])<<8)),
+                      "guest mixer PCM differs from the original stereo WAV");
+            check(std::all_of(sink->samples.begin()+audio_ref.size()/2,sink->samples.end(),[](int16_t x){return !x;}),
+                  "non-silent samples after the end");
+            std::cout<<"34560 stereo sample pairs from guest cellAudio; mounted two-track PAMF: AVC index "<<selected_index<<", 18 video flips, "<<shown<<" matching ARGB bytes; max observed audio lead "<<max_late<<" samples\n";
         };
         verify(true,0); // preserve an independently generated, unmodified primary input
         auto file=readfile(argv[3]);
         check(file.size()>2048 && file[0x87]==2 && file[0x88]==0x1b && file[0xb8]==0x80,"unexpected source layout");
         std::swap_ranges(file.begin()+0x88,file.begin()+0xb8,file.begin()+0xb8);
         write(usr/"open.pam",file);verify(true,1); // directory order changed, video payload did not
+        file[0x8d]=0x47; // selected LPCM substream does not exist in the generated PES
+        write(usr/"open.pam",file);verify(false,1);
+        file[0x8d]=0x40;
         file[0xbc]=0xe7; // selected AVC id now has no matching PES
         write(usr/"open.pam",file);verify(false,1);
         std::filesystem::copy_file(argv[3],usr/"open.pam",std::filesystem::copy_options::overwrite_existing);

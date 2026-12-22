@@ -592,3 +592,9 @@ It is assembled from source by separately installed GNU binutils; no
 toolchain binary, vendor code, codec sample, PAMFtool or FFmpeg data is
 included. Both tracks are regenerated from synthetic sources as described
 in the [guest movie reference](docs/mpeg2-host-decode.md).
+
+
+The same original PPC fixture's block producer uses the ordinary
+[PSL1GHT audio ring and notify API](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/audio/audio.h).
+No audio samples are shipped; an independent FFmpeg-generated stereo WAV
+provides the exact output reference for the host mixer sink.

@@ -293,16 +293,30 @@ then walks the bounded program stream, gathering only selected PES payloads.
 It detects Annex B access-unit delimiters **after** gathering those bytes, so
 a delimiter need not be aligned to a file sector or packet. Its descriptors
 go to the actual `cellVdecDecodeAu` import and callback-driven GCM scanout.
-The two-track test mux contains a real second, interleaved LPCM stream.
+The second track is interleaved 48-kHz stereo LPCM. The guest discovers its
+private stream ID from the reader, collects its payload across PES boundaries
+and converts signed samples to big-endian float in guest instructions. It
+prefills the actual `cellAudio` ring, starts its port, waits on LV2 audio
+notifications, discovers all released slots via the guest read index, and
+refills them. Its PICOUT callback paces the known 25-Hz fixture against the
+audio cursor; it drains and closes the port after the last picture.
 
 The presenter compares all 663,552 ARGB bytes of 18 pictures (128×72)
 against independent FFmpeg conversion; the same pixels are required with
-the stream directory reversed. A selected video ID with no matching PES, a
+the stream directory reversed. A capture at the normal mixer sink compares all
+34,560 sample pairs (138,240 bytes) with the independently generated source
+WAV. It does not substitute an audio source. Each frame must be shown after
+its intended sample position; the measured audio lead is printed, not claimed
+as a hardware latency guarantee. An absent video ID or LPCM substream, a
 missing file, and a truncated file must yield no flips. Normal frontend
 boot with and without JIT must complete exactly 18 non-draw flips.
 
 The PPC source is a **limited example player**, not a new guest cellDmux
 export: it uses a fixed test display, at most 512 KiB of input, at most
-64 AVC AUs, one AUD per AU, no explicit clocks, and no sound playback.
+64 AVC AUs, one AUD per AU, fixed 25-Hz presentation and complete 256-frame
+stereo blocks. It does not yet consume arbitrary original PTS/DTS or handle
+variable-rate streams. For manual playback configure `NOVA_SDL_AUDIO=ON`
+and set `NOVA_AUDIO=sdl` before boot, or use the existing Windows audio
+backend. The automated result verifies the normal mixer output, not speakers.
 No decoder ABI is invented and no title compatibility, physical display,
-synchronized playback or game FPS is inferred.
+general-purpose media player or game FPS is inferred.
