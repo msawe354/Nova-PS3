@@ -138,6 +138,33 @@ void projective_lookup() {
         check(s.pixel(x,y)==color(5,1),"TXP ignored source swizzle, literal or divisor sign");
 }
 
+void fragment_window_w() {
+    Scene s(8,4,true);
+    constexpr unsigned mov=(1u<<24)|(15u<<9)|1,always=7u<<18;
+    for(unsigned i=0;i<3;i++) {
+        const float w=i?2.f:1.f;
+        const std::array<float,4> pos={(i==1?3.f:-1.f)*w,(i==2?3.f:-1.f)*w,0.f,w};
+        for(unsigned j=0;j<4;j++) s.p.store(vertices+32*i+4*j,std::bit_cast<unsigned>(pos[j]));
+    }
+    auto source=[&](unsigned swizzle) {
+        const Quad op{mov,always|(swizzle<<9)|1u,0,0}; // MOV R0, WPOS.<swizzle>
+        for(unsigned j=0;j<4;j++) s.p.store(s.c.local+fp+4*j,std::rotl(op[j],16));
+    };
+    source(0xff);s.draw();
+    check(shaders_for_draw(s.p,s.c).fragment.inputs==0,"WPOS must not consume a vertex varying");
+    for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++) {
+        // Screen-space interpolation of 1/clipW: barycentrics B=(2x+1)/32,
+        // C=(2y+1)/16, and 1/W=1-(B+C)/2. No conversion lands on a UNORM tie.
+        const unsigned k=64-(2*x+1)-2*(2*y+1),v=(255*k+32)/64;
+        check(s.pixel(x,y)==v*0x01010101u,"fragment WPOS.w is not interpolated reciprocal clip W");
+    }
+    source(0xe4); // X/Y origin and pixel-center conventions aren't implemented here.
+    try {(void)shaders_for_draw(s.p,s.c);throw std::runtime_error("accepted unsupported WPOS lanes");}
+    catch(const std::runtime_error& e) {
+        if(std::string_view(e.what())!="unsupported GCM fragment position components") throw;
+    }
+}
+
 void writes_and_reuse() {
     Scene s(128,72,true);
     s.draw();s.verify_all();s.draw();
@@ -604,12 +631,14 @@ int main(int argc,char** argv) try {
     if(argc==2 && std::string_view(argv[1])=="--bc1-reference") block_texture(true);
     else if(argc==2 && std::string_view(argv[1])=="--bc2-reference") block_alpha(false,true);
     else if(argc==2 && std::string_view(argv[1])=="--bc3-reference") block_alpha(true,true);
+    else if(argc==2 && std::string_view(argv[1])=="--wpos") fragment_window_w();
     else if(argc==2 && std::string_view(argv[1])=="--txp") projective_lookup();
     else if(argc==2 && std::string_view(argv[1])=="--benchmark") {
         Scene warm(1280,720,false);warm.draw();
         for(bool dense:{false,true})
             for(unsigned i=0;i<5;i++) {bench(i&1,dense);bench(!(i&1),dense);}
     } else {
+        fragment_window_w();
         projective_lookup();
         writes_and_reuse();
         staging_and_predecessor();

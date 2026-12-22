@@ -17,6 +17,7 @@ struct Builder {
     Id next=1,ext=next++,void_t=next++,fn=next++,f32=next++,vec=next++,vec2=next++,vec3=next++,main=next++;
     Id image_type{},sampled{},boolean{},boolvec{};
     std::array<Id,Context::max_draw_textures> samplers{};
+    Id fragcoord{};
     bool fragment;
     static void emit(Words& dst,Id op,const Words& args) {
         dst.push_back((Id(args.size()+1)<<16)|op);
@@ -66,6 +67,15 @@ struct Builder {
         interfaces.push_back(id);
         emit(decorations,71,{id,position?11u:30u,position?0u:index});
         return id;
+    }
+    Id fragment_coord() {
+        if(!fragcoord) {
+            const Id var=variable(1,vec);
+            interfaces.push_back(var);
+            emit(decorations,71,{var,11,15}); // BuiltIn FragCoord, not a varying location
+            fragcoord=op(61,{var});
+        }
+        return fragcoord;
     }
     Id input(unsigned i) {
         if(i>=16) throw std::runtime_error("unsupported GCM shader input");

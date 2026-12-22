@@ -36,7 +36,12 @@ Shader translate_fragment(const Context& ctx,std::span<const Quad> code) {
             case 0:id=r[(bits>>2)&127];break;
             case 1: {
                 auto attr=(header>>13)&15;
-                if(attr==1 || attr==2) id=b.input(attr);
+                if(attr==0) {
+                    // FragCoord.w is independent of origin and pixel-center modes.
+                    // Do not treat the other WPOS lanes as ordinary guest varyings.
+                    if(((bits>>9)&255)!=0xff) throw std::runtime_error("unsupported GCM fragment position components");
+                    id=b.fragment_coord();
+                } else if(attr==1 || attr==2) id=b.input(attr);
                 else if(attr>=4 && attr<=12) id=b.input(attr+3);
                 else throw std::runtime_error("unsupported GCM fragment input");
                 break;
