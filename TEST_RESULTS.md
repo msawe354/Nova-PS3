@@ -29,3 +29,17 @@ ctest --preset linux-asan-ubsan
 При нестандартном SDK добавьте к первой команде `-DNOVA_VULKAN_HEADERS=/path/to/include`. Пресет не использует диск игры и не измеряет производительность. Он собирает C++ Debug с `-fsanitize=address,undefined`: PPU, VMX, SPU integer, списки MFC, потоки, диалоги, callbacks, геймпад, SaveData, трофеи, MPEG-2 PS/AU. Для UB первый отчёт останавливает тест. По умолчанию не отключаем проверку утечек. В конкретной песочнице без поддержки LSan используйте `ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 ctest --preset linux-asan-ubsan` и явно указывайте, что утечки не проверены. Это не ThreadSanitizer и не тест аппаратного GPU.
 
 Срез ядра cde4cda: GCC 14.2.0, Linux x86-64, Debug. Две проверки одного набора (прямой CTest и через пресет): 12/12 за 0,15 с и 12/12 за 0,17 с, без отчётов ASan/UBSan; `detect_leaks=0`. Эти проверки не заменяют полный Release CTest.
+
+## Гостевая С-программа от внешнего компилятора
+
+`-DNOVA_PPC64_COMPILER_TESTS=ON` включает `compiled_ppc64_guest` (Node, Clang с PPC64 target и ld.lld). При необходимости задайте полные пути `NOVA_PPC64_CLANG` и `NOVA_PPC64_LLD`. Сборка и тест:
+
+```sh
+cmake -S . -B build/compiled -G Ninja -DNOVA_PPC64_COMPILER_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/compiled --target nova
+ctest --test-dir build/compiled -V -R '^compiled_ppc64_guest$'
+```
+
+Исходная [С-модель и точка входа](tests/fixtures/compiled_ppc/) и независимый [JS-оракул](tests/integration/TestCompiledPpc.cjs) написаны для этого теста. [Кросс-компилятор Clang](https://clang.llvm.org/docs/CrossCompilation.html) и [LLD ELF](https://lld.llvm.org/ELF/index.html) генерируют обычный статический PPC64 BE ELF с прямой точкой входа ABI v2; объектные и исполняемые файлы временные и не публикуются. Не используются PS3 SDK, системная прошивка, ресурсы игры. Проверяются вычисления в целых числах, ветвление, вызов функции, стек и контрольная сумма 257 тиков модели, а не полный ABI коммерческого титула или вывод RSX.
+
+Clang/LLD 19.1.7, Linux x86-64: три seed (1, 7, 32767), два уровня O0/O2 и оба режима JIT/интерпретатора. **12 из 12** результатов совпали с JS: 1948593493, 1267399755 и 2073668376. На x86-64 отдельно проверяется ненулевое число действительно выполненных native-инструкций при JIT и ноль при его отключении. Прирост скорости не измерялся.
