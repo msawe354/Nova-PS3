@@ -61,6 +61,17 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
                        badfd=0x8001002a,io=0x8001002b;
     auto& s=p.sysutil;
     auto a=p.gpr[3],b=p.gpr[4],c=p.gpr[5],d=p.gpr[6];
+    // Resize a guest-owned VFS buffer. Existing descriptors keep independent
+    // offsets; their subsequent read/stat/append observes the new shared size.
+    auto resize_file=[&](DiscFileTable::Buffer& file,uint64_t size)->uint32_t {
+        if(size==file.size()) return 0;
+        if(size>DiscFileTable::capacity ||
+           (size>file.size() && size-file.size()>s.files->free_bytes())) return 0x80010023;
+        file.resize(static_cast<size_t>(size));
+        file.modified=std::time(nullptr);
+        if(file.cache) s.files->cache_dirty=true;
+        return 0;
+    };
     auto writable=[&](uint64_t addr,uint64_t n){
         if(!addr) return false;
         try {p.translate(addr,n,MemoryManager::Write);return true;}
@@ -68,7 +79,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
     };
     auto result=[&](uint64_t n){ if(d) {p.store(d,n>>32); p.store(d+4,n);} };
     if((op==808 || op==809) && !writable(b,52)) return fault;
-    if(op==801 || op==805 || op==808 || op==811 || op==813 || op==814 || op==840) {
+    if(op==801 || op==805 || op==808 || op==811 || op==813 || op==814 || op==831 || op==840) {
         if(!a || (op==801 && !writable(c,4))) return fault;
         std::string path;
         for(;;++a) {
@@ -79,9 +90,18 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
             if(path.size()>=1024) return invalid;
             path+=char(p.memory[offset]);
         }
-        if(op!=801 && path.ends_with('/')) path.pop_back();
+        if(op!=801 && op!=831 && path.ends_with('/')) path.pop_back();
         if((path==cache_root || path.starts_with(DiscFileTable::cache_prefix)) &&
            (!s.files || !s.files->cache_mounted)) return missing;
+        if(op==831) {
+            if(path=="/dev_bdvd" || path.starts_with("/dev_bdvd/")) return 0x80010026;
+            if(!s.files) return missing;
+            if(s.files->directories.contains(path)) return 0x80010012;
+            if(!s.files->writable_path(path)) return missing;
+            auto file=s.files->files.find(path);
+            if(file==s.files->files.end()) return missing;
+            return resize_file(*file->second,b);
+        }
         if(op==840) {
             if(!writable(b,4) || !writable(c,8)) return fault;
             if(path!="/dev_hdd0" && path!="/dev_hdd1" &&
@@ -254,6 +274,10 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         return 0;
     }
     if(!f.stream.is_open() && !f.buffer) return badfd;
+    if(op==832) {
+        if(!f.buffer || !(f.flags&3)) return badfd;
+        return resize_file(*f.buffer,b);
+    }
     if(op==804) {
         if(f.buffer) f.buffer.reset(); else f.stream.close();
         return 0;

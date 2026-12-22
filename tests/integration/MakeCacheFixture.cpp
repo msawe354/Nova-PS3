@@ -54,6 +54,33 @@ void write_elf(const std::filesystem::path& file,std::string_view mode) {
         lwz(3,fd);li(4,data);li(5,4);li(6,bytes);syscall(803);require_eq(3,0);
         lwz(7,bytes+4);require_eq(7,4);
         lwz(3,fd);syscall(804);require_eq(3,0);
+    } else if(mode=="resize" || mode=="resized") {
+        const bool modify=mode=="resize";
+        li(3,path);li(4,modify?2:0);li(5,fd);syscall(801);require_eq(3,0);
+        if(modify) {
+            // Shrink by name, then grow through the pre-existing descriptor.
+            // Both operations must preserve its file position.
+            lwz(3,fd);li(4,4);li(5,0);li(6,bytes);syscall(818);require_eq(3,0);
+            li(3,path);li(4,3);syscall(831);require_eq(3,0);
+            lwz(3,fd);li(4,6);syscall(832);require_eq(3,0);
+            lwz(3,fd);li(4,0);li(5,1);li(6,bytes);syscall(818);require_eq(3,0);
+            lwz(7,bytes+4);require_eq(7,4);
+            // A rejected sparse growth must leave the file and the held fd alone.
+            lwz(3,fd);emit(0x3c800401);syscall(832); // lis r4,0x0401: >64 MiB
+            emit(0x6c638001);require_eq(3,0x23);
+            lwz(3,fd);li(4,0);li(5,0);li(6,bytes);syscall(818);require_eq(3,0);
+        }
+        // A fresh launch sees the same bytes, including a zero tail after regrowth.
+        li(7,0xffff);emit(0x90e00000|data);emit(0x90e00000|(data+4));
+        lwz(3,fd);li(4,data);li(5,8);li(6,bytes);syscall(802);require_eq(3,0);
+        lwz(7,bytes+4);require_eq(7,6);
+        lwz(7,data);require_eq(7,0x5400);
+        emit(0xa0e00000|(data+4));require_eq(7,0); // lhz r7,data+4
+        if(!modify) {
+            lwz(3,fd);li(4,1);syscall(832);
+            emit(0x6c638001);require_eq(3,0x2a); // read-only fd
+        }
+        lwz(3,fd);syscall(804);require_eq(3,0);
     } else if(mode=="clear" || mode=="interrupted") {
         bl(clear);require_eq(3,0);
         if(mode=="interrupted") emit(0); // Trap after changing the in-memory cache.
@@ -79,6 +106,6 @@ void write_elf(const std::filesystem::path& file,std::string_view mode) {
 }
 int main(int argc,char**) try {
     if(argc!=1) return 2;
-    for(auto mode:{"write","read","clear","other","missing","interrupted","before-mount"}) write_elf(std::string(mode)+".elf",mode);
+    for(auto mode:{"write","read","clear","other","missing","interrupted","before-mount","resize","resized"}) write_elf(std::string(mode)+".elf",mode);
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
