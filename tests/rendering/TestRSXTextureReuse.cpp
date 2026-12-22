@@ -3,6 +3,8 @@
 #include "rsx/shaders/ShaderProgram.hpp"
 #include <bit>
 #include <chrono>
+#include <cmath>
+#include <limits>
 #include <cstring>
 #include <iostream>
 #include <fstream>
@@ -172,28 +174,32 @@ void fragment_window_w() {
     }
 }
 
+void classify_scalar(Scene& s,unsigned opcode,unsigned input,bool twice,unsigned expected,bool nan=false,bool equal=true,unsigned relation=15) {
+    constexpr unsigned all=15u<<9,always=7u<<18,id=0xe4u<<9;
+    unsigned pc=0;
+    auto emit=[&](Quad q) {
+        for(unsigned i=0;i<4;i++) s.p.store(s.c.local+fp+16*pc+4*i,std::rotl(q[i],16));
+        ++pc;
+    };
+    // Only the first component of the swizzled operand (Y here) is read.
+    emit({(opcode<<24)|all|2,always|(0xe1u<<9)|2,0,0});
+    emit({0x7fc00000,input,0x41200000,0xbf800000});
+    if(twice) emit({(opcode<<24)|all|2,always|id|4,0,0}); // signed zero => signed infinity
+    if(nan) emit({(14u<<24)|all|1,always|id|4,id|4,0}); // SNE R1,R1 observes NaN
+    else {
+        emit({(relation<<24)|all|1,always|id|4,id|2,0}); // compare before UNORM
+        emit({expected,expected,expected,expected});
+    }
+    for(unsigned i=0;i<s.w*s.h;i++) s.p.store(s.c.local+4*i,0x12345678);
+    s.draw();
+    for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++)
+        check(s.pixel(x,y)==(equal?0xffffffffu:0u),"fragment scalar classification or replication failed");
+}
+
 void fragment_reciprocal_specials() {
     Scene s(8,4,true);
-    constexpr unsigned all=15u<<9,always=7u<<18,id=0xe4u<<9;
     auto classify=[&](unsigned input,bool twice,unsigned expected,bool nan=false,bool equal=true) {
-        unsigned pc=0;
-        auto emit=[&](Quad q) {
-            for(unsigned i=0;i<4;i++) s.p.store(s.c.local+fp+16*pc+4*i,std::rotl(q[i],16));
-            ++pc;
-        };
-        // Only the first component of the swizzled operand (Y here) is read.
-        emit({(26u<<24)|all|2,always|(0xe1u<<9)|2,0,0});
-        emit({0x7fc00000,input,0x41200000,0xbf800000});
-        if(twice) emit({(26u<<24)|all|2,always|id|4,0,0}); // signed zero => signed infinity
-        if(nan) emit({(14u<<24)|all|1,always|id|4,id|4,0}); // SNE R1,R1 observes NaN
-        else {
-            emit({(15u<<24)|all|1,always|id|4,id|2,0}); // SEQ before UNORM
-            emit({expected,expected,expected,expected});
-        }
-        for(unsigned i=0;i<s.w*s.h;i++) s.p.store(s.c.local+4*i,0x12345678);
-        s.draw();
-        for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++)
-            check(s.pixel(x,y)==(equal?0xffffffffu:0u),"fragment RCP classification or replication failed");
+        classify_scalar(s,26,input,twice,expected,nan,equal);
     };
     classify(0x41000000,false,0x3e000000); // 8 -> 1/8 across every lane
     classify(0xc1000000,false,0xbe000000);
@@ -204,6 +210,32 @@ void fragment_reciprocal_specials() {
         classify(sign|0x7f800000,true,sign|0x7f800000);
     }
     classify(0x7fc01234,false,0,true);
+}
+
+void fragment_exp_log() {
+    Scene s(8,4,true);
+    constexpr unsigned ex2=28,lg2=29,inf=0x7f800000,ninf=0xff800000;
+    auto probe=[&](unsigned op,unsigned in,unsigned out,bool nan=false) {
+        classify_scalar(s,op,in,false,out,nan);
+    };
+    // Normal results are approximations. Compare to a bracket around the CPU
+    // reference with the NV accuracy bound and outward-rounded float endpoints.
+    auto approximate=[&](unsigned op,float x) {
+        const double reference=op==ex2?std::exp2(double(x)):std::log2(double(x));
+        const double bound=std::ldexp(op==ex2?std::exp2(std::floor(double(x))):1.,-22);
+        const auto inf_f=std::numeric_limits<float>::infinity();
+        const auto lo=std::nextafter(float(reference-bound),-inf_f),hi=std::nextafter(float(reference+bound),inf_f);
+        for(auto [cmp,limit]:{std::pair{13u,lo},std::pair{10u,hi}}) // SGT, SLT
+            classify_scalar(s,op,std::bit_cast<unsigned>(x),false,std::bit_cast<unsigned>(limit),false,true,cmp);
+    };
+    for(float x:{3.f,-2.f,.5f}) approximate(ex2,x);
+    for(float x:{4.f,.25f,1.5f}) approximate(lg2,x);
+    for(unsigned sign:{0u,0x80000000u}) {
+        probe(ex2,sign,0x3f800000);probe(lg2,sign,ninf);
+    }
+    probe(ex2,inf,inf);probe(ex2,ninf,0);probe(lg2,inf,inf);
+    probe(lg2,0xbf800000,0,true);probe(lg2,ninf,0,true);
+    probe(ex2,0x7fc04567,0,true);probe(lg2,0x7fc04567,0,true);
 }
 
 void writes_and_reuse() {
@@ -835,6 +867,7 @@ int main(int argc,char** argv) try {
     if(argc==2 && std::string_view(argv[1])=="--bc1-reference") block_texture(true);
     else if(argc==2 && std::string_view(argv[1])=="--bc2-reference") block_alpha(false,true);
     else if(argc==2 && std::string_view(argv[1])=="--bc3-reference") block_alpha(true,true);
+    else if(argc==2 && std::string_view(argv[1])=="--fp-exp-log") fragment_exp_log();
     else if(argc==2 && std::string_view(argv[1])=="--rcp") {fragment_window_w();fragment_reciprocal_specials();}
     else if(argc==2 && std::string_view(argv[1])=="--wpos") fragment_window_w();
     else if(argc==2 && std::string_view(argv[1])=="--txp") projective_lookup();
@@ -843,7 +876,7 @@ int main(int argc,char** argv) try {
         for(bool dense:{false,true})
             for(unsigned i=0;i<5;i++) {bench(i&1,dense);bench(!(i&1),dense);}
     } else {
-        fragment_window_w();fragment_reciprocal_specials();
+        fragment_window_w();fragment_reciprocal_specials();fragment_exp_log();
         projective_lookup();
         writes_and_reuse();
         staging_and_predecessor();

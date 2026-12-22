@@ -6,7 +6,7 @@ namespace {
 unsigned operands(unsigned opcode) {
     switch(opcode) {
     case 0:return 0;
-    case 1:case 16:case 17:case 23:case 24:case 26:return 1;
+    case 1:case 16:case 17:case 23:case 24:case 26:case 28:case 29:return 1;
     case 2:case 3:case 5:case 6:case 7:case 8:case 9:
     case 10:case 11:case 12:case 13:case 14:case 15:return 2;
     case 4:return 3;
@@ -55,6 +55,8 @@ Shader translate_fragment(const Context& ctx,std::span<const Quad> code) {
             Id value;
             if(opcode==23 || opcode==24) value=b.texture((header>>17)&15,args[0],opcode==24);
             else if(opcode==26) value=b.reciprocal(args[0],false);
+            else if(opcode==28 || opcode==29)
+                value=b.scalar_approximation(args[0],opcode==28?Builder::ScalarApprox::Exp2:Builder::ScalarApprox::Log2);
             else value=b.arithmetic(opcode,args[0],args[1],args[2]);
             auto scale=(q[2]>>28)&7;
             if(scale==4) throw std::runtime_error("invalid GCM result scale");
