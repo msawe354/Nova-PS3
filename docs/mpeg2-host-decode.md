@@ -103,8 +103,8 @@ ordinary video PES stream (MPEG-2 or Annex B AVC) and an optional 16-bit,
 bounded nested and entry-table extents. It identifies the codec/stream ID from
 the header and exposes only the declared program-stream payload. AVC is
 reassembled across PES boundaries before decoding. This diagnostic returns
-pixels, not synchronized playback: it does not implement AVC PES timing,
-seeking, alternate audio formats or guest cellPamf/cellDmux imports.
+pixels, not synchronized playback: it does not implement a presentation clock,
+seeking, alternate audio formats or guest cellDmux imports.
 
 The external [PAMFtool](https://github.com/ravenDS/PAMFtool/releases/tag/v1.6.0)
 (GPLv3, not a Nova dependency) is used **only** as an optional independent muxer
@@ -189,3 +189,20 @@ The mounted PPC test gets the minimum size, reads that many bytes through
 LV2, enumerates both tracks and uses the types/channels it actually discovered
 to obtain the filters checked against real packets. A reversed directory with
 nonzero channel numbers and two copied guest readers is tested separately.
+
+### AVC timestamps from a program stream
+
+`AvcPesUnits` keeps the original 33-bit 90 kHz clocks of the selected video
+PES. Per [ITU-T H.222.0](https://www.itu.int/rec/T-REC-H.222.0), a clock applies
+only to the first AVC access unit starting inside that PES, not necessarily
+to the first bytes of an AU returned by the next read. The parser tracks stream
+byte ranges, including split delimiters and multiple AUs sharing a packet.
+Raw Annex B has no PES clocks. Missing timestamps remain absent; no rate is
+assumed. The standalone decoder prints a count of output pictures that actually
+had a PTS; this is not a playback schedule or an FPS measurement.
+
+The external reference test compares each AVC AU size, original PTS and DTS,
+and each decoded frame's PTS in display order against separate FFprobe reads of
+the generated multiplexed input. An independent stress fixture covers a zero
+PTS, a 33-bit timestamp, a clocked AU whose start code crosses packet boundaries,
+and irrelevant second-stream clocks. Malformed/dense timestamp input is rejected.

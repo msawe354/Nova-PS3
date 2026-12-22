@@ -203,10 +203,12 @@ if(NOVA_AVC_REFERENCE_TEST)
     if(NOT NOVA_MPEG2_DECODE OR NOT NOVA_FFMPEG_TESTS)
         message(FATAL_ERROR "NOVA_AVC_REFERENCE_TEST requires NOVA_MPEG2_DECODE and NOVA_FFMPEG_TESTS")
     endif()
+    add_executable(avc_pes_clocks_tests integration/TestAvcPesClocks.cpp)
+    target_link_libraries(avc_pes_clocks_tests PRIVATE nova_mpeg2_decode nova_core)
     add_executable(avc_guest_decode_tests integration/TestAvcGuestDecode.cpp)
     target_link_libraries(avc_guest_decode_tests PRIVATE nova_mpeg2_decode nova_core)
     add_test(NAME avc_guest_reference COMMAND "${CMAKE_COMMAND}"
-        "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}" "-DCHECK=$<TARGET_FILE:avc_guest_decode_tests>" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
+        "-DFFMPEG=${NOVA_FFMPEG}" "-DFFPROBE=${NOVA_FFPROBE}" "-DCLOCKS=$<TARGET_FILE:avc_pes_clocks_tests>" "-DCHECK=$<TARGET_FILE:avc_guest_decode_tests>" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestAvcReference.cmake")
     set_tests_properties(avc_guest_reference PROPERTIES TIMEOUT 30)
 endif()
@@ -221,6 +223,7 @@ if(NOVA_PAMF_ORACLE)
     set_tests_properties(mpeg2_native_reference PROPERTIES FIXTURES_SETUP generated_mpeg2_clip)
     set_tests_properties(avc_guest_reference PROPERTIES FIXTURES_SETUP generated_avc_clip)
     add_test(NAME pamf_generated_reference COMMAND "${CMAKE_COMMAND}" "-DFFMPEG=${NOVA_FFMPEG}"
+        "-DFFPROBE=${NOVA_FFPROBE}" "-DCLOCKS=$<TARGET_FILE:avc_pes_clocks_tests>"
         "-DGUESTMETA=$<TARGET_FILE:pamf_guest_metadata_tests>" "-DNOVA=$<TARGET_FILE:nova>"
         "-DPCM=$<TARGET_FILE:nova_pamf_pcm>" "-DPAMFTOOL=${NOVA_PAMF_ORACLE}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestPamfOracle.cmake")

@@ -73,3 +73,13 @@ execute_process(COMMAND "${GUESTMETA}" --mounted "${dir}/av.pam" OUTPUT_VARIABLE
 if(NOT mounted MATCHES "PPU exit: 42; guest filesystem read header and first program-stream pack")
     message(FATAL_ERROR "guest mounted I/O did not complete")
 endif()
+
+# FFprobe sees the original muxed PS directly, not the Nova parser's output.
+execute_process(COMMAND "${FFPROBE}" -v error -skip_initial_bytes 2048 -f mpeg -select_streams v
+    -show_packets -show_entries packet=pts,dts,size -of csv=p=0 "${dir}/av.pam"
+    OUTPUT_FILE "${dir}/video-clocks.csv" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${FFPROBE}" -v error -skip_initial_bytes 2048 -f mpeg -select_streams v
+    -show_frames -show_entries frame=pts -of default=nw=1 "${dir}/av.pam"
+    OUTPUT_FILE "${dir}/frame-clocks.txt" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CLOCKS}" --pamf "${dir}/av.pam" "${dir}/video-clocks.csv" "${dir}/frame-clocks.txt"
+    COMMAND_ERROR_IS_FATAL ANY)

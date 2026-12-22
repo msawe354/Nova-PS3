@@ -1,6 +1,7 @@
 // Diagnostic for unprotected MPEG-2 PS (video stream 0xe0) or raw Annex B AVC.
 #include "media/Mpeg2Decoder.hpp"
 #include "media/AvcAnnexBUnits.hpp"
+#include "media/AvcPesUnits.hpp"
 #include "media/PamfProgram.hpp"
 #include <string_view>
 #include <algorithm>
@@ -44,7 +45,7 @@ int main(int argc, char** argv) {
             source=[&](auto out){return container->read(out);};
         }
         const bool uses_avc=avc || (container && container->codec()==nova::media::PamfProgram::Codec::Avc);
-        size_t frames = 0;
+        size_t frames = 0, timed = 0;
         int width = 0, height = 0;
         nova::media::VideoDecoder decoder(uses_avc ? nova::media::VideoCodec::AvcAnnexB : nova::media::VideoCodec::Mpeg2,[&](nova::media::Yuv420Picture frame) {
             if(frames && (width != frame.width || height != frame.height))
@@ -52,7 +53,7 @@ int main(int argc, char** argv) {
             width = frame.width; height = frame.height;
             if(std::fwrite(frame.samples.data(), 1, frame.samples.size(), stdout) != frame.samples.size())
                 throw std::runtime_error("rawvideo output failed");
-            ++frames;
+            ++frames; if(frame.pts) ++timed;
         });
         if(avc) {
             nova::media::AvcAnnexBUnits units(read);
@@ -60,20 +61,7 @@ int main(int argc, char** argv) {
         } else {
             nova::media::MpegProgramStream stream(source);
             if(uses_avc) {
-                // PES boundaries are not picture boundaries. Supply only the
-                // selected video stream to the incremental Annex B parser.
-                std::optional<nova::media::VideoPes> pes;
-                size_t position=0;
-                nova::media::AvcAnnexBUnits units([&](std::span<uint8_t> out) -> size_t {
-                    while(!pes || position==pes->bytes.size()) {
-                        pes=stream.next_video();position=0;
-                        if(!pes) return 0;
-                        if(pes->stream_id!=stream_id) pes.reset();
-                    }
-                    const auto n=std::min(out.size(),pes->bytes.size()-position);
-                    std::copy_n(pes->bytes.data()+position,n,out.data());
-                    position+=n;return n;
-                });
+                nova::media::AvcPesUnits units(stream,stream_id);
                 while(auto unit=units.next()) decoder.push(*unit);
             } else {
                 nova::media::Mpeg2AccessUnits units(stream,stream_id);
@@ -85,7 +73,7 @@ int main(int argc, char** argv) {
         if(!frames) throw std::runtime_error("no decoded pictures in selected stream");
         if(std::fflush(stdout) != 0) throw std::runtime_error("rawvideo flush failed");
         std::cerr << "YUV420p " << width << 'x' << height << " frames=" << frames
-                  << " drained=" << frames - before_drain << '\n';
+                  << " drained=" << frames - before_drain << " timed=" << timed << '\n';
     } catch(const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

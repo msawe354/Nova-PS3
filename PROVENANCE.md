@@ -559,3 +559,7 @@ independently generated video and LPCM PES, with no third-party source copied.
 Guest track-reader signatures and the 128-byte guest object layout are based
 on the published RPCS3 declarations and the ps3ida identifiers linked above.
 Only the tested one-group open subset is supported; fixture code is original.
+
+AVC timestamp association follows ITU-T H.222.0 section 2.4.3.7 (first AVC
+access unit commencing in a PES), cross-checked against external FFprobe on
+generated multiplexed and split-boundary input, never a game file.

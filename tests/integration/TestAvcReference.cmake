@@ -24,3 +24,4 @@ if(NOT stats MATCHES "128x72 frames=18 drained=[1-9]")
 endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${dir}/cli.yuv" "${dir}/oracle.yuv"
     COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CLOCKS}" --synthetic "${dir}/moving.h264" "${dir}/au.txt" COMMAND_ERROR_IS_FATAL ANY)
