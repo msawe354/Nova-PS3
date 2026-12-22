@@ -15,7 +15,7 @@ template<MemoryManager::Access access> class GuestSpan {
 public:
     static bool valid(const Ppu& p,uint64_t addr,uint64_t bytes) {
         if(!addr || !bytes) return false;
-        if(addr<0x30000000) return p.pages.allows(addr,bytes,access);
+        if(addr<0x10000000 || (p.image_ranges.empty() && addr<0x30000000)) return p.pages.allows(addr,bytes,access);
         try { GuestSpan checked(p,addr,bytes); return true; }
         catch(const std::out_of_range&) { return false; }
     }
@@ -24,9 +24,7 @@ public:
             throw std::out_of_range("invalid guest buffer");
         while(bytes) {
             uint32_t length=uint32_t(std::min<uint64_t>(bytes,65536-(addr&65535)));
-            uint32_t physical=uint32_t(addr);
-            if(addr>=0x30000000) physical=p.vm.physical(addr,length,access==MemoryManager::Write);
-            else p.pages.require(addr,length,access);
+            uint32_t physical=uint32_t(p.backing(addr,length,access));
             if(uint64_t(physical)+length>p.memory.size()) throw std::out_of_range("invalid guest backing");
             if(!parts.empty() && uint64_t(parts.back().physical)+parts.back().size==physical)
                 parts.back().size+=length;

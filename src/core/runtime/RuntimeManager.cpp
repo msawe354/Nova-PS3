@@ -159,7 +159,7 @@ unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,Run
     // Report guest execution context without copying guest code or data.
     std::string detail=std::string(error.what())+" (PPU thread="+std::to_string(cpu.id)+
         " pc="+std::to_string(cpu.pc);
-    if((cpu.pc&3) || !cpu.pages.allows(cpu.pc,4,MemoryManager::Execute)) detail+=" fetch";
+    if((cpu.pc&3) || !cpu.can_fetch(cpu.pc)) detail+=" fetch";
     else {
         auto word=cpu.fetch(cpu.pc);
         auto op=word>>26;

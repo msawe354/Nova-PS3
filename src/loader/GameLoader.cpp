@@ -69,7 +69,7 @@ int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostr
     try { result=execute(cpu,disc?disc_budget():1000000u,&modules); }
     catch(...) {
         log<<"Stopped at PC=0x"<<std::hex<<cpu.pc;
-        if(!(cpu.pc&3) && cpu.pages.allows(cpu.pc,4,MemoryManager::Execute))
+        if(!(cpu.pc&3) && cpu.can_fetch(cpu.pc))
             log<<" op=0x"<<cpu.fetch(cpu.pc);
         log<<" lr=0x"<<cpu.lr<<" r3=0x"<<cpu.gpr[3]<<" r4=0x"<<cpu.gpr[4]
            <<" r5=0x"<<cpu.gpr[5]<<" r6=0x"<<cpu.gpr[6]

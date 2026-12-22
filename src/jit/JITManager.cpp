@@ -76,7 +76,7 @@ static bool compile(Block& block,const Ppu& cpu,unsigned window) {
     };
     for(unsigned i=0;i<std::min(window,32u);i++) {
         auto pc=cpu.pc+4*i;
-        if(!cpu.pages.allows(pc,4,MemoryManager::Execute)) break;
+        if(!cpu.can_fetch(pc)) break;
         auto w=cpu.fetch(pc);
         unsigned op=w>>26,t=(w>>21)&31,a=(w>>16)&31;
         if(i && w==(0x42000000u|((-4u*i)&0xffff))) {
@@ -166,7 +166,7 @@ unsigned JITManager::run(Ppu& cpu,unsigned remaining,unsigned window) {
     if(remaining<length) return 0;
     for(unsigned i=0;i<length;i++) {
         auto pc=cpu.pc+4*i;
-        if(!cpu.pages.allows(pc,4,MemoryManager::Execute) || cpu.fetch(pc)!=block.words[i]) {
+        if(!cpu.can_fetch(pc) || cpu.fetch(pc)!=block.words[i]) {
             block.reset();
             return 0;
         }

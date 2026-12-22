@@ -94,9 +94,7 @@ struct Spu {
         // single MFC command may span two unrelated backing allocations.
         // Validate both before touching LS, RAM or any reservation.
         auto resolve=[&](U32 address,U32 length) {
-            auto physical=address;
-            if(address>=0x30000000) physical=cpu.vm.physical(address,length,cmd==Dma::Put);
-            else cpu.pages.require(address,length,cmd==Dma::Get?MemoryManager::Read:MemoryManager::Write);
+            auto physical=uint32_t(cpu.backing(address,length,cmd==Dma::Get?MemoryManager::Read:MemoryManager::Write));
             if(physical>ram.size() || length>ram.size()-physical)
                 throw std::out_of_range("invalid MFC backing");
             return physical;

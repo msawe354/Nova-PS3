@@ -1,0 +1,42 @@
+# Running a plain PSL1GHT ELF
+
+The static ELF loader accepts discontiguous data or code in the high user window
+[0x10000000,0x30000000). Only the actual PT_LOAD ranges receive guest access.
+Backing is charged in 64 KiB chunks to the same fixed RAM budget as low
+segments and the stack. Holes and the backing's low alias are inaccessible.
+PPU loads/stores/fetches, scatter/gather VFS and normal SPU DMA use the
+translation; helpers that require low identity addresses are not all ported.
+This is not a general-purpose virtual address space or dynamic ELF loader.
+
+For the SysV/flags-zero ELF produced by PSL1GHT, the linker's entry is a
+24-byte read-only CRT record, **not** the normal PPC64 three-doubleword
+function descriptor. The two big-endian words identify the same instruction
+entry, followed by 16 zero bytes. Require the matching file-backed process
+parameter (size, magic, version 0x9000), executable file-backed target and
+declared stack. The CRT itself sets r2. Ordinary direct-entry ELFs and the
+previous Cell descriptor convention remain distinct.
+
+Primary implementation references: PSL1GHT
+[crt0.S](https://github.com/ps3dev/PSL1GHT/blob/57d5fc4/ppu/crt/crt0.S),
+[lv2.ld](https://github.com/ps3dev/PSL1GHT/blob/57d5fc4/ppu/crt/lv2.ld),
+[sys/process.h](https://github.com/ps3dev/PSL1GHT/blob/57d5fc4/ppu/include/sys/process.h).
+
+## Open game checkpoint, 2026-12-22
+
+Only the separate plain ELF from the official [ClassiCube PS3 CI build](https://github.com/ClassiCube/ClassiCube/actions/runs/51013144491)
+for source b234c4f was used. The archive checksum was matched against the
+digest on that official run; the extracted ELF checksum was also verified.
+Neither binary is included here.
+
+- Base 22646dd: `nova --elf ClassiCube-PS3.elf` failed at PT_LOAD.
+- Sparse mapping alone: failed at the non-executable entry record.
+- With verified CRT startup: PPU starts at 0x103f8, enters the startup
+  constructors and reaches the sysSpinlockInitialize import stub. With JIT
+  enabled or disabled it faults on instruction fetch at 0x7c0802a4, LR
+  0x10f778. The raw link output contains zero function counts in its import
+  records; the unbound stub dispatches through its own first instruction.
+  A zero import count from static inspection is **not** evidence of success.
+- No renderer output, game menu, gameplay, or frame rate established.
+
+Release regression: 82/82 CTest passed on Linux x86-64, including the sparse
+startup tests, Mesa lavapipe Vulkan tests and FFmpeg reference tests.

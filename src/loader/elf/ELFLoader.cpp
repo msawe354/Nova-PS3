@@ -20,7 +20,10 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
     cpu.pages.clear();
     bool entry=false;
     std::vector<std::pair<U,U>> code;
-    std::vector<std::pair<U,U>> ranges;
+    struct Segment { U addr,end,pos,length,rights; };
+    std::vector<Segment> segments;
+    constexpr U high=0x10000000, mapper=0x30000000, granule=65536;
+    const bool sysv=field(7,1)==0;
     for(U i=0;i<count;i++) {
         const U h=table+56*i;
         if(field(h,4)==7) {
@@ -32,31 +35,94 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
         if(field(h,4)==2 || field(h,4)==3) throw std::runtime_error("dynamic ELF unsupported");
         if(field(h,4)!=1) continue;
         U pos=field(h+8,8), addr=field(h+16,8), length=field(h+32,8), size=field(h+40,8);
-        if(length>size || pos>image.size() || length>image.size()-pos ||
-           addr>cpu.memory.size() || size>cpu.memory.size()-addr)
+        if(length>size || pos>image.size() || length>image.size()-pos)
             throw std::runtime_error("invalid PT_LOAD segment");
-        for(auto [a,b]:ranges)
-            if(addr<b && addr+size>a) throw std::runtime_error("overlapping segments");
-        cpu.pages.map(addr,size,field(h+4,4)&7);
-        ranges.emplace_back(addr,addr+size);
-        std::copy_n(image.data()+pos,length,cpu.memory.data()+addr);
-        if(field(h+4,4)&1) code.emplace_back(addr,addr+length);
-        if(start>=addr && start-addr+(descriptor?8:4)<=length) entry=true;
+        if(!size) continue; // no range to map or charge
+        const U limit=sysv && addr>=high?mapper:cpu.memory.size();
+        if(addr>=limit || size>limit-addr) throw std::runtime_error("invalid PT_LOAD segment");
+        segments.push_back({addr,addr+size,pos,length,field(h+4,4)&7});
+    }
+    std::ranges::sort(segments,{},&Segment::addr);
+    U previous_end=0;
+    for(const auto& s:segments) {
+        if(s.addr<previous_end) throw std::runtime_error("overlapping segments");
+        previous_end=s.end;
+        if(s.addr<high) cpu.pages.map(s.addr,s.end-s.addr,s.rights);
+    }
+    U window=0,window_end=0,physical=0;
+    for(size_t i=0;i<segments.size();++i) {
+        const auto& s=segments[i];
+        U dest=s.addr;
+        if(s.addr>=high) {
+            if(s.addr>=window_end) {
+                // Adjacent or shared granules occupy one contiguous backing
+                // allocation. Padding and holes never acquire guest rights.
+                window=s.addr & ~(granule-1);
+                window_end=(s.end+granule-1) & ~(granule-1);
+                for(size_t j=i+1;j<segments.size() && (segments[j].addr & ~(granule-1))<=window_end;++j)
+                    window_end=(segments[j].end+granule-1) & ~(granule-1);
+                physical=cpu.pages.allocate(window_end-window,granule,MemoryManager::Owner::ElfImage);
+                if(!physical) throw std::runtime_error("insufficient RAM for ELF image");
+            }
+            dest=physical+s.addr-window;
+            cpu.image_ranges.emplace(uint32_t(s.addr),Ppu::ImageRange{uint32_t(s.end),uint32_t(dest),uint32_t(s.rights)});
+        }
+        std::copy_n(image.data()+s.pos,s.length,cpu.memory.data()+dest);
+        if(s.rights&1) code.emplace_back(s.addr,s.addr+s.length);
+        if(start>=s.addr && start-s.addr<=s.length && (descriptor?8u:4u)<=s.length-(start-s.addr)) entry=true;
     }
     if(!entry) throw std::runtime_error("entry outside loaded segments");
-    U pc=start;
+    auto file_segment=[&](U addr,U bytes) -> const Segment* {
+        for(const auto& s:segments)
+            if(addr>=s.addr && addr-s.addr<=s.length && bytes<=s.length-(addr-s.addr)) return &s;
+        return nullptr;
+    };
+    U pc=start,stack_bytes=1024*1024;
+    bool psl1ght=false;
+    // PSL1GHT crt0.S and lv2.ld: _start lives in .rodata, distinct from
+    // both ._start (instructions) and __start (.opd). Never infer this ABI
+    // solely because e_entry happens to point into non-executable memory.
+    if(auto record=file_segment(start,24); sysv && field(48,4)==0 && record && record->rights==4) {
+        bool process_param=false;
+        for(U i=0;i<count;++i) {
+            U h=table+56*i;
+            if(field(h,4)!=0x60000001) continue;
+            U va=field(h+16,8);
+            const auto* backing=file_segment(va,32);
+            if(process_param || !backing || !(backing->rights&4) || field(h+32,8)!=32 ||
+               field(h+40,8)!=32 || field(h+8,8)!=backing->pos+(va-backing->addr) ||
+               cpu.load(va)!=32 || cpu.load(va+4)!=0x13bcc5f6 || cpu.load(va+8)!=0x9000)
+                throw std::runtime_error("invalid PSL1GHT process parameters");
+            stack_bytes=cpu.load(va+20);
+            process_param=true;
+        }
+        if(process_param) {
+            pc=cpu.load(start);
+            if(pc!=cpu.load(start+4) || cpu.load(start+8) || cpu.load(start+12) ||
+               cpu.load(start+16) || cpu.load(start+20))
+                throw std::runtime_error("invalid PSL1GHT crt entry record");
+            if(stack_bytes<32768 || stack_bytes>cpu.memory.size() || stack_bytes%16)
+                throw std::runtime_error("unsupported primary stack size");
+            psl1ght=true;
+        }
+    }
     if(descriptor) {
         pc=cpu.load(start);
         cpu.gpr[2]=cpu.load(start+4);
-        auto stack=cpu.pages.allocate(1024*1024,1024*1024);
+    }
+    if(descriptor || psl1ght) {
+        const U alignment=descriptor?1024*1024:granule;
+        auto stack=cpu.pages.allocate((stack_bytes+alignment-1)&~(alignment-1),alignment);
         if(!stack) throw std::runtime_error("no PPU stack space");
         cpu.stack=stack;
-        cpu.stack_size=1024*1024;
-        cpu.gpr[1]=stack+1024*1024-0x100;
+        cpu.stack_size=stack_bytes;
+        cpu.gpr[1]=stack+stack_bytes-0x100;
         constexpr char executable[]="/dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN";
         auto argv=cpu.gpr[1]+64;
         cpu.store(argv+4,argv+32);
-        std::copy_n(executable,sizeof(executable),cpu.memory.data()+argv+32);
+        constexpr char homebrew[]="/app_home/guest.elf";
+        if(psl1ght) std::copy_n(homebrew,sizeof(homebrew),cpu.memory.data()+argv+32);
+        else std::copy_n(executable,sizeof(executable),cpu.memory.data()+argv+32);
         cpu.gpr[3]=1;
         cpu.gpr[4]=argv;
         cpu.gpr[5]=argv+16;
@@ -66,7 +132,7 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
         cpu.gpr[10]=cpu.tls.size;
     }
     if(pc%4 || std::none_of(code.begin(),code.end(),[&](auto range) {
-        return pc>=range.first && pc+4<=range.second;
+        return pc>=range.first && pc<range.second && range.second-pc>=4;
     })) throw std::runtime_error("entry outside executable segment");
     if(modules) {
         HybridModuleManager staged;

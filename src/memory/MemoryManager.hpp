@@ -30,7 +30,7 @@ public:
     void require(uint64_t addr,uint64_t len,Access access) const {
         if(!allows(addr,len,access)) throw std::out_of_range("guest memory access denied");
     }
-    enum class Owner { Runtime, Guest, Mapper };
+    enum class Owner { Runtime, Guest, Mapper, ElfImage };
     uint32_t allocate(uint64_t bytes,uint32_t alignment,Owner owner=Owner::Runtime);
     uint32_t available() const {
         uint32_t freeBytes=0;
