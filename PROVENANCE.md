@@ -517,3 +517,15 @@ draw end. The guest integration test opens the dialog through its HLE
 export, rather than preparing the lifecycle notifications in the test.
 Abort pairs the events without delivering a reply. This observed NOVA
 ordering is not an independent comparison with PS3 hardware.
+
+### RSX blend equations (open FIFO fixture)
+
+The public PSL1GHT [command writer](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h)
+and [GCM constants](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h)
+specify the packing and values for independent RGB/alpha equations. Implemented
+the five ordinary equations with native [Vulkan blend operations](https://docs.vulkan.org/refpages/latest/refpages/source/VkBlendOp.html)
+on the existing linear ARGB8 target. The synthetic FIFO test checks guest-memory
+and scanout bytes, including subtraction order, clamping, MIN/MAX with zero
+factors, scissor boundaries, and pipeline reuse. RSX-specific signed equations
+are not approximated. This is a rendering correctness check, not a commercial
+title or gameplay performance result.

@@ -163,6 +163,16 @@ vk::BlendFactor factor(unsigned v) {
     default:throw std::runtime_error("unsupported GCM blend factor");
     }
 }
+vk::BlendOp blend_op(uint16_t equation) {
+    switch(equation) {
+    case 0x8006:return vk::BlendOp::eAdd;
+    case 0x8007:return vk::BlendOp::eMin;
+    case 0x8008:return vk::BlendOp::eMax;
+    case 0x800a:return vk::BlendOp::eSubtract;
+    case 0x800b:return vk::BlendOp::eReverseSubtract;
+    default:throw std::runtime_error("unsupported GCM blend equation");
+    }
+}
 vk::SamplerAddressMode wrap(unsigned v) {
     switch(v) {
     case 1:return vk::SamplerAddressMode::eRepeat;
@@ -352,7 +362,9 @@ size_t draw_vulkan(const Pipeline& shaders,std::span<const Context::InlineVertex
         vk::PipelineColorBlendAttachmentState state;
         state.setColorWriteMask(vk::ColorComponentFlags(frame.mask)).setBlendEnable(frame.blend);
         if(frame.blend) {
-            if(frame.equation!=0x80068006) throw std::runtime_error("unsupported GCM blend equation");
+            // PSL1GHT SetBlendEquation packs color low, alpha high.
+            state.setColorBlendOp(blend_op(static_cast<uint16_t>(frame.equation)))
+                 .setAlphaBlendOp(blend_op(static_cast<uint16_t>(frame.equation>>16)));
             state.setSrcColorBlendFactor(factor(frame.src)).setDstColorBlendFactor(factor(frame.dst))
                  .setSrcAlphaBlendFactor(factor(frame.src>>16)).setDstAlphaBlendFactor(factor(frame.dst>>16));
         }

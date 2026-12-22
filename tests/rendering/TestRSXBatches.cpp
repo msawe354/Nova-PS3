@@ -162,6 +162,49 @@ struct Scene {
               p.load(z(1,3))==0xcccccca9 && p.load(Context::local)==0xff00ff00,
               "scissored color/depth/stencil readback failed");
     }
+    void blend_equations() {
+        geometry();
+        constexpr unsigned background=0xa06040c0; // ARGB8
+        constexpr unsigned component[]={224,64,32,96}; // RGBA8, fragment literal
+        for(unsigned i=0;i<4;++i)
+            p.store(Context::local+fp+16+i*4,std::rotl(std::bit_cast<unsigned>(component[i]/255.f),16));
+        // Partial scissor: six of the 64 pixels should change.
+        packet({0x808c0,(3u<<16)|2,(2u<<16)|3,0x40310,1});
+        auto seed=[&] {for(unsigned i=0;i<64;++i) p.store(Context::local+i*4,background);};
+        auto draw=[&](unsigned rgb,unsigned alpha,unsigned factors,unsigned inside) {
+            seed();
+            packet({0x80314,factors,factors,0x40320,(alpha<<16)|rgb,
+                    0x41808,5,0x41814,0x02000001,0x41808,0,0x4e920,0});
+            check(c->scanout.size()==8*8*4,"blend flip missing");
+            for(unsigned i=0;i<64;++i) {
+                const unsigned want=(i%8>=2 && i%8<5 && i/8>=3 && i/8<5)?inside:background;
+                if(p.load(Context::local+4*i)!=want) {
+                    std::cerr<<"blend RGB/alpha "<<std::hex<<rgb<<'/'<<alpha<<" expected "<<want
+                             <<" got "<<p.load(Context::local+4*i)<<std::dec<<'\n';
+                    throw std::runtime_error("wrong guest blend result");
+                }
+                for(unsigned k=0;k<4;++k)
+                    check(c->scanout[4*i+k]==((want>>(24-k*8))&255),"wrong blend scanout");
+            }
+        };
+        constexpr unsigned add=0x8006,min=0x8007,max=0x8008,sub=0x800a,rev=0x800b,one=0x10001;
+        draw(add,add,one,0xffff80e0); // Normalized color and alpha saturate.
+        draw(sub,rev,one,0x40800000);
+        draw(rev,sub,one,0x000000a0);
+        draw(min,max,0,0xa0604020);   // MIN/MAX ignore ZERO factors.
+        draw(max,min,0,0x60e040c0);
+        draw(sub,rev,one,0x40800000); // Revisit a cached pipeline.
+        packet({0x40310,0});
+        draw(0xffff,0xffff,0,0x60e04020); // Disabled blending ignores equation.
+        seed();
+        packet({0x40310,1,0x41808,5,0x41814,0x02000001});
+        for(auto invalid:{(0xf006u<<16)|add,(add<<16)|0xf006u}) {
+            surface_method(p,*c,0x320,invalid);
+            reject([&]{surface_method(p,*c,0x1808,0);},"unsupported GCM blend equation");
+            for(unsigned i=0;i<64;++i)
+                check(p.load(Context::local+4*i)==background,"unsupported blend wrote guest color");
+        }
+    }
     void draws() {
         geometry();
         // Split a triangle across packets; no packet contains a whole one.
@@ -198,6 +241,7 @@ int main(int argc,char**) try {
         Scene{}.draws();
         Scene{}.depth_draw();
         Scene{}.stencil_draw();
+        Scene{}.blend_equations();
     }
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
