@@ -112,3 +112,29 @@ They reached cellSysmoduleLoadModule(SYSMODULE_NET), NID 0x32267a31, PC
 No menu, gameplay frame, network connection or FPS is implied. An independent
 PPC64 ELF invokes LV2 using real allocated objects, checks aligned gap selection
 and unmap/remap, RO protection, invalid input and preservation of the RAM quota.
+
+## Static GCM startup and high configuration output
+
+PSL1GHT's [GCM initializer](https://github.com/ps3dev/PSL1GHT/blob/57d5fc4/ppu/include/rsx/gcm_sys.h)
+accepts a caller-allocated IO region, a command size and a context output.
+[ClassiCube's renderer](https://github.com/ClassiCube/ClassiCube/blob/b234c4f/src/ps3/Graphics_PS3.c#L154-L171)
+imports it directly, without an explicit GCM sysmodule load. GCM is a
+[default system module](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellSysmodule.cpp).
+In the plain PSL1GHT loader only a parsed, executable import of that specific
+implemented initializer makes the service resident. A guest implementation
+takes precedence. No import fabricates the RSX context. The existing HLE
+still validates guest memory, creates the FIFO, maps IO and allocates local
+display memory. Explicit unload and direct/non-PSL1GHT ELF behavior are not
+changed. GCM checks guest-effective (not host physical) output addresses.
+
+An independent open ELF exercises the static import and an actual 32 MiB
+mapping made from two LV2 objects, including a missing or read-only tail,
+an invalid command size and a duplicate init. It verifies the FIFO pointers,
+IO translation and configuration delivery into high writable guest data,
+while rejecting partial, RO and hidden-alias destinations.
+
+Integrated Linux run with offline NET and keyboard: the unmodified game
+completed GCM initialization (1 MiB command, 32 MiB IO), obtained its
+configuration, selected VSYNC and set two display buffers. Its next unresolved
+import was gcmResetFlipStatus, NID 0xb2e761d4, PC 0x10b750. Interpreter and
+JIT agreed. Registering display buffers did not present any game frame.

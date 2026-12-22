@@ -12,6 +12,13 @@ std::string import_name(const std::string& module,uint32_t nid) {
     return message.str();
 }
 }
+bool HybridModuleManager::has_host_import(const Ppu& p,std::string_view module,uint32_t nid) const {
+    const Key key{std::string(module),nid};
+    if(exports.contains(key) || !resolve_hle(module,nid)) return false;
+    return std::ranges::any_of(imports,[&](const auto& imp) {
+        return imp.second==key && p.can_fetch(imp.first);
+    });
+}
 void HybridModuleManager::add_export(std::string module,uint32_t nid,uint32_t entry,uint32_t toc) {
     if((entry&3) || !exports.emplace(Key{module,nid},Guest{entry,toc}).second)
         throw std::runtime_error("invalid or duplicate guest export");

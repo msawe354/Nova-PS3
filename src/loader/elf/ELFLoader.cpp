@@ -169,6 +169,11 @@ Ppu load_elf(std::span<const std::uint8_t> image, HybridModuleManager* modules) 
             if(psl1ght) staged.read_parameters(cpu,addr,psl1ght_import_counts(image,cpu,uint32_t(addr)));
             else staged.read_parameters(cpu,addr);
         }
+        // Public PSL1GHT programs can import the resident GCM initializer
+        // directly. Availability is distinct from creating its RSX context.
+        // All normal argument/IO/quota checks and explicit unload still apply.
+        if(psl1ght && staged.has_host_import(cpu,"cellGcmSys",0x15bae46b))
+            cpu.sysutil.gcm.loaded=true;
         *modules=std::move(staged);
     }
     cpu.pc=pc;
