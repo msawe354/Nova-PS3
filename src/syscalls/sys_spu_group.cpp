@@ -119,16 +119,24 @@ uint32_t Lv2::spu_group_call(Ppu& p) {
             w.spu=std::move(fresh);t->exit_status.reset();s->start(w,t->entry);
         }
         g.state=State::running;g.cause=g.status=g.next_slot=0;return 0;
+    case 174:
+        if(g.state!=State::running)return bad_state;
+        // A suspended group still owns its live LS, channels, PCs, and slots.
+        // tick_direct runs only groups in State::running.
+        g.state=State::suspended;return 0;
+    case 175:
+        if(g.state!=State::suspended)return bad_state;
+        g.state=State::running;s->active=true;return 0;
     case 178:
         if(g.joiner)return busy;
-        if(g.state!=State::running && g.state!=State::ended)return bad_state;
+        if(g.state!=State::running && g.state!=State::suspended && g.state!=State::ended)return bad_state;
         if((r[4] && !output(p,r[4])) || (r[5] && !output(p,r[5])))return fault;
         g.cause_out=r[4];g.status_out=r[5];
         if(g.state==State::ended)return join_values(p,g);
         else{g.joiner=p.id;p.threads.reschedule=true;}
         return 0;
     case 171:
-        if(g.joiner || g.state==State::running)return busy;
+        if(g.joiner || g.state==State::running || g.state==State::suspended)return busy;
         s->direct.erase(it);
         if(s->direct.empty() && s->groups.empty())s.reset();
         return 0;

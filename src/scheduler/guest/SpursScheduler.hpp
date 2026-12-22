@@ -92,7 +92,7 @@ struct SpursScheduler {
         std::optional<uint32_t> exit_status;
     };
     struct DirectGroup {
-        enum class State { created,running,ended,joined } state=State::created;
+        enum class State { created,running,suspended,ended,joined } state=State::created;
         std::vector<std::optional<DirectThread>> threads;
         uint32_t joiner{},cause{},status{};
         unsigned next_slot{}; // resume after a group yield without changing architectural SPU indexes

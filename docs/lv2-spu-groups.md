@@ -110,3 +110,18 @@ arguments across two launches. Its SPU stores registers r3..r6 in local
 store and transfers all 64 bytes to the PPU by MFC PUT. PPU checks every
 lane and exit result, including after a short rejected replacement and
 after overwriting the caller's input. It leaves the peer slot unchanged.
+
+### Suspending and resuming an ordinary group
+
+The public [PPU-side group controls](https://github.com/ps3dev/PSL1GHT/blob/57d5fc47aede/ppu/include/sys/spu.h)
+174 and 175 suspend/resume a running normal SPU group without reconstructing
+its image or clearing its registers, LS, queued signals or join state. Another
+group can still run; a pending PPU join does not spuriously complete. The last
+suspended group consumes no interpreter ticks and resume explicitly makes it
+runnable. Unsupported group types remain unsupported.
+
+The open `direct_spu_suspend_jit0/1` guest spends 2,048 PPU loop iterations
+with the group suspended, observes that the delayed producer has not written
+its DMA marker, resumes the group, and then verifies both SPU exit results and
+the marker. A second start repeats the test. A separate handoff test has
+a second PPU resume a joined-on group after a different group finished.
