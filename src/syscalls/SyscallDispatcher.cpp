@@ -78,7 +78,7 @@ std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
         }
         case 145: r[3]=current_time(cpu); return {};
         case 144: r[3]=local_timezone(cpu); return {};
-        case 330: case 331:
+        case 330: case 331: case 337:
             r[3]=mapper_call(cpu);
             return {};
         case 165: case 170: case 171: case 172: case 173: case 178:

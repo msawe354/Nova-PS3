@@ -92,3 +92,23 @@ initialized/locked lightweight mutexes, requested a 1 MiB RAM object, and
 reached syscall 337 (sysMMapperSearchAndMap) at PC 0xf5858. This combined run
 did not render a game frame; the loader/TLS branch in isolation does not
 include the separately developed spinlock implementation.
+
+## LV2 search and map (337)
+
+[PSL1GHT memory declarations](https://github.com/ps3dev/PSL1GHT/blob/57d5fc4/ppu/include/sys/memory.h)
+and [newlib sbrk caller](https://github.com/ps3dev/PSL1GHT/blob/57d5fc4/ppu/librt/sbrk.c)
+define the call used by this title. The initial address names a reserved VM
+area, not an arbitrary free hint. The bounded implementation finds the first
+suitable aligned gap in that area and uses an existing object's real backing.
+It honors read-only/read-write flags, never charges RAM twice, and rejects bad
+output before installing any mapping. Repeated aliases of the same object are
+not implemented and return busy rather than claiming support.
+
+Integrated actual run (loader, spinlock and static TLS): both JIT and
+interpreter progressed from syscall 337 into the original game's Platform_Init.
+They reached cellSysmoduleLoadModule(SYSMODULE_NET), NID 0x32267a31, PC
+0x1116d0; the current stop is "unimplemented system module 0". See the
+[original platform initialization](https://github.com/ClassiCube/ClassiCube/blob/b234c4f/src/ps3/Platform_PS3.c#L486-L505).
+No menu, gameplay frame, network connection or FPS is implied. An independent
+PPC64 ELF invokes LV2 using real allocated objects, checks aligned gap selection
+and unmap/remap, RO protection, invalid input and preservation of the RAM quota.
