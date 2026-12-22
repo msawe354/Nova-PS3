@@ -58,11 +58,12 @@ int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostr
     cpu.sysutil.metadata=std::move(info);
     if(inspect) { log<<"ELF entry "<<cpu.pc<<'\n'; return 0; }
     if(input) set_pad_sampler(cpu,std::move(input));
-    std::optional<SysCacheArchive> cache;
+    std::shared_ptr<SysCacheArchive> cache;
     if(!cache_file.empty()) {
-        cache.emplace(cache_file);
+        cache=std::make_shared<SysCacheArchive>(cache_file);
         cpu.sysutil.files=std::make_shared<DiscFileTable>();
         cache->load(*cpu.sysutil.files);
+        cpu.sysutil.files->checkpoint_cache=[cache](DiscFileTable& table) {cache->checkpoint(table);};
     }
     log<<"PPU entry 0x"<<std::hex<<cpu.pc<<" TOC 0x"<<cpu.gpr[2]<<std::dec<<std::endl;
     unsigned result;

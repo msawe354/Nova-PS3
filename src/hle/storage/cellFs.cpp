@@ -287,6 +287,13 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         return 0;
     }
     if(!f.stream.is_open() && !f.buffer) return badfd;
+    if(op==820) {
+        if(!f.buffer || !(f.flags&3)) return badfd;
+        if(!f.buffer->cache || !s.files->checkpoint_cache) return 0x80010037; // no durable backing
+        try { s.files->checkpoint_cache(*s.files); }
+        catch(const std::runtime_error&) { return io; }
+        return 0;
+    }
     if(op==832) {
         if(!f.buffer || !(f.flags&3)) return badfd;
         return resize_file(*f.buffer,b);

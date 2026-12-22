@@ -49,13 +49,39 @@ void write_elf(const std::filesystem::path& file,std::string_view mode) {
         require_eq(3,6); // ENOENT even if a previous launch saved a snapshot
     }
     li(3,param);bl(mount);
-    require_eq(3,(mode=="write" || mode=="other")?0:1);
+    require_eq(3,(mode=="write" || mode=="other" || mode=="fsync-ram")?0:1);
     if(mode=="write") {
         li(3,dir);li(4,0700);syscall(811);require_eq(3,0);
         li(3,path);li(4,0x201);li(5,fd);syscall(801);require_eq(3,0);
         lwz(3,fd);li(4,data);li(5,4);li(6,bytes);syscall(803);require_eq(3,0);
         lwz(7,bytes+4);require_eq(7,4);
         lwz(3,fd);syscall(804);require_eq(3,0);
+    } else if(mode=="fsync-ram") {
+        li(3,dir);li(4,0700);syscall(811);require_eq(3,0);
+        li(3,path);li(4,0x201);li(5,fd);syscall(801);require_eq(3,0);
+        lwz(3,fd);syscall(820);emit(0x6c638001);require_eq(3,0x37); // no durable backing
+        lwz(3,fd);syscall(804);require_eq(3,0);
+        lwz(3,fd);syscall(820);emit(0x6c638001);require_eq(3,0x2a); // closed descriptor
+    } else if(mode=="fsync-trap" || mode=="fsynced") {
+        const bool modify=mode=="fsync-trap";
+        li(3,path);li(4,modify?2:0);li(5,fd);syscall(801);require_eq(3,0);
+        if(modify) {
+            const auto write_word=[&](unsigned word) {
+                li(7,word);emit(0x90e00000|data);
+                lwz(3,fd);li(4,data);li(5,4);li(6,bytes);syscall(803);require_eq(3,0);
+                lwz(7,bytes+4);require_eq(7,4);
+            };
+            write_word(0x4142);lwz(3,fd);syscall(820);require_eq(3,0);
+            lwz(3,fd);syscall(820);require_eq(3,0); // an already durable, clean snapshot
+            lwz(3,fd);li(4,0);li(5,1);li(6,bytes);syscall(818);require_eq(3,0);
+            lwz(7,bytes+4);require_eq(7,4); // fsync preserved the open fd's offset
+            lwz(3,fd);li(4,0);li(5,0);li(6,bytes);syscall(818);require_eq(3,0);
+            write_word(0x4344);emit(0); // do not persist the unsynced later write on guest error
+        } else {
+            lwz(3,fd);li(4,data);li(5,4);li(6,bytes);syscall(802);require_eq(3,0);
+            lwz(7,bytes+4);require_eq(7,4);lwz(7,data);require_eq(7,0x4142);
+            lwz(3,fd);syscall(804);require_eq(3,0);
+        }
     } else if(mode=="rename" || mode=="renamed") {
         const auto read_and_close=[&] {
             lwz(3,fd);li(4,data);li(5,4);li(6,bytes);syscall(802);require_eq(3,0);
@@ -123,6 +149,6 @@ void write_elf(const std::filesystem::path& file,std::string_view mode) {
 }
 int main(int argc,char**) try {
     if(argc!=1) return 2;
-    for(auto mode:{"write","read","clear","other","missing","interrupted","before-mount","resize","resized","rename","renamed"}) write_elf(std::string(mode)+".elf",mode);
+    for(auto mode:{"write","read","clear","other","missing","interrupted","before-mount","resize","resized","rename","renamed","fsync-ram","fsync-trap","fsynced"}) write_elf(std::string(mode)+".elf",mode);
     return 0;
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

@@ -1,4 +1,5 @@
 #include "filesystem/SysCacheArchive.hpp"
+#include "filesystem/DurableReplace.hpp"
 #include "filesystem/VFSFileTable.hpp"
 #include <limits>
 #include <stdexcept>
@@ -97,8 +98,19 @@ void SysCacheArchive::load(DiscFileTable& table) const {
     if(in.peek()!=std::char_traits<char>::eof() || in.bad()) malformed();
     table.cache_id=std::move(id);
 }
-void SysCacheArchive::save(const DiscFileTable& table) const {
+void SysCacheArchive::save(const DiscFileTable& table) {
     if(!table.cache_dirty || !table.cache_id) return;
+    synced_=false;
+    write_snapshot(table,false);
+}
+void SysCacheArchive::checkpoint(DiscFileTable& table) {
+    if(!table.cache_id) throw std::runtime_error("No mounted NOVA system cache.");
+    if(synced_ && !table.cache_dirty) return;
+    write_snapshot(table,true);
+    table.cache_dirty=false;
+    synced_=true;
+}
+void SysCacheArchive::write_snapshot(const DiscFileTable& table,bool durable) const {
     std::ofstream out(staging_,std::ios::binary|std::ios::trunc);
     if(!out) throw std::runtime_error("Cannot write NOVA system cache.");
     out.write(magic.data(),magic.size());
@@ -123,6 +135,7 @@ void SysCacheArchive::save(const DiscFileTable& table) const {
     out.close();
     if(!out) throw std::runtime_error("Cannot finish writing NOVA system cache.");
     // Same filesystem; replace only after every byte is written and closed.
-    fs::rename(staging_,path_);
+    if(durable) durable_replace(staging_,path_);
+    else fs::rename(staging_,path_);
 }
 }
