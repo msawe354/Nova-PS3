@@ -416,3 +416,14 @@ foreach(jit IN ITEMS 0 1)
     set_tests_properties(pamf_metadata_elf_jit${jit} PROPERTIES FIXTURES_REQUIRED generated_pamf_guest
         TIMEOUT 10 PASS_REGULAR_EXPRESSION "PPU exit: 42" FAIL_REGULAR_EXPRESSION "Stopped at PC=|PPU exit: 9")
 endforeach()
+
+nova_test(keyboard unit/input/TestKeyboard.cpp)
+
+add_test(NAME keyboard_fixture COMMAND keyboard_tests --fixture open-keyboard.elf)
+set_tests_properties(keyboard_fixture PROPERTIES FIXTURES_SETUP open_usb_keyboard)
+foreach(jit IN ITEMS 0 1)
+    add_test(NAME keyboard_headless_jit${jit} COMMAND "${CMAKE_COMMAND}" -E env --unset=NOVA_USB_KEYBOARD
+        "NOVA_JIT=${jit}" "$<TARGET_FILE:nova>" --elf open-keyboard.elf)
+    set_tests_properties(keyboard_headless_jit${jit} PROPERTIES FIXTURES_REQUIRED open_usb_keyboard TIMEOUT 10
+        PASS_REGULAR_EXPRESSION "PPU exit: 42" FAIL_REGULAR_EXPRESSION "PPU exit: 9|Stopped at PC=")
+endforeach()

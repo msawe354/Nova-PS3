@@ -10,6 +10,7 @@
 namespace nova {
 HostCall sysutil_function(uint32_t nid);
 HostCall pad_function(uint32_t nid);
+HostCall kb_function(uint32_t nid);
 HostCall gcm_function(uint32_t nid);
 HostCall pamf_function(uint32_t nid);
 HostCall audio_function(uint32_t nid);
@@ -61,7 +62,7 @@ void unload(Ppu& p) {
     case 0x16: s.np={}; break;
     case 0xf035: s.trophy={}; break;
     case 0x3e: reset_game_data_request(p); break;
-    case 0x17: pad_function(0x4d9b75d5)(p); break;
+    case 0x17: pad_function(0x4d9b75d5)(p);s.keyboard={};break;
     }
     p.gpr[3]=0;
 }
@@ -81,7 +82,7 @@ HostCall system_function(std::string_view name,uint32_t nid) {
     if(name=="cellPamf") return pamf_function(nid);
     if(name=="cellAudio") return audio_function(nid);
     if(name=="cellSysutil") return sysutil_function(nid);
-    if(name=="cellIo" || name=="sys_io") return pad_function(nid);
+    if(name=="cellIo" || name=="sys_io") {if(auto fn=pad_function(nid)) return fn;return kb_function(nid); }
     if(name!="cellSysmodule") return nullptr;
     if(nid==0x63ff6ff9) return [](Ppu& p) {
         // Automatic loads can precede explicit initialization.

@@ -1,7 +1,7 @@
 target_sources(nova_core PRIVATE libraries/sys_libc.cpp)
 target_sources(nova_core PRIVATE libraries/sysPrxForUser.cpp libraries/SpuElfSegments.cpp)
 target_sources(nova_core PRIVATE system/cellSysmodule.cpp system/cellSysutil.cpp system/SystemParamString.cpp)
-target_sources(nova_core PRIVATE input/cellPad.cpp input/XInputSticks.cpp)
+target_sources(nova_core PRIVATE input/cellPad.cpp input/XInputSticks.cpp input/cellKb.cpp)
 if(NOVA_SDL_GAMEPAD)
     target_sources(nova_core PRIVATE input/SDLGamepad.cpp)
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/input/cellPad.cpp" TARGET_DIRECTORY nova_core APPEND PROPERTY COMPILE_DEFINITIONS NOVA_HAS_SDL_GAMEPAD)
