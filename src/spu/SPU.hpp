@@ -24,6 +24,15 @@ struct Spu {
     std::deque<U32> inbox;
     std::optional<U32> outbox,interrupt;
     bool waiting{};
+    struct Signals {
+        U32 config{}; // bit 0/1 selects logical OR for SNR1/SNR2, otherwise overwrite
+        std::array<std::optional<U32>,2> pending;
+    } signals;
+    void notify_signal(unsigned which,U32 value) {
+        auto& slot=signals.pending.at(which);
+        if(!slot) events|=0x200u>>which; // empty -> valid latches S1/S2 even if masked
+        slot=(signals.config&(1u<<which))?(slot.value_or(0)|value):value;
+    }
     bool send(U32 value) {
         if(inbox.size()>=4) return false;
         const bool was_empty=inbox.empty();

@@ -26,6 +26,8 @@ struct RawSpu final : Spu, MMIORegion {
             return;
         }
         switch(offset) {
+        case 0x5400c: notify_signal(0,value);return;
+        case 0x5c00c: notify_signal(1,value);return;
         case 0x4400c:
             if(!send(value)) throw std::runtime_error("SPU inbox full");
             return;
