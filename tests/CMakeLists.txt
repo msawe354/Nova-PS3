@@ -160,6 +160,18 @@ if(NOVA_VULKAN_TESTS)
         add_test(NAME open_demo_controls COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestOpenDemoControls.cjs"
             "$<TARGET_FILE:nova>" "${demo_elf}")
         set_tests_properties(open_demo_controls PROPERTIES FIXTURES_REQUIRED built_open_demo TIMEOUT 30)
+        if(NOVA_SDL_GAMEPAD AND NOVA_SDL_VERSION VERSION_GREATER_EQUAL 2.24)
+            # Run the ordinary --elf application in-process with a real SDL virtual device.
+            add_executable(sdl_demo_fixture integration/SDLOpenDemo.cpp
+                "${PROJECT_SOURCE_DIR}/src/application/Application.cpp"
+                "${PROJECT_SOURCE_DIR}/src/application/cli/CommandLineParser.cpp"
+                "${PROJECT_SOURCE_DIR}/src/application/cli/PadReplay.cpp")
+            target_link_libraries(sdl_demo_fixture PRIVATE nova_core PkgConfig::NOVA_SDL)
+            target_compile_definitions(sdl_demo_fixture PRIVATE NOVA_OPEN_DEMO_FILE="${demo_elf}")
+            add_test(NAME sdl_open_demo COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestSDLOpenDemo.cjs"
+                "$<TARGET_FILE:sdl_demo_fixture>")
+            set_tests_properties(sdl_open_demo PROPERTIES FIXTURES_REQUIRED built_open_demo TIMEOUT 45 SKIP_RETURN_CODE 77)
+        endif()
         add_test(NAME compiled_rsx_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
             "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
         add_test(NAME compiled_pad_scene COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledScene.cjs"
