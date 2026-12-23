@@ -1,3 +1,4 @@
+#include "hle/system/VirtualLanguage.hpp"
 #include "hle/HLEModule.hpp"
 #include "hle/system/MsgDialog.hpp"
 #include "hle/system/SysutilCallback.hpp"
@@ -93,8 +94,7 @@ uint32_t open_error(Ppu& p) {
     d->flags=32;
     char code[11];
     std::snprintf(code,sizeof(code),"0x%08x",uint32_t(r[3]));
-    const auto lang=std::getenv("NOVA_LANG");
-    d->text=(lang && std::string_view(lang)=="ru"?"Ошибка: ":"Error: ")+std::string(code);
+    d->text=(guest_language()==8?"Ошибка: ":"Error: ")+std::string(code);
     return post(p,d,r[4],r[5]);
 }
 uint32_t control(Ppu& p,uint32_t id) {
@@ -160,8 +160,7 @@ void Dialog::present() {
         child(L"BUTTON",name,id,x,244,112,32,WS_TABSTOP|(first?BS_PUSHBUTTON:BS_DEFPUSHBUTTON));
         if(!first) first=id;
     };
-    auto lang=std::getenv("NOVA_LANG");
-    bool ru=lang && std::string_view(lang)=="ru";
+    const bool ru=guest_language()==8;
     if(flags&16) {
         if(flags&256) button(IDNO,202,ru?L"Нет":L"No");
         button(IDYES,78,ru?L"Да":L"Yes");
@@ -211,8 +210,7 @@ void content_error_dialog(Ppu& p) {
     auto d=std::make_shared<Dialog>();
     d->flags=32|128;
     d->exit_on_close=type>=100;
-    auto lang=std::getenv("NOVA_LANG");
-    bool ru=lang && std::string_view(lang)=="ru";
+    const bool ru=guest_language()==8;
     d->text=type%100==2?(ru?"Недостаточно места. Требуется ":"Insufficient storage. Required ")+
         std::to_string(uint32_t(p.gpr[4]))+" KiB":(ru?"Повреждены данные игры.":"Game data is damaged.");
     p.gpr[3]=post(p,d,0,0);

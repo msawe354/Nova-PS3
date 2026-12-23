@@ -1,4 +1,5 @@
 #include "hle/HLEModule.hpp"
+#include "hle/system/VirtualLanguage.hpp"
 #include "cpu/ppu/GuestFunctionEntry.hpp"
 #include "hle/system/MsgDialog.hpp"
 #include "hle/system/SysutilCallback.hpp"
@@ -16,11 +17,7 @@ void system_int(Ppu& p) {
     uint32_t value=0;
     // Local virtual console: UTC, offline profile, 24-hour time, Cross confirms.
     switch(p.gpr[3]) {
-    case 0x111: {
-        auto lang=std::getenv("NOVA_LANG");
-        value=lang && std::string_view(lang)=="ru"?8:1;
-        break;
-    }
+    case 0x111:value=guest_language();break;
     case 0x112:case 0x114:case 0x115:case 0x152:value=1;break;
     case 0x116:case 0x117:case 0x121:case 0x123:case 0x125:
     case 0x141:case 0x151:case 0x156:case 0x157:break;

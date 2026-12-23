@@ -1,3 +1,4 @@
+#include "hle/system/VirtualLanguage.hpp"
 #include "hle/storage/SaveSession.hpp"
 #include <cstdlib>
 #include <string_view>
@@ -9,8 +10,7 @@ int choose_save(SaveChoice mode,const std::vector<std::string>& items,unsigned f
 #ifdef _WIN32
     auto window=std::getenv("NOVA_WINDOW");
     if(!window || std::string_view(window)!="1" || items.empty()) return -1;
-    auto lang=std::getenv("NOVA_LANG");
-    bool ru=lang && std::string_view(lang)=="ru";
+    const bool ru=guest_language()==8;
     bool remove=mode==SaveChoice::Delete;
     auto caption=remove?(ru?L"Удаление сохранения":L"Delete save"):
         mode==SaveChoice::Save?(ru?L"Сохранение игры":L"Save game"):(ru?L"Загрузка игры":L"Load game");

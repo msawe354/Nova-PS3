@@ -43,6 +43,8 @@ endif()
 if(BUILD_TESTING)
     find_program(NOVA_OPD_TEST_NODE node)
     if(NOVA_OPD_TEST_NODE)
+        add_test(NAME open_elf_virtual_language COMMAND "${NOVA_OPD_TEST_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/TestGuestLanguage.cjs" "$<TARGET_FILE:nova-open>")
         add_test(NAME open_elf_callback_dispatch COMMAND "${NOVA_OPD_TEST_NODE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/TestCallbackDispatch.cjs" "$<TARGET_FILE:nova-open>")
         add_test(NAME open_elf_thread_dispatch COMMAND "${NOVA_OPD_TEST_NODE}"
