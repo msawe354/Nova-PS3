@@ -36,6 +36,15 @@ int main(int argc, char** argv) try {
         if(es_pos==display[10]) return UINT64_MAX;
         return 0xcdefabcd00000000ULL | es_pos;
     };
+    auto pts=[&](uint64_t pos)->std::optional<uint64_t>{
+        auto it=std::find(display.begin(),display.end(),pos);
+        require(it!=display.end(),"AU not in reference packet order");
+        const auto i=static_cast<unsigned>(it-display.begin());
+        if(i==0)return 0; // a valid timestamp, not the all-ones sentinel
+        if(i==3)return {};
+        if(i==24)return (1ULL<<33)-1; // low word all ones is not itself invalid
+        return (1ULL<<32)+3600*i;
+    };
     const bool tagged = Mpeg2Decoder::supports_user_data();
     MpegProgramStream demux([&](std::span<uint8_t> to) {
         ps.read(reinterpret_cast<char*>(to.data()), std::streamsize(to.size()));
@@ -60,9 +69,9 @@ int main(int argc, char** argv) try {
     unsigned frames=0, packets=0;
     uint64_t position=0;
     Mpeg2Decoder decoder([&](Yuv420Picture picture) {
-        require(!picture.pts, "missing guest PTS invented");
         require(picture.width==98 && picture.height==66, "fixture dimensions changed");
         require(frames<display.size(), "extra decoded picture");
+        require(picture.pts==pts(display[frames]),"wrong guest PTS on a reordered or delayed picture");
         require(picture.user_data==(tagged ? tag(display[frames]) : std::nullopt),
                 "output picture has wrong AU tag");
         const size_t n=picture.samples.size();
@@ -129,9 +138,16 @@ int main(int argc, char** argv) try {
         auto input_tag=tag(position);
         const uint64_t data=input_tag.value_or(0);
         p.store(au+24,uint32_t(data>>32));p.store(au+28,uint32_t(data));
+        const auto input_pts=pts(position);
+        const std::optional<uint64_t> input_dts=packets%5?std::optional<uint64_t>(3600ULL*packets):std::nullopt;
+        auto store_ts=[&](unsigned offset,std::optional<uint64_t> t){
+            auto value=t.value_or(UINT64_MAX);
+            p.store(au+offset,uint32_t(value));p.store(au+offset+4,uint32_t(value>>32));
+        };
+        store_ts(8,input_pts);store_ts(16,input_dts);
         auto guest=read_vdec_au(p,au);
         require(guest.user_data==data && guest.unit.bytes==unit->bytes &&
-                !guest.unit.pts && !guest.unit.dts, "incorrect guest AU descriptor");
+                guest.unit.pts==input_pts && guest.unit.dts==input_dts, "incorrect guest AU descriptor");
         p.memory[phys(input)]^=0xff; // snapshots must not alias guest memory
         decoder.push(guest.unit, tagged && input_tag ? std::optional(guest.user_data) : std::nullopt);
         position+=unit->bytes.size();
@@ -144,9 +160,9 @@ int main(int argc, char** argv) try {
             && rgb[1].peek()==std::char_traits<char>::eof(), "color matrix has no effect or extra pixels");
     std::cout << "25 PPC guest FIFO flips, alternating buffers, exact color scanouts and 0 triangle draws\n";
     std::cout << "BT.601/BT.709, ARGB/RGBA: every RGB byte and guest alpha matched across 25 frames\n";
-    p.store(au+8,0);
+    p.store(au+8,0);p.store(au+12,2);
     rejects<std::invalid_argument>([&]{ read_vdec_au(p,au); });
-    p.store(au+8,UINT32_MAX); p.store(au+4,17); p.store(au,UINT32_MAX-7);
+    p.store(au+8,UINT32_MAX);p.store(au+12,UINT32_MAX); p.store(au+4,17); p.store(au,UINT32_MAX-7);
     rejects<std::out_of_range>([&]{ read_vdec_au(p,au); });
     if(tagged) std::cout << "25 output AU tags match FFprobe display-order offsets, including delayed output\n";
     else std::cout << "tag propagation not available in these FFmpeg headers; untagged decode only\n";

@@ -65,7 +65,8 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
     unsigned at=payload;
     for(unsigned i=0;i<units.size();++i) {
         auto d=desc+40*i;p.store(d,at);p.store(d+4,units[i].size());
-        for(unsigned k:{8u,12u,16u,20u})p.store(d+k,UINT32_MAX);
+        p.store(d+8,UINT32_MAX);p.store(d+12,UINT32_MAX); // PTS absent
+        p.store(d+16,3600u*i);p.store(d+20,1); // 33-bit guest DTS, coded order
         p.store(d+28,VideoDecoder::supports_user_data()?i+1:0);
         std::copy(units[i].begin(),units[i].end(),p.memory.begin()+at);at+=units[i].size();
     }

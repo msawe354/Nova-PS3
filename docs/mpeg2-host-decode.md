@@ -45,8 +45,13 @@ are compared against FFmpeg, not a PS3 hardware capture. The bridge follows the 
 [PSL1GHT structures](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/ppu/include/codec/vdec.h).
 It supports the no-timestamp convention exercised in the
 [PSL1GHT sample](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/samples/video/vdectest/source/main.c):
-both words of each timestamp are all ones. Explicit timestamps and nonzero
-codec-specific data are rejected, not silently discarded. The opaque user-data
+both words of each timestamp are all ones. Present PTS/DTS in the supported
+33-bit MPEG clock range are read as two big-endian words, low word first, as
+the header specifies and [Movian uses](https://github.com/andoma/movian/blob/master/src/arch/ps3/ps3_vdec.c).
+PTS and DTS are independent; a present zero is not missing. The tests assign
+guest timestamps by independent FFprobe display-order offsets, including
+B pictures, delayed frames, high-bit timestamps and the all-ones 33-bit
+maximum. Out-of-range clocks and nonzero codec-specific data are rejected. The opaque user-data
 value is read as a big-endian 64-bit value. With FFmpeg headers exposing
 `AV_CODEC_FLAG_COPY_OPAQUE`, the caller can pass this value with each picture AU;
 the decoder returns it on the corresponding output in display order (including
@@ -251,8 +256,7 @@ reference for two generated streams: 18 AVC and 25 MPEG-2 frames.
 
 This is a limited opt-in implementation for normal-mode MPEG-2 MP@ML and AVC
 levels 3.0/4.2 with one SPU hint. Decoding itself is synchronous on the host;
-no dedicated host decoder/SPU thread is emulated. Explicit guest timestamps
-and codec-specific AU arguments are not supported. QueryAttr (including
+no dedicated host decoder/SPU thread is emulated. Codec-specific AU arguments are not supported. QueryAttr (including
 firmware-specific workspace/version values), GetPicItem, guest demux/decode
 integration, and retail game playback are **not established** by this test.
 The guest fixture passes known workspace and complete generated access units;
