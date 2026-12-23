@@ -55,5 +55,10 @@ execute_process(COMMAND "${SESSION}" mpeg "${dir}/moving.ps" "${dir}/oracle.yuv"
 execute_process(COMMAND "${GUESTVDEC}" mpeg "${dir}/moving.ps" "${dir}/oracle.yuv" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${GUESTVDEC}" mpeg "${ps}" "${dir}/oracle.yuv" "${dir}/bt709.argb" "${dir}/movie.elf"
     COMMAND_ERROR_IS_FATAL ANY)
+# Independent FFmpeg CLI conversion of our decoded stream to packed U0 Y0 V0 Y1.
+execute_process(COMMAND "${FFMPEG}" -nostdin -v error -xerror -y -i "${ps}" -map 0:v:0
+    -vf "scale=in_range=tv:out_range=tv:flags=bilinear+accurate_rnd"
+    -fps_mode passthrough -pix_fmt uyvy422 -threads 1 -f rawvideo "${dir}/oracle.uyvy" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${GUESTVDEC}" mpeg-uyvy "${ps}" "${dir}/oracle.uyvy" COMMAND_ERROR_IS_FATAL ANY)
 set(expected_frames 25)
 include("${CMAKE_CURRENT_LIST_DIR}/CheckMovieBoot.cmake")

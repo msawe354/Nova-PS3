@@ -43,11 +43,12 @@ void lib(Ppu& p,unsigned info,unsigned name,const char* module,unsigned nids,uns
     std::memcpy(p.memory.data()+name,module,std::strlen(module)+1);
     for(unsigned i=0;i<ids.size();++i){p.store(nids+i*4,ids[i]);p.store(table+i*4,stubs+i*4);p.store(stubs+i*4,0x4e800020);}
 }
-B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false,unsigned setup_aus=0) {
+B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false,unsigned setup_aus=0,bool uyvy=false) {
+    const unsigned out_stride=uyvy?24576:stride;
     size_t input=0;for(auto& u:units)input+=u.size();
     Ppu p(payload+input);p.store(0,0x7f454c46);p.store(4,0x02020100);p.store(16,0x00020015);p.store(20,1);
     p.store(28,entry);p.store(36,64);p.store(52,0x00400038);p.store(56,0x00020000);
-    p.store(64,1);p.store(68,7);p.store(100,p.memory.size());p.store(108,show?io+(1u<<20):outputs+stride*(units.size()+1));
+    p.store(64,1);p.store(68,7);p.store(100,p.memory.size());p.store(108,show?io+(1u<<20):outputs+out_stride*(units.size()+1));
     p.store(120,0x60000002);p.store(140,0x400);p.store(164,32);p.store(0x400,32);
     p.store(0x404,0x1b434cec);p.store(0x418,0x440);p.store(0x41c,0x440+88+(show?44:0));
     constexpr std::array<uint32_t,2> sm{0x32267a31,0x112a5ee9};
@@ -62,7 +63,7 @@ B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false
     p.store(type,avc?1:0);p.store(type+4,avc?30:1);p.store(cfg,workspace);p.store(cfg+4,resource_size);
     p.store(cfg+8,400);p.store(cfg+12,16384);p.store(cfg+16,200);p.store(cfg+20,1);
     p.store(closure,opd);p.store(closure+4,context);p.store(opd,cb);p.store(opd+4,toc);
-    p.store(fmt,show?0:3);p.store(fmt+4,1);p.store(fmt+8,0xff000000);
+    p.store(fmt,show?0:uyvy?2:3);p.store(fmt+4,1);p.store(fmt+8,0xff000000);
     unsigned at=payload;
     for(unsigned i=0;i<units.size();++i) {
         auto d=desc+40*i;p.store(d,at);p.store(d+4,units[i].size());
@@ -152,7 +153,7 @@ B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false
             a.imm(4,fmt);a.imm(5,0);hcall(4);a.expect(3,0,cbfail);a.inc(pics);ret();
             a.condpatch(normal,a.pc);
         }
-        a.lw(8,pics);a.emit(0x1d084000); // mulli r8,r8,16384
+        a.lw(8,pics);a.emit(0x1d080000|out_stride); // mulli r8,r8,out_stride
         a.imm(7,outputs);a.emit(0x7ca83a14); // add r5,r8,r7
         a.imm(4,fmt);hcall(4);a.expect(3,0,cbfail);a.inc(pics);
     }
@@ -166,7 +167,10 @@ B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false
 int main(int argc,char** argv) try {
     check(argc>=4 && argc<=6,"expected codec, generated input, YUV, optional ARGB and ELF output");
     const bool show=argc>=5;
-    bool avc=std::string_view(argv[1])=="avc";
+    const std::string_view codec=argv[1];
+    const bool uyvy=codec=="avc-uyvy" || codec=="mpeg-uyvy",avc=codec=="avc" || codec=="avc-uyvy";
+    check(!uyvy || !show,"UYVY compares a packed guest output, not a scanout");
+    const size_t out_stride=uyvy?24576:stride;
     std::ifstream in(argv[2],std::ios::binary),ref(argv[3],std::ios::binary);
     check(in && ref,"cannot open generated codec input");
     auto read=[&](std::span<uint8_t> dst){in.read(reinterpret_cast<char*>(dst.data()),dst.size());return size_t(in.gcount());};
@@ -181,7 +185,7 @@ int main(int argc,char** argv) try {
         auto packets=units;packets.front()=std::move(parts.picture);
         packets.insert(packets.begin(),std::move(parts.setup));
         generated=make_elf(true,packets,true,false,1);
-    } else generated=make_elf(avc,units,show);
+    } else generated=make_elf(avc,units,show,false,0,uyvy);
     HybridModuleManager mods;auto cpu=load_elf(generated,&mods);
     std::ifstream argb;unsigned displayed=0;
     if(show) {
@@ -194,14 +198,19 @@ int main(int argc,char** argv) try {
             ++displayed;
         };
     }
+    if(uyvy) {
+        const size_t bytes=(avc?128*72:98*66)*2;
+        for(unsigned i=0;i<units.size();++i)cpu.memory[outputs+i*out_stride+bytes]=0xd7;
+    }
     const auto rc=execute(cpu,4000000,&mods);
     if(rc!=42)std::cerr<<"guest rc="<<rc<<" aus="<<cpu.load(aus)<<" pics="<<cpu.load(pics)<<" end="<<cpu.load(seqdone)<<" error="<<cpu.load(error)<<"\n";
     check(rc==42 && cpu.load(worker_sp)!=cpu.load(main_sp),"guest decoder/callback did not complete");
-    const size_t n=(avc?128*72:98*66)*3/2;
+    const size_t n=(avc?128*72:98*66)*(uyvy?4:3)/2;
     if(!show)for(unsigned i=0;i<units.size();++i) {
         B want(n);ref.read(reinterpret_cast<char*>(want.data()),n);
-        check(size_t(ref.gcount())==n && std::equal(want.begin(),want.end(),cpu.memory.begin()+outputs+i*stride),
+        check(size_t(ref.gcount())==n && std::equal(want.begin(),want.end(),cpu.memory.begin()+outputs+i*out_stride),
               "guest callback GetPicture bytes mismatch");
+        if(uyvy)check(cpu.memory[outputs+i*out_stride+n]==0xd7,"packed output overran final complete pixel pair");
     }
     if(show) {
         const auto& ctx=cpu.sysutil.gcm.context;
@@ -210,9 +219,9 @@ int main(int argc,char** argv) try {
               "guest flip advanced but movie did not reach presenter");
     } else {
         check(ref.peek()==EOF,"extra YUV reference");
-        HybridModuleManager drop_mods;auto drop=load_elf(make_elf(avc,units,false,true),&drop_mods);
+        HybridModuleManager drop_mods;auto drop=load_elf(make_elf(avc,units,false,true,0,uyvy),&drop_mods);
         const B header(drop.memory.begin(),drop.memory.begin()+256);
-        std::fill_n(drop.memory.begin()+outputs+stride,n,0xa5);
+        std::fill_n(drop.memory.begin()+outputs+out_stride,n,0xa5);
         check(execute(drop,4000000,&drop_mods)==42 && drop.load(aus)==units.size() &&
             drop.load(pics)==units.size() && drop.load(seqdone)==1 && drop.load(error)==0,
             "NULL GetPicture did not consume exactly one real frame");
@@ -221,11 +230,11 @@ int main(int argc,char** argv) try {
         for(unsigned i=0;i<units.size();++i) {
             B want(n);ref.read(reinterpret_cast<char*>(want.data()),n);
             if(i==1)std::fill(want.begin(),want.end(),0xa5);
-            check(size_t(ref.gcount())==n && std::equal(want.begin(),want.end(),drop.memory.begin()+outputs+i*stride),
+            check(size_t(ref.gcount())==n && std::equal(want.begin(),want.end(),drop.memory.begin()+outputs+i*out_stride),
                   "discard wrote output, lost subsequent frames, or changed their order");
         }
     }
-    if(avc && !show) {
+    if(avc && !show && !uyvy) {
         auto parts=avc_test::split_setup(units.front());
         for(unsigned mode:{0u,1u,2u}) {
             const bool setup_only=mode==0;
@@ -258,7 +267,7 @@ int main(int argc,char** argv) try {
             check(!resolve_hle(libname,nid),"unimplemented decoder export was claimed");
     std::cout<<(avc?"AVC":"MPEG2")<<": original PPU ELF, actual VDEC imports/callbacks, "
              <<units.size()<<" pictures and "<<(show?displayed*size_t(avc?128*72:98*66)*4:units.size()*n)
-             <<(show?" exact presented ARGB bytes\n":" exact guest YUV bytes\n");
+             <<(show?" exact presented ARGB bytes\n":uyvy?" exact packed guest UYVY bytes\n":" exact guest YUV bytes\n");
     if(argc==6) {
         std::ofstream elf(argv[5],std::ios::binary);elf.write(reinterpret_cast<const char*>(generated.data()),generated.size());
         check(bool(elf.flush()),"could not write original open movie ELF");

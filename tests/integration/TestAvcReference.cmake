@@ -33,5 +33,10 @@ execute_process(COMMAND "${FFMPEG}" -nostdin -v error -xerror -y -f h264 -i "${d
     COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${GUESTVDEC}" avc "${dir}/moving.h264" "${dir}/oracle.yuv" "${dir}/bt709.argb" "${dir}/movie.elf"
     COMMAND_ERROR_IS_FATAL ANY)
+# Independent FFmpeg CLI conversion of our decoded stream to packed U0 Y0 V0 Y1.
+execute_process(COMMAND "${FFMPEG}" -nostdin -v error -xerror -y -i "${dir}/moving.h264" -map 0:v:0
+    -vf "scale=in_range=tv:out_range=tv:flags=bilinear+accurate_rnd"
+    -fps_mode passthrough -pix_fmt uyvy422 -threads 1 -f rawvideo "${dir}/oracle.uyvy" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${GUESTVDEC}" avc-uyvy "${dir}/moving.h264" "${dir}/oracle.uyvy" COMMAND_ERROR_IS_FATAL ANY)
 set(expected_frames 18)
 include("${CMAKE_CURRENT_LIST_DIR}/CheckMovieBoot.cmake")

@@ -21,12 +21,15 @@ Frame storage(int w, int h, AVPixelFormat format) {
     return frame;
 }
 }
-std::vector<uint8_t> mpeg2_rgb(const Yuv420Picture& picture, bool rgba, bool bt709, uint8_t alpha) {
+std::vector<uint8_t> pack_vdec_picture(const Yuv420Picture& picture, PackedVideoFormat output, bool bt709, uint8_t alpha) {
     const int w = picture.width, h = picture.height;
     if(w <= 0 || h <= 0 || int64_t(w) * h > 4096LL * 2304 ||
        picture.samples.size() != size_t(w)*h + 2*size_t((w+1)/2)*((h+1)/2))
         throw std::invalid_argument("invalid YUV420p picture");
-    const auto format = rgba ? AV_PIX_FMT_RGBA : AV_PIX_FMT_ARGB;
+    const bool uyvy=output==PackedVideoFormat::Uyvy,rgba=output==PackedVideoFormat::Rgba;
+    if(uyvy && w%2)throw std::invalid_argument("packed UYVY requires complete pairs of pixels");
+    const auto format=uyvy?AV_PIX_FMT_UYVY422:rgba?AV_PIX_FMT_RGBA:AV_PIX_FMT_ARGB;
+    const size_t row_bytes=size_t(w)*(uyvy?2:4);
     auto src = storage(w, h, AV_PIX_FMT_YUV420P);
     auto dst = storage(w, h, format);
     // Feed the converter padded, aligned rows, not the compact buffer's end.
@@ -43,14 +46,14 @@ std::vector<uint8_t> mpeg2_rgb(const Yuv420Picture& picture, bool rgba, bool bt7
         SWS_BILINEAR|SWS_ACCURATE_RND, nullptr, nullptr, nullptr), sws_freeContext);
     if(!sws) throw std::runtime_error("cannot create MPEG color converter");
     const auto* matrix = sws_getCoefficients(bt709 ? SWS_CS_ITU709 : SWS_CS_ITU601);
-    if(sws_setColorspaceDetails(sws.get(), matrix, picture.full_range, matrix, 1, 0, 65536, 65536) < 0 ||
+    if(sws_setColorspaceDetails(sws.get(), matrix, picture.full_range, matrix, uyvy?picture.full_range:1, 0, 65536, 65536) < 0 ||
        sws_scale(sws.get(), src->data, src->linesize, 0, h, dst->data, dst->linesize) != h)
         throw std::runtime_error("MPEG color conversion failed");
-    std::vector<uint8_t> out(size_t(w)*h*4);
+    std::vector<uint8_t> out(row_bytes*h);
     for(int y = 0; y < h; ++y) {
-        auto* row = out.data() + size_t(y)*w*4;
-        std::memcpy(row, dst->data[0] + int64_t(y)*dst->linesize[0], size_t(w)*4);
-        for(int x = 0; x < w; ++x) row[size_t(x)*4+(rgba?3:0)] = alpha;
+        auto* row = out.data() + size_t(y)*row_bytes;
+        std::memcpy(row, dst->data[0] + int64_t(y)*dst->linesize[0], row_bytes);
+        if(!uyvy) for(int x = 0; x < w; ++x) row[size_t(x)*4+(rgba?3:0)] = alpha;
     }
     return out;
 }

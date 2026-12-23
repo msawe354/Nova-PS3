@@ -37,7 +37,13 @@ Consult the terms of the actual linked build before redistribution.
 
 The optional library can snapshot a 40-byte guest access-unit descriptor and
 its compressed data, and copy a decoded picture into guest RAM using planar
-YUV420 (format 3), ARGB32 (0), or RGBA32 (1). For packed color the
+YUV420 (format 3), ARGB32 (0), RGBA32 (1), or packed UYVY422 (2) for an
+even width. UYVY stores four bytes per two pixels (U0, Y0, V0, Y1); it keeps
+the decoded YUV range and does not apply RGB alpha. H.264 and MPEG-2 PPC
+callback tests compare every packed byte, including the last pair on each
+row, with an independent FFmpeg CLI conversion. This is an output conversion,
+not support for 4:2:2 compressed source pictures or a hardware chroma-filter
+measurement. For packed color the
 [libswscale adapter](https://ffmpeg.org/doxygen/7.1/group__libsws.html) uses
 the guest-selected BT.601/BT.709 matrix and alpha. MPEG input defaults to studio
 range unless the decoded frame explicitly indicates full range. These conversions

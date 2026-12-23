@@ -89,7 +89,13 @@ int main(int argc, char** argv) try {
         require(ticket->valid && std::all_of(p.memory.begin()+phys(output),
             p.memory.begin()+phys(output)+128, [](auto b){return b==0x5a;}), "partial output");
         p.vm.objects.at(4).read_only=false;
-        p.store(format, 2);
+        p.store(format,2);
+        if(!frames) {
+            Yuv420Picture odd{3,2,{},std::vector<uint8_t>(10),false,{}};
+            rejects<std::invalid_argument>([&]{write_vdec_picture(p,format,output,odd);});
+            require(ticket->valid,"unsupported odd-width UYVY wrote guest RAM");
+        }
+        p.store(format, 4);
         rejects<std::invalid_argument>([&]{ write_vdec_picture(p,format,output,picture); });
         require(ticket->valid, "unsupported pixel format wrote guest RAM");
         p.store(format, 3);

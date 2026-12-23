@@ -54,21 +54,23 @@ void write_vdec_picture(Ppu& p, uint64_t format, uint64_t buffer, const Yuv420Pi
     if(!format) throw std::invalid_argument("missing vdec picture format");
     const auto raw = descriptor<12>(p, format, 4);
     const auto type = word(raw.data()), matrix = word(raw.data() + 4);
-    if((type != 0 && type != 1 && type != 3) || matrix > 1)
+    if(type > 3 || matrix > 1)
         throw std::invalid_argument("unsupported vdec picture format or color matrix");
     if(pic.width <= 0 || pic.height <= 0 || int64_t(pic.width) * pic.height > 4096LL * 2304)
         throw std::invalid_argument("invalid decoded picture dimensions");
     const size_t expected = size_t(pic.width) * pic.height
         + 2 * size_t((pic.width + 1) / 2) * ((pic.height + 1) / 2);
+    if(type==2 && pic.width%2)throw std::invalid_argument("unsupported odd-width packed UYVY");
     if(pic.samples.size() != expected) throw std::invalid_argument("incomplete decoded picture");
     // GetPicture(format, nullptr) explicitly releases this queued real picture.
     // The session dequeues it after this returns; no output address is touched.
     if(!buffer)return;
-    GuestSpan<MemoryManager::Write> target(p, buffer, type == 3 ? expected : size_t(pic.width)*pic.height*4);
+    GuestSpan<MemoryManager::Write> target(p, buffer, type == 3 ? expected : size_t(pic.width)*pic.height*(type==2?2:4));
     std::vector<uint8_t> converted;
     std::span<const uint8_t> source(pic.samples);
     if(type != 3) {
-        converted = mpeg2_rgb(pic, type == 1, matrix == 1, raw[8]);
+        const auto kind=type==2?PackedVideoFormat::Uyvy:type==1?PackedVideoFormat::Rgba:PackedVideoFormat::Argb;
+        converted=pack_vdec_picture(pic,kind,matrix==1,raw[8]);
         source = converted;
     }
     size_t offset = 0;

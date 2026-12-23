@@ -10,6 +10,6 @@ struct VdecGuestAu {
     uint64_t user_data;
 };
 VdecGuestAu read_vdec_au(const Ppu& p, uint64_t descriptor);
-// Planar YUV420, ARGB32 or RGBA32. Gather the entire destination before writing.
+// Planar YUV420, packed UYVY422, ARGB32 or RGBA32. Gather the entire destination before writing.
 void write_vdec_picture(Ppu& p, uint64_t format, uint64_t buffer, const Yuv420Picture& pic);
 }
