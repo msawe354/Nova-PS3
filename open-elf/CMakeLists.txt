@@ -37,11 +37,29 @@ list(TRANSFORM runtime PREPEND "${src}/")
 add_executable(nova-open main.cpp ${runtime})
 target_include_directories(nova-open PRIVATE "${src}" "${NOVA_VULKAN_HEADERS}")
 target_link_libraries(nova-open PRIVATE ${CMAKE_DL_LIBS})
+# Keep the decode-only path independent: no container parser or helper program.
+option(NOVA_MPEG2_DECODE "Enable guest MPEG-2/AVC decoding with installed FFmpeg libraries" OFF)
+if(NOVA_MPEG2_DECODE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(NOVA_OPEN_AV REQUIRED IMPORTED_TARGET libavcodec>=59 libavutil>=57 libswscale>=6)
+    target_sources(nova-open PRIVATE
+        "${src}/hle/media/GuestVdec.cpp" "${src}/hle/media/NativeVdecSession.cpp"
+        "${src}/hle/media/VdecMemory.cpp" "${src}/media/VideoDecoder.cpp" "${src}/media/Mpeg2Rgb.cpp")
+    set_property(SOURCE "${src}/hle/media/cellVdec.cpp" "${src}/hle/system/cellSysmodule.cpp"
+        "${src}/core/runtime/RuntimeManager.cpp" APPEND PROPERTY COMPILE_DEFINITIONS NOVA_NATIVE_VDEC=1)
+    target_link_libraries(nova-open PRIVATE PkgConfig::NOVA_OPEN_AV)
+endif()
 if(WIN32)
     target_link_libraries(nova-open PRIVATE winmm gdi32 mfplat mfuuid ole32 xinput9_1_0)
 endif()
 if(MINGW)
-    target_link_options(nova-open PRIVATE -static -municode)
+    target_link_options(nova-open PRIVATE -municode)
+    if(NOVA_MPEG2_DECODE)
+        # Distribution FFmpeg builds often supply DLL import libraries.
+        target_link_options(nova-open PRIVATE -static-libgcc -static-libstdc++)
+    else()
+        target_link_options(nova-open PRIVATE -static)
+    endif()
 endif()
 if(MSVC)
     target_link_options(nova-open PRIVATE "/MAP:${CMAKE_BINARY_DIR}/nova-open.map")
@@ -61,5 +79,27 @@ endif()
 
 if(BUILD_TESTING AND (MSVC OR (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT APPLE)))
     add_test(NAME open_elf_link_closure COMMAND "${CMAKE_COMMAND}"
-        "-Dmap=${CMAKE_BINARY_DIR}/nova-open.map" -P "${CMAKE_CURRENT_SOURCE_DIR}/TestOpenLink.cmake")
+        "-Dmap=${CMAKE_BINARY_DIR}/nova-open.map" "-Dnative_video=${NOVA_MPEG2_DECODE}" -P "${CMAKE_CURRENT_SOURCE_DIR}/TestOpenLink.cmake")
+endif()
+
+# Reuse only the two locally generated movie fixtures from the reference suite;
+# do not fetch or bundle media, or add a dependency in the default build.
+if(BUILD_TESTING AND NOVA_MPEG2_DECODE)
+    set(NOVA_OPEN_VIDEO_TEST_FIXTURES "" CACHE PATH "Directory containing mpeg-native and avc-reference from the generated decoder reference tests")
+    if(NOVA_OPEN_VIDEO_TEST_FIXTURES)
+        foreach(codec IN ITEMS mpeg-native avc-reference)
+            set(fixture "${NOVA_OPEN_VIDEO_TEST_FIXTURES}/${codec}")
+            if(NOT EXISTS "${fixture}/movie.elf")
+                message(FATAL_ERROR "Generate the decoder reference fixtures first: ${fixture}/movie.elf")
+            endif()
+            if(codec STREQUAL "avc-reference")
+                set(frames 18)
+            else()
+                set(frames 25)
+            endif()
+            add_test(NAME "open_elf_movie_${codec}" COMMAND "${CMAKE_COMMAND}"
+                "-DNOVA=$<TARGET_FILE:nova-open>" "-Ddir=${fixture}" "-Dexpected_frames=${frames}"
+                -P "${PROJECT_SOURCE_DIR}/tests/integration/CheckMovieBoot.cmake")
+        endforeach()
+    endif()
 endif()
