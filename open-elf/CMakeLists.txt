@@ -65,6 +65,11 @@ if(BUILD_TESTING)
     add_test(NAME open_elf_fsync COMMAND "${CMAKE_COMMAND}" "-Dexe=$<TARGET_FILE:nova-open>"
         "-Dmaker=$<TARGET_FILE:nova-open-cache-maker>" "-Ddir=${CMAKE_CURRENT_BINARY_DIR}/fsync-probe"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/TestOpenFsync.cmake")
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME open_elf_split_readdir COMMAND "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/integration/TestMappedReaddirGuest.py" "$<TARGET_FILE:nova-open>")
+    endif()
     add_test(NAME open_elf_cli COMMAND "${CMAKE_COMMAND}" "-Dexe=$<TARGET_FILE:nova-open>"
        "-Ddemo=${CMAKE_BINARY_DIR}/fixtures/demo.elf" "-Ddir=${CMAKE_BINARY_DIR}/negative-fixtures" -P "${CMAKE_CURRENT_SOURCE_DIR}/TestOpen.cmake")
 endif()
