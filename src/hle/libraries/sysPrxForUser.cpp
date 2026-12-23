@@ -121,8 +121,8 @@ HostCall resolve_user(uint32_t nid) {
     default: return mapper_function(nid);
     }
 }
-void setup_static_tls(Ppu& cpu) {
-    auto& tls=cpu.tls;
+bool try_setup_static_tls(Ppu& cpu,ThreadState& thread) {
+    auto& tls=thread.tls;
     if(!tls.thread_pointer) {
         if(tls.size>cpu.memory.size() || tls.initialized>tls.size ||
            !std::has_single_bit(tls.alignment) || tls.alignment>1048576)
@@ -132,13 +132,17 @@ void setup_static_tls(Ppu& cpu) {
         const uint64_t granule=tls.alignment<=65536?65536:1048576;
         const uint64_t bytes=(std::max<uint64_t>(tls.size,ppu_tp_bias)+prefix+granule-1)&~(granule-1);
         const auto base=cpu.pages.allocate(bytes,granule);
-        if(!base) throw std::runtime_error("no memory for TLS");
+        if(!base) return false;
         auto area=cpu.memory.data()+base;
         std::fill_n(area,bytes,0);
         if(tls.initialized) std::copy_n(cpu.memory.data()+source,tls.initialized,area+prefix);
         tls.thread_pointer=base+prefix+ppu_tp_bias;
     }
-    cpu.gpr[13]=tls.thread_pointer;
+    thread.gpr[13]=tls.thread_pointer;
+    return true;
+}
+void setup_static_tls(Ppu& cpu) {
+    if(!try_setup_static_tls(cpu,cpu)) throw std::runtime_error("no memory for TLS");
 }
 void initialize_tls(Ppu& cpu) {
     setup_static_tls(cpu);

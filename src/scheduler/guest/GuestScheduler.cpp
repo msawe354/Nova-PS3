@@ -67,17 +67,16 @@ void GuestScheduler::create(Ppu& p) {
     if(!child.stack) {r[3]=0x80010004;return;}
     std::fill_n(p.memory.data()+child.stack,child.stack_size,0);
     child.gpr[1]=child.stack+child.stack_size-256;
-    child.id=++serial;
     child.tls=p.tls;
     child.tls.thread_pointer=0;
-    auto saved=p.tls;
-    auto old13=r[13];
-    p.tls=child.tls;
-    try {setup_static_tls(p);}
-    catch(...) {p.tls=saved;p.pages.release(child.stack);throw;}
-    child.tls=p.tls;
-    child.gpr[13]=r[13];
-    p.tls=saved;r[13]=old13;
+    try {
+        if(!try_setup_static_tls(p,child)) {
+            p.pages.release(child.stack);
+            r[3]=0x80010004; // same guest ENOMEM as stack allocation failure
+            return;
+        }
+    } catch(...) {p.pages.release(child.stack);throw;}
+    child.id=++serial;
     p.store(out,0);p.store(out+4,child.id);
     other.emplace(child.id,std::move(child));
     r[3]=0;

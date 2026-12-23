@@ -4,6 +4,10 @@ function(nova_test name path)
     add_test(NAME ${name} COMMAND ${name}_tests)
 endfunction()
 find_program(NOVA_NODE node)
+if(NOVA_NODE)
+    add_test(NAME ppu_thread_init_guest COMMAND "${NOVA_NODE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestThreadInitGuest.cjs" "$<TARGET_FILE:nova>")
+endif()
 find_program(NOVA_GIT git)
 if(NOVA_NODE AND NOVA_GIT)
     add_test(NAME publication_guard COMMAND "${NOVA_NODE}"

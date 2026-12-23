@@ -55,6 +55,11 @@ add_custom_target(nova-open-demo ALL
     COMMAND "$<TARGET_FILE:nova-open-demo-maker>" "${CMAKE_BINARY_DIR}/fixtures/demo.elf"
     DEPENDS nova-open-demo-maker VERBATIM)
 if(BUILD_TESTING)
+    find_program(NOVA_NODE node)
+    if(NOVA_NODE)
+        add_test(NAME open_elf_thread_init COMMAND "${NOVA_NODE}"
+            "${PROJECT_SOURCE_DIR}/tests/integration/TestThreadInitGuest.cjs" "$<TARGET_FILE:nova-open>")
+    endif()
     add_test(NAME open_elf_cli COMMAND "${CMAKE_COMMAND}" "-Dexe=$<TARGET_FILE:nova-open>"
        "-Ddemo=${CMAKE_BINARY_DIR}/fixtures/demo.elf" "-Ddir=${CMAKE_BINARY_DIR}/negative-fixtures" -P "${CMAKE_CURRENT_SOURCE_DIR}/TestOpen.cmake")
 endif()
