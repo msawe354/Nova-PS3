@@ -36,6 +36,8 @@ if(NOVA_PPC64_COMPILER_TESTS)
         BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/open-demo-start.o" "${CMAKE_CURRENT_BINARY_DIR}/open-demo-scene.o"
         VERBATIM)
     add_custom_target(nova_open_pad_demo DEPENDS "${demo_elf}")
+    add_test(NAME compiled_spurs_ready_count COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledSpursCount.cjs"
+        "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
     add_test(NAME compiled_polled_flip COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPolledFlip.cjs"
         "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
     set_tests_properties(compiled_polled_flip PROPERTIES TIMEOUT 60)
@@ -55,6 +57,7 @@ nova_test(ppu_jit_constants differential/PPUJITConstants.cpp)
 nova_test(ppu_lwa unit/ppu/TestLwa.cpp)
 nova_test(vmx unit/ppu/TestPPUVector.cpp)
 nova_test(cell integration/TestPPUSPUCommunication.cpp)
+nova_test(spurs_ready_count integration/TestSpursReadyCount.cpp)
 nova_test(elf unit/loader/TestELFLoader.cpp)
 nova_test(elf_sparse_start unit/loader/TestSparseStartup.cpp)
 nova_test(elf_psl1ght_imports unit/loader/TestPSL1GHTImports.cpp)
