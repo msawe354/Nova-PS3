@@ -607,8 +607,11 @@ DrawWork draw_vulkan_textures(PipelineView shaders,std::span<const Context::Inli
 void present_vulkan(std::span<const uint8_t> pixels,unsigned width,unsigned height) {
     if(!width || !height || width>4096 || height>4096 || pixels.size()!=width*height*4)
         throw std::runtime_error("invalid GCM scanout bounds");
+    // A PPU-written buffer can be presented before draw_vulkan is called.
+    // Initialize the device first so it outlives the thread-local swapchain.
+    auto& device=backend();
     static thread_local std::optional<Win32Swapchain> window;
-    if(!window) window.emplace(backend(),width,height);
+    if(!window) window.emplace(device,width,height);
     try { window->show(pixels,width,height); }
     catch(const vk::OutOfDateKHRError&) {window->rebuild();}
 }
