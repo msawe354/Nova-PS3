@@ -19,8 +19,9 @@ uint32_t tiled_pitch(uint64_t requested) {
     return 0;
 }
 bool access(Ppu& p,uint64_t ptr,uint64_t size,MemoryManager::Access mode) {
-    if(ptr<0x30000000) return p.pages.allows(ptr,size,mode);
-    try {p.vm.physical(ptr,size,mode==MemoryManager::Write);return true;}
+    // The guest can pass low RAM, high static ELF data or a mapper object.
+    // Validate without breaking PPU reservation tickets on failed preflight.
+    try {p.backing(ptr,size,mode);return true;}
     catch(const std::out_of_range&) {return false;}
 }
 // An IO range can span separately allocated guest objects. The IO map stores
