@@ -40,6 +40,13 @@ int main(int argc,char** argv) try {
         check(!input.bad(),"AVC read failed");
         return size_t(input.gcount());
     });
+    auto coded=offsets;std::sort(coded.begin(),coded.end());
+    auto dts=[&](uint64_t pos)->std::optional<uint64_t>{
+        const auto i=std::find(coded.begin(),coded.end(),pos)-coded.begin();
+        if(i==0)return 0;
+        if(i%3==0)return {};
+        return (1ULL<<32)+3600*i;
+    };
     Ppu p(131072);
     constexpr uint32_t au=0x100,format=0x140,payload=0x1000,pixels=0x10000;
     p.store(au,payload);
@@ -49,7 +56,11 @@ int main(int argc,char** argv) try {
     VideoDecoder decoder(VideoCodec::AvcAnnexB,[&](Yuv420Picture pic) {
         check(frames<offsets.size() && pic.width==128 && pic.height==72 && !pic.pts,
               "unexpected AVC picture metadata");
-        if(VideoDecoder::supports_user_data()) check(pic.user_data==offsets[frames],"wrong AVC source AU");
+        if(VideoDecoder::supports_user_data()) {
+            check(pic.user_data==offsets[frames],"wrong AVC source AU");
+            check(pic.source_clocks && !pic.source_clocks->pts && pic.source_clocks->dts==dts(offsets[frames]),
+                  "lost original AVC AU DTS or inherited setup timestamps");
+        } else check(!pic.source_clocks,"fabricated original AVC clocks");
         const size_t n=128*72*3/2;
         check(pic.samples.size()==n,"wrong AVC plane dimensions");
         write_vdec_picture(p,format,pixels,pic);
@@ -68,6 +79,8 @@ int main(int argc,char** argv) try {
         check(n==std::stoul(line.substr(5)) && n && n<=pixels-payload,"wrong native AVC AU boundary");
         std::copy(unit->bytes.begin(),unit->bytes.end(),p.memory.begin()+payload);
         p.store(au+4,uint32_t(n));p.store(au+24,uint32_t(pos>>32));p.store(au+28,uint32_t(pos));
+        auto t=dts(pos).value_or(UINT64_MAX);
+        p.store(au+16,uint32_t(t));p.store(au+20,uint32_t(t>>32));
         auto packet=read_vdec_au(p,au);
         if(pos==0 && max_read==37) {
             auto parts=avc_test::split_setup(packet.unit.bytes);

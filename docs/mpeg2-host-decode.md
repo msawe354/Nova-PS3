@@ -324,3 +324,10 @@ display buffers. All 22,118,400 presented bytes match the separate FFmpeg
 reference. The generated `tests/mpeg-native/high-movie.elf` boots through
 the CLI and produces six video flips (no triangle draws). The separate
 open-only runner can use it as an extra `NOVA_OPEN_VIDEO_TEST_FIXTURES` test.
+
+When the backend supports FFmpeg's packet-to-frame opaque references, each
+decoded picture also owns the *original* AU's PTS and DTS alongside its optional
+64-bit userdata. A missing clock is not inferred from frame order or the next
+packet's DTS. Standalone SPS/PPS have no output record. Backends lacking this
+capability leave source clocks unavailable. This is a prerequisite for picture
+metadata, not an implementation of the guest GetPicItem export.

@@ -46,6 +46,14 @@ int main(int argc, char** argv) try {
         return (1ULL<<32)+3600*i;
     };
     const bool tagged = Mpeg2Decoder::supports_user_data();
+    auto coded=display;std::sort(coded.begin(),coded.end());
+    auto dts=[&](uint64_t pos)->std::optional<uint64_t>{
+        const auto i=std::find(coded.begin(),coded.end(),pos)-coded.begin();
+        if(i==0)return 0;
+        if(i%5==0)return {};
+        if(i==24)return (1ULL<<33)-1;
+        return (1ULL<<32)+3000*i;
+    };
     MpegProgramStream demux([&](std::span<uint8_t> to) {
         ps.read(reinterpret_cast<char*>(to.data()), std::streamsize(to.size()));
         require(!ps.bad(), "read failed");
@@ -74,6 +82,9 @@ int main(int argc, char** argv) try {
         require(picture.pts==pts(display[frames]),"wrong guest PTS on a reordered or delayed picture");
         require(picture.user_data==(tagged ? tag(display[frames]) : std::nullopt),
                 "output picture has wrong AU tag");
+        if(tagged) require(picture.source_clocks && picture.source_clocks->pts==pts(display[frames]) &&
+                           picture.source_clocks->dts==dts(display[frames]),"lost original reordered MPEG AU PTS/DTS");
+        else require(!picture.source_clocks,"fabricated original MPEG AU clocks");
         const size_t n=picture.samples.size();
         // Failed preflight of a later mapping may neither alter the first
         // segment nor invalidate a CPU reservation on that segment.
@@ -145,7 +156,7 @@ int main(int argc, char** argv) try {
         const uint64_t data=input_tag.value_or(0);
         p.store(au+24,uint32_t(data>>32));p.store(au+28,uint32_t(data));
         const auto input_pts=pts(position);
-        const std::optional<uint64_t> input_dts=packets%5?std::optional<uint64_t>(3600ULL*packets):std::nullopt;
+        const auto input_dts=dts(position);
         auto store_ts=[&](unsigned offset,std::optional<uint64_t> t){
             auto value=t.value_or(UINT64_MAX);
             p.store(au+offset,uint32_t(value));p.store(au+offset+4,uint32_t(value>>32));

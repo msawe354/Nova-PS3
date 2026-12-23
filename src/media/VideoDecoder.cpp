@@ -5,6 +5,7 @@ extern "C" {
 #include <libavutil/buffer.h>
 #include <libavutil/mem.h>
 }
+#include <array>
 #include <cerrno>
 #include <cstring>
 #include <stdexcept>
@@ -51,6 +52,14 @@ bool only_avc_parameters(std::span<const uint8_t> data) {
     }
     return have_nal;
 }
+// Sent only on complete picture AUs. All 64 bits of user_data are legal;
+// timestamps use an out-of-domain sentinel (raw MPEG clocks are 33-bit).
+#ifdef AV_CODEC_FLAG_COPY_OPAQUE
+using AuOrigin=std::array<uint64_t,4>; // original PTS, DTS, tag, tag-present
+std::optional<uint64_t> origin_clock(uint64_t t) {
+    return t==UINT64_MAX?std::nullopt:std::optional(t);
+}
+#endif
 Yuv420Picture copy_picture(const AVFrame& frame) {
     if(frame.format != AV_PIX_FMT_YUV420P)
         throw std::runtime_error("unsupported MPEG output: expected 8-bit YUV420p");
@@ -59,13 +68,14 @@ Yuv420Picture copy_picture(const AVFrame& frame) {
     const int w = frame.width, h = frame.height;
     if(w <= 0 || h <= 0 || int64_t(w) * h > max_pixels)
         throw std::runtime_error("invalid MPEG picture dimensions");
-    Yuv420Picture out{w, h, {}, {}, frame.color_range == AVCOL_RANGE_JPEG, {}};
+    Yuv420Picture out{w, h, {}, {}, frame.color_range == AVCOL_RANGE_JPEG, {}, {}};
 #ifdef AV_CODEC_FLAG_COPY_OPAQUE
     if(frame.opaque_ref) {
-        uint64_t tag;
-        if(frame.opaque_ref->size != sizeof(tag)) throw std::runtime_error("invalid MPEG picture tag");
-        std::memcpy(&tag, frame.opaque_ref->data, sizeof(tag));
-        out.user_data = tag;
+        AuOrigin origin;
+        if(frame.opaque_ref->size != sizeof(origin)) throw std::runtime_error("invalid video AU origin");
+        std::memcpy(origin.data(),frame.opaque_ref->data,sizeof(origin));
+        out.source_clocks=SourceClocks{origin_clock(origin[0]),origin_clock(origin[1])};
+        if(origin[3])out.user_data=origin[2];
     }
 #endif
     if(frame.pts != AV_NOPTS_VALUE) out.pts = static_cast<uint64_t>(frame.pts);
@@ -179,17 +189,17 @@ void VideoDecoder::push(const VideoAccessUnit& unit, std::optional<uint64_t> use
     std::memcpy(d.packet->data, unit.bytes.data(), unit.bytes.size());
     d.packet->pts = pts;
     d.packet->dts = dts;
-    if(user_data) {
 #ifdef AV_CODEC_FLAG_COPY_OPAQUE
-        // Attach to a ref-counted packet, never to a frame in submission order:
-        // MPEG reference pictures can be held past later B pictures and EOS.
-        d.packet->opaque_ref = av_buffer_alloc(sizeof(uint64_t));
-        if(!d.packet->opaque_ref) throw std::bad_alloc();
-        std::memcpy(d.packet->opaque_ref->data, &*user_data, sizeof(uint64_t));
+    // FFmpeg retains this reference through B-picture reordering/delayed drain.
+    // AVFrame::pkt_dts is not a reliable way to find an output's original AU.
+    const AuOrigin origin{unit.pts.value_or(UINT64_MAX),unit.dts.value_or(UINT64_MAX),
+                          user_data.value_or(0),uint64_t(user_data.has_value())};
+    d.packet->opaque_ref=av_buffer_alloc(sizeof(origin));
+    if(!d.packet->opaque_ref) throw std::bad_alloc();
+    std::memcpy(d.packet->opaque_ref->data,origin.data(),sizeof(origin));
 #else
-        throw std::runtime_error("this FFmpeg build cannot propagate MPEG picture tags");
+    if(user_data)throw std::runtime_error("this FFmpeg build cannot propagate MPEG picture tags");
 #endif
-    }
     int sent = avcodec_send_packet(d.ctx.get(), d.packet.get());
     av_packet_unref(d.packet.get());
     check(sent, "submit video access unit");
