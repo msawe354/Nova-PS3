@@ -42,7 +42,7 @@ void lib(Ppu& p,unsigned info,unsigned name,const char* module,unsigned nids,uns
     std::memcpy(p.memory.data()+name,module,std::strlen(module)+1);
     for(unsigned i=0;i<ids.size();++i){p.store(nids+i*4,ids[i]);p.store(table+i*4,stubs+i*4);p.store(stubs+i*4,0x4e800020);}
 }
-B make_elf(bool avc,const std::vector<B>& units,bool show) {
+B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false) {
     size_t input=0;for(auto& u:units)input+=u.size();
     Ppu p(payload+input);p.store(0,0x7f454c46);p.store(4,0x02020100);p.store(16,0x00020015);p.store(20,1);
     p.store(28,entry);p.store(36,64);p.store(52,0x00400038);p.store(56,0x00020000);
@@ -100,6 +100,7 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
     a.imm(3,0x24+avc);a.jump(sys+4,true);a.expect(3,0x800120ff); // no unload while in use
     hcall(1);a.expect(3,0);hcall(1);a.expect(3,0x80610102);hcall(5);a.expect(3,0x80610103);
     a.imm(4,fmt);a.imm(5,outputs);hcall(4);a.expect(3,0x80610104);
+    a.imm(4,fmt);a.imm(5,0);hcall(4);a.expect(3,0x80610104);
     a.imm(4,1);a.imm(5,desc);hcall(2);a.expect(3,0x80610101);
     a.imm(4,0);a.imm(5,desc+1);hcall(2);a.expect(3,0x80610101);
     for(unsigned i=0;i<units.size();++i) {
@@ -139,6 +140,14 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
         auto ack=a.placeholder(0x41820000);a.imm(3,200);a.syscall(141);a.jump(poll);
         a.condpatch(ack,a.pc);
     } else {
+        if(discard_one) {
+            // Drop one actual decoded picture. A malformed format must not dequeue it.
+            a.lw(8,pics);a.imm(7,1);a.cmp(8,7);auto normal=a.placeholder(0x40820000);
+            a.imm(4,0);a.imm(5,0);hcall(4);a.expect(3,0x80610101,cbfail);
+            a.imm(4,fmt+1);a.imm(5,0);hcall(4);a.expect(3,0x80610101,cbfail);
+            a.imm(4,fmt);a.imm(5,0);hcall(4);a.expect(3,0,cbfail);a.inc(pics);ret();
+            a.condpatch(normal,a.pc);
+        }
         a.lw(8,pics);a.emit(0x1d084000); // mulli r8,r8,16384
         a.imm(7,outputs);a.emit(0x7ca83a14); // add r5,r8,r7
         a.imm(4,fmt);hcall(4);a.expect(3,0,cbfail);a.inc(pics);
@@ -187,7 +196,23 @@ int main(int argc,char** argv) try {
         check(ctx && !ctx->has_draw && !ctx->draw_since_flip && cpu.load(flips)==units.size() &&
               ctx->front==(units.size()-1)%2 && displayed==units.size() && argb.peek()==EOF,
               "guest flip advanced but movie did not reach presenter");
-    } else check(ref.peek()==EOF,"extra YUV reference");
+    } else {
+        check(ref.peek()==EOF,"extra YUV reference");
+        HybridModuleManager drop_mods;auto drop=load_elf(make_elf(avc,units,false,true),&drop_mods);
+        const B header(drop.memory.begin(),drop.memory.begin()+256);
+        std::fill_n(drop.memory.begin()+outputs+stride,n,0xa5);
+        check(execute(drop,4000000,&drop_mods)==42 && drop.load(aus)==units.size() &&
+            drop.load(pics)==units.size() && drop.load(seqdone)==1 && drop.load(error)==0,
+            "NULL GetPicture did not consume exactly one real frame");
+        check(std::equal(header.begin(),header.end(),drop.memory.begin()),"discard wrote guest address zero");
+        ref.clear();ref.seekg(0);
+        for(unsigned i=0;i<units.size();++i) {
+            B want(n);ref.read(reinterpret_cast<char*>(want.data()),n);
+            if(i==1)std::fill(want.begin(),want.end(),0xa5);
+            check(size_t(ref.gcount())==n && std::equal(want.begin(),want.end(),drop.memory.begin()+outputs+i*stride),
+                  "discard wrote output, lost subsequent frames, or changed their order");
+        }
+    }
     check(!cpu.sysutil.video[avc],"guest module not unloaded");
     for(uint32_t nid:{0xb6bbcd5du,0xc757c2aau,0x2bf4ddd2u,0x824433f0u,0x807c861au,0x16698e83u}) {
         auto fn=resolve_hle("libvdec",nid);

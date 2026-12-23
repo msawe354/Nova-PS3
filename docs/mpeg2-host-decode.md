@@ -249,7 +249,12 @@ separate persistent cooperative guest PPU worker with a stack, TOC and TLS.
 The guest submits up to three AUs before waiting for acknowledgments.
 AUDONE, PICOUT, SEQDONE (or decoder ERROR) wake this worker. Its guest
 PICOUT callback uses the real GetPicture import; an invalid output pointer
-does not consume the frame. The test checks the callbacks' handle, context,
+does not consume the frame. An explicit GetPicture with a valid format and a
+null destination consumes precisely one decoded picture without writing pixels,
+as [Movian does on a guest-requested skip](https://github.com/andoma/movian/blob/master/src/arch/ps3/ps3_vdec.c).
+A second guest callback test discards one real frame, checks that its output
+and address zero were untouched, and compares all remaining pictures in order.
+NOVA does not discard any picture automatically. The test checks the callbacks' handle, context,
 stack and return path, reopens neither the module nor the decoder implicitly,
 and verifies every resulting byte in guest RAM against the separate FFmpeg
 reference for two generated streams: 18 AVC and 25 MPEG-2 frames.

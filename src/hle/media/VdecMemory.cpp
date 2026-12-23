@@ -50,7 +50,8 @@ VdecGuestAu read_vdec_au(const Ppu& p, uint64_t address) {
 void write_vdec_picture(Ppu& p, uint64_t format, uint64_t buffer, const Yuv420Picture& pic) {
     // Only advertise the DMA-aligned picture buffers exercised by the open
     // PSL1GHT hardware sample. This adapter does not invent a guest error code.
-    if(!buffer || buffer % 128) throw std::invalid_argument("vdec output requires 128-byte alignment");
+    if(buffer % 128) throw std::invalid_argument("vdec output requires 128-byte alignment");
+    if(!format) throw std::invalid_argument("missing vdec picture format");
     const auto raw = descriptor<12>(p, format, 4);
     const auto type = word(raw.data()), matrix = word(raw.data() + 4);
     if((type != 0 && type != 1 && type != 3) || matrix > 1)
@@ -60,6 +61,9 @@ void write_vdec_picture(Ppu& p, uint64_t format, uint64_t buffer, const Yuv420Pi
     const size_t expected = size_t(pic.width) * pic.height
         + 2 * size_t((pic.width + 1) / 2) * ((pic.height + 1) / 2);
     if(pic.samples.size() != expected) throw std::invalid_argument("incomplete decoded picture");
+    // GetPicture(format, nullptr) explicitly releases this queued real picture.
+    // The session dequeues it after this returns; no output address is touched.
+    if(!buffer)return;
     GuestSpan<MemoryManager::Write> target(p, buffer, type == 3 ? expected : size_t(pic.width)*pic.height*4);
     std::vector<uint8_t> converted;
     std::span<const uint8_t> source(pic.samples);
