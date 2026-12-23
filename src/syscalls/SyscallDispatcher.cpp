@@ -97,17 +97,9 @@ std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
             if(cpu.threads.other.empty()) return unsigned(r[3]);
             cpu.threads.finish(cpu);
             return {};
-        case 348: case 349:
+        case 348: case 349: case 352:
             r[3]=memory_call(cpu);
             return {};
-        case 352: {
-            auto out=r[3];
-            cpu.pages.require(out,8,MemoryManager::Write);
-            cpu.store(out,cpu.memory.size());
-            cpu.store(out+4,cpu.pages.available());
-            r[3]=0;
-            return {};
-        }
         default: break;
         }
         throw std::runtime_error("unsupported LV2 syscall "+std::to_string(r[11]));

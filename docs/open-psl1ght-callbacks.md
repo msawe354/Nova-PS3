@@ -46,3 +46,30 @@ guest error for invalid entries before any child ID, stack, or TLS is allocated.
 The independent worker test actually creates and joins the thread: the child
 uses its entry TOC to initialize zero-filled guest output with its argument,
 then exits. Rejected descriptors leave both halves of the output ID unchanged.
+
+### Worker allocation from a callback
+
+The open-only `open_elf_worker_memory_output` regression connects both guest
+procedures. The main PPU checks a zero-initialized pointer, opens a headless
+dialog and polls it. The DRAW_BEGIN callback creates and joins a child with
+a different TOC. Only the child asks LV2 for a 64 KiB allocation, writes its
+callback argument to the new object and exits. The caller then reads the
+field through the returned pointer, frees the object, and checks its free
+memory has been restored. With no poll the pointer stays zero.
+
+[PSL1GHT's public sysMemoryAllocate wrapper](https://github.com/ps3dev/PSL1GHT/blob/081ae4b964fc/ppu/include/sys/memory.h#L27-L37)
+passes the caller's output pointer to syscall 348. The guest can place this
+word, or the memory-information result of 352, in a writable high PT_LOAD.
+Previously those calls checked physical pages directly: a low output worked
+but a high allocation output got EFAULT and stayed zero; the high information
+output caused a host error instead of returning to the worker. They now check
+guest-effective write access before touching the output or allocating RAM.
+The unchanged low control plus independent high allocation, high information
+and both-high variants all verify the same field. Other controls verify
+EFAULT without a leak for read-only output, and that an incomplete information
+result does not overwrite its first word.
+
+To keep one generated two-high-output example (no external asset needed):
+`node open-elf/TestWorkerMemoryOutput.cjs --emit-demo NEW.elf`. Run it with
+`nova-open --elf NEW.elf` and expect guest exit 42. These are functional
+observations on this guest and do not identify an initializer in any other program.
