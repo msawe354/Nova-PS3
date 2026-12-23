@@ -32,6 +32,10 @@ int main() {
     std::fstream(bin,std::ios::binary|std::ios::in|std::ios::out).seekp(263).put(1);
     out.str("");
     if(nova::boot(game,true,nova::BootAction::Execute,out)!=4 || out.str().contains("PPU exit")) return 2;
+    // An external ELF must run independently of the unusable on-disc executable.
+    out.str("");
+    if(nova::boot("nova-demo.elf",false,nova::BootAction::Execute,out,{},{},game) ||
+       !out.str().contains("TEST00001") || !out.str().contains("PPU exit: 42")) return 64;
     nova::Ppu cpu(4096);
     cpu.sysutil.disc=std::make_shared<nova::Bdvd>(root);
     cpu.sysutil.metadata=nova::parse_sfo(data);

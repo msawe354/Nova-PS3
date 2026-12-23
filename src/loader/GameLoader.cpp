@@ -23,16 +23,18 @@ static std::vector<std::uint8_t> read_file(const std::filesystem::path& path,siz
 }
 
 int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostream& log,PadSampler input,
-         const std::filesystem::path& cache_file) {
+         const std::filesystem::path& cache_file,const std::filesystem::path& data_root) {
     const bool inspect=action==BootAction::Inspect;
     auto executable=path;
     SFOMetadata info;
-    if(disc) {
-        Bdvd mount(path);
-        info=parse_sfo(read_file(mount.resolve("/dev_bdvd/PS3_GAME/PARAM.SFO"),1<<20));
+    std::shared_ptr<Bdvd> mount;
+    if(disc || !data_root.empty()) {
+        mount=std::make_shared<Bdvd>(disc?path:data_root);
+        info=parse_sfo(read_file(mount->resolve("/dev_bdvd/PS3_GAME/PARAM.SFO"),1<<20));
         log<<info.id<<" | "<<info.title<<" | "<<info.version<<'\n';
-        executable=mount.resolve("/dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN");
+        if(disc) executable=mount->resolve("/dev_bdvd/PS3_GAME/USRDIR/EBOOT.BIN");
     }
+    if(!data_root.empty()) log<<"Using external executable with /dev_bdvd mounted.\n";
     auto bytes=read_file(executable,64<<20);
     if(bytes.front()=='S') {
         Self self(bytes);
@@ -54,7 +56,7 @@ int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostr
     auto cpu=load_elf(bytes,&modules);
     if(action==BootAction::CheckImports)
         return modules.check_imports(cpu,log)?0:3;
-    if(disc) cpu.sysutil.disc=std::make_shared<Bdvd>(path);
+    cpu.sysutil.disc=std::move(mount);
     cpu.sysutil.metadata=std::move(info);
     if(inspect) { log<<"ELF entry "<<cpu.pc<<'\n'; return 0; }
     if(input) set_pad_sampler(cpu,std::move(input));
@@ -66,7 +68,7 @@ int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostr
     }
     log<<"PPU entry 0x"<<std::hex<<cpu.pc<<" TOC 0x"<<cpu.gpr[2]<<std::dec<<std::endl;
     unsigned result;
-    try { result=execute(cpu,disc?disc_budget():1000000u,&modules); }
+    try { result=execute(cpu,cpu.sysutil.disc?disc_budget():1000000u,&modules); }
     catch(...) {
         log<<"Stopped at PC=0x"<<std::hex<<cpu.pc;
         if(!(cpu.pc&3) && cpu.can_fetch(cpu.pc))

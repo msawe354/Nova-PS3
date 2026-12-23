@@ -23,7 +23,7 @@ public:
         if(name.empty() || name.find_first_of("\\:")!=name.npos || name.find('\0')!=name.npos)
             throw std::invalid_argument("invalid disc filename");
         std::filesystem::path path=root;
-        for(auto& part:std::filesystem::path(name)) {
+        for(const auto& part:std::filesystem::path(name)) {
             if(part.empty() || part.has_root_path() || part==".." || part==".")
                 throw std::invalid_argument("invalid disc component");
             path/=part;
