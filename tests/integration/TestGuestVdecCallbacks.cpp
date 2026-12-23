@@ -51,7 +51,7 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
     p.store(0x404,0x1b434cec);p.store(0x418,0x440);p.store(0x41c,0x440+88+(show?44:0));
     constexpr std::array<uint32_t,2> sm{0x32267a31,0x112a5ee9};
     constexpr std::array<uint32_t,6> ops{0xb6bbcd5d,0xc757c2aa,0x2bf4ddd2,0x824433f0,0x807c861a,0x16698e83};
-    lib(p,0x440,0x500,"cellSysmodule",0x520,0x540,sys,sm);lib(p,0x46c,0x510,"cellVdec",0x580,0x5a0,vd,ops);
+    lib(p,0x440,0x500,"cellSysmodule",0x520,0x540,sys,sm);lib(p,0x46c,0x510,"libvdec",0x580,0x5a0,vd,ops);
     if(show) {
         constexpr std::array<uint32_t,7> gcm{0x15bae46b,0x4ae8d215,0xa53d12ae,0xa547adde,
                                             0xa41ef7e8,0xe315a0b2,0x21397818};
@@ -103,7 +103,8 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
     a.imm(4,0);a.imm(5,desc+1);hcall(2);a.expect(3,0x80610101);
     for(unsigned i=0;i<units.size();++i) {
         a.imm(4,0);a.imm(5,desc+40*i);hcall(2);a.expect(3,0);
-        wait(aus,i+1);
+        // Queue a burst before the producer waits for the guest callback worker.
+        if(i%3==2 || i+1==units.size())wait(aus,i+1);
     }
     hcall(3);a.expect(3,0);wait(seqdone,1);a.lw(3,pics);a.expect(3,units.size());
     // SEQDONE was observed, but let the callback return and park before close.
@@ -187,7 +188,13 @@ int main(int argc,char** argv) try {
               "guest flip advanced but movie did not reach presenter");
     } else check(ref.peek()==EOF,"extra YUV reference");
     check(!cpu.sysutil.video[avc],"guest module not unloaded");
-    check(!resolve_hle("cellVdec",0xff6f6ebe),"unverified QueryAttr unexpectedly registered");
+    for(uint32_t nid:{0xb6bbcd5du,0xc757c2aau,0x2bf4ddd2u,0x824433f0u,0x807c861au,0x16698e83u}) {
+        auto fn=resolve_hle("libvdec",nid);
+        check(fn && fn==resolve_hle("cellVdec",nid),"native and legacy library names must agree");
+    }
+    for(auto libname:{"libvdec","cellVdec"})
+        for(uint32_t nid:{0xff6f6ebeu,0xc982a84au,0x0053e2d8u,0x17c702b9u,0x12345678u})
+            check(!resolve_hle(libname,nid),"unimplemented decoder export was claimed");
     std::cout<<(avc?"AVC":"MPEG2")<<": original PPU ELF, actual VDEC imports/callbacks, "
              <<units.size()<<" pictures and "<<(show?displayed*size_t(avc?128*72:98*66)*4:units.size()*n)
              <<(show?" exact presented ARGB bytes\n":" exact guest YUV bytes\n");

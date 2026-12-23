@@ -234,11 +234,14 @@ guest picture destination does not discard the queue head.
 The lower-level reference tests still feed guest AU descriptors directly to two
 independent native sessions, overwrite submitted input, force backpressure,
 drain and compare every output byte. A second test constructs an original
-PPU ELF and binds **six guest imports**: `cellVdecOpen`, `cellVdecStartSeq`,
+PPU ELF and binds **six guest imports** under the [PSL1GHT library
+name `libvdec`](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/ppu/sprx/libvdec/config.h)
+(the historical name `cellVdec` remains an alias for these same implementations): `cellVdecOpen`, `cellVdecStartSeq`,
 `cellVdecDecodeAu`, `cellVdecGetPicture`, `cellVdecEndSeq`, and
 `cellVdecClose`. The program supplies a mapped, 128-byte-aligned workspace,
 a callback function descriptor and a context argument. Each open handle has a
 separate persistent cooperative guest PPU worker with a stack, TOC and TLS.
+The guest submits up to three AUs before waiting for acknowledgments.
 AUDONE, PICOUT, SEQDONE (or decoder ERROR) wake this worker. Its guest
 PICOUT callback uses the real GetPicture import; an invalid output pointer
 does not consume the frame. The test checks the callbacks' handle, context,
