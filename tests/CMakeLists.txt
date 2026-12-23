@@ -39,6 +39,8 @@ if(NOVA_PPC64_COMPILER_TESTS)
         BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/open-demo-start.o" "${CMAKE_CURRENT_BINARY_DIR}/open-demo-scene.o"
         VERBATIM)
     add_custom_target(nova_open_pad_demo DEPENDS "${demo_elf}")
+    add_test(NAME compiled_private_mutex COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPrivateMutex.cjs"
+        "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
     add_test(NAME compiled_ppc64_guest COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPpc.cjs"
         "${NOVA_PPC64_CLANG}" "${NOVA_PPC64_LLD}" "$<TARGET_FILE:nova>")
     add_test(NAME compiled_ppc64_projection COMMAND "${NOVA_COMPILER_TEST_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCompiledPpc.cjs"
@@ -56,6 +58,7 @@ nova_test(ppu_lwa unit/ppu/TestLwa.cpp)
 nova_test(vmx unit/ppu/TestPPUVector.cpp)
 nova_test(cell integration/TestPPUSPUCommunication.cpp)
 nova_test(private_semaphores integration/TestPrivateSemaphores.cpp)
+nova_test(private_mutexes integration/TestPrivateMutexes.cpp)
 nova_test(elf unit/loader/TestELFLoader.cpp)
 nova_test(elf_sparse_start unit/loader/TestSparseStartup.cpp)
 nova_test(elf_psl1ght_imports unit/loader/TestPSL1GHTImports.cpp)

@@ -27,7 +27,7 @@ set(runtime
     rsx/shaders/vertex/VertexProgramTranslator.cpp rsx/shaders/fragment/FragmentProgramTranslator.cpp
     gpu/vulkan/VulkanRenderer.cpp memory/virtual/VirtualPageAllocator.cpp memory/virtual/VirtualMemoryMapping.cpp
     spu/interpreter/SPUInterpreter.cpp spu/channels/MFCChannels.cpp scheduler/guest/GuestScheduler.cpp
-    kernel/synchronization/KernelLightweightCondition.cpp kernel/synchronization/EventQueues.cpp kernel/synchronization/PrivateSemaphores.cpp)
+    kernel/synchronization/KernelLightweightCondition.cpp kernel/synchronization/EventQueues.cpp kernel/synchronization/PrivateSemaphores.cpp kernel/synchronization/PrivateMutexes.cpp)
 foreach(feature IN ITEMS hle/network/sys_net.cpp hle/input/cellKb.cpp)
     if(EXISTS "${src}/${feature}")
         list(APPEND runtime "${feature}")

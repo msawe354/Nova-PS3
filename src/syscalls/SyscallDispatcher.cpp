@@ -9,6 +9,8 @@ uint32_t tty_write(Ppu&);
 std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
         auto& r=cpu.gpr;
         switch(r[11]) {
+        case 100:case 101:case 102:case 103:case 104:
+            r[3]=cpu.threads.kernel_mutexes.syscall(cpu,uint32_t(r[11]));return {};
         case 90:case 91:case 92:case 93:case 94:case 114:
             r[3]=cpu.threads.semaphores.syscall(cpu,uint32_t(r[11]));return {};
         case 403:r[3]=tty_write(cpu);return {};

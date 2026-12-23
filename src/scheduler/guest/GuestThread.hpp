@@ -1,5 +1,6 @@
 #pragma once
 #include "kernel/synchronization/PrivateSemaphores.hpp"
+#include "kernel/synchronization/PrivateMutexes.hpp"
 #include <array>
 #include <cstdint>
 #include <map>
@@ -39,6 +40,7 @@ struct ThreadState {
 };
 struct GuestScheduler {
     PrivateSemaphores semaphores;
+    PrivateMutexes kernel_mutexes;
     std::map<uint32_t,ThreadState> other;
     uint32_t serial=1,slice{};
     bool reschedule{};

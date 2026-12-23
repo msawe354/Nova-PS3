@@ -37,7 +37,7 @@ add_subdirectory(lle)
 add_subdirectory(memory)
 target_sources(nova_core PRIVATE spu/interpreter/SPUInterpreter.cpp)
 target_sources(nova_core PRIVATE spu/channels/MFCChannels.cpp)
-target_sources(nova_core PRIVATE scheduler/guest/GuestScheduler.cpp kernel/synchronization/KernelLightweightCondition.cpp kernel/synchronization/EventQueues.cpp kernel/synchronization/PrivateSemaphores.cpp)
+target_sources(nova_core PRIVATE scheduler/guest/GuestScheduler.cpp kernel/synchronization/KernelLightweightCondition.cpp kernel/synchronization/EventQueues.cpp kernel/synchronization/PrivateSemaphores.cpp kernel/synchronization/PrivateMutexes.cpp)
 
 option(NOVA_MPEG2_DECODE "Build optional host MPEG-2/AVC AU decoders and MPEG-2 YUV diagnostic (FFmpeg libraries)" OFF)
 if(NOVA_MPEG2_DECODE)
