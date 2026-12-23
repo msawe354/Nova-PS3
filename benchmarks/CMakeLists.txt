@@ -16,3 +16,6 @@ target_link_libraries(bench_spu_local PRIVATE nova_core)
 
 add_executable(bench_audio audio/BenchAudioMixer.cpp)
 target_link_libraries(bench_audio PRIVATE nova_core)
+
+add_executable(bench_scanout gpu/BenchScanout.cpp)
+target_link_libraries(bench_scanout PRIVATE nova_core)

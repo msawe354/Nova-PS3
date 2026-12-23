@@ -79,13 +79,7 @@ struct Win32Swapchain {
         if(IsIconic(window.handle)) return;
         auto bytes=size.width*size.height*4;
         auto dst=static_cast<uint8_t*>(memory.mapMemory(0,bytes));
-        for(unsigned y=0;y<size.height;y++) {
-            auto row=src.data()+4*w*(y*h/size.height);
-            for(unsigned x=0;x<size.width;x++) {
-                auto pixel=row+4*(x*w/size.width);
-                *dst++=pixel[3];*dst++=pixel[2];*dst++=pixel[1];*dst++=255;
-            }
-        }
+        convert_scanout(src,w,h,dst,size.width,size.height);
         memory.unmapMemory();
         auto [result,i]=swap.acquireNextImage(1000000000,*acquired);
         if(result==vk::Result::eTimeout || result==vk::Result::eNotReady) return;

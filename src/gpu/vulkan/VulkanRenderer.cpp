@@ -1,4 +1,5 @@
 #include "gpu/vulkan/VulkanRenderer.hpp"
+#include "gpu/vulkan/ScanoutConversion.hpp"
 #include "rsx/geometry/QuadElements.hpp"
 #ifdef _WIN32
 #ifndef NOMINMAX

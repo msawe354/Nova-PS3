@@ -1,10 +1,24 @@
 #include "gpu/vulkan/VulkanRenderer.hpp"
+#include "gpu/vulkan/ScanoutConversion.hpp"
+#include <vector>
 #include <bit>
 #include <chrono>
 #include <algorithm>
 #include <iostream>
 using namespace nova::rsx;
 namespace {
+void check_scanout(unsigned w,unsigned h,unsigned out_w,unsigned out_h) {
+    std::vector<uint8_t> src(4*w*h+1),dst(4*out_w*out_h+2,0x5a);
+    for(size_t i=0;i<src.size();++i) src[i]=uint8_t((i*37)^(i>>8));
+    // Deliberately unaligned input and output, with sentinels around the image.
+    convert_scanout(std::span(src).subspan(1),w,h,dst.data()+1,out_w,out_h);
+    if(dst.front()!=0x5a || dst.back()!=0x5a) throw std::runtime_error("scanout overrun");
+    for(unsigned y=0;y<out_h;++y) for(unsigned x=0;x<out_w;++x) {
+        auto in=1+4*((y*h/out_h)*w+x*w/out_w),out=1+4*(y*out_w+x);
+        if(dst[out]!=src[in+3] || dst[out+1]!=src[in+2] || dst[out+2]!=src[in+1] || dst[out+3]!=255)
+            throw std::runtime_error("incorrect scanout channel or sampling coordinate");
+    }
+}
 Quad move(unsigned attr,unsigned out,bool end) {
     unsigned src=(0x1b<<8)|2;
     return {(1u<<30)|(63<<15),(1u<<22)|(attr<<8)|(src>>9),(src&511)<<23,
@@ -20,6 +34,11 @@ void setup(Context& c) {
 }
 }
 int main(int argc,char** argv) try {
+    check_scanout(1,1,1,1);
+    check_scanout(17,9,17,9);
+    check_scanout(1280,720,1280,720);
+    check_scanout(13,7,21,19);
+    check_scanout(17,9,8,3);
     Context c;
     setup(c);
     constexpr unsigned identity=(0xe4<<9),always=7<<18;
