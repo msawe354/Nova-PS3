@@ -275,15 +275,29 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
     if(op==806 || op==807) {
         if(!f.entries) return badfd;
         if(op==807) {f.entries.reset();return 0;}
-        if(!writable(c,8) || !writable(b,258)) return fault;
-        p.store(c,0);p.store(c+4,0);
-        if(f.pos>=f.entries->size()) return 0;
-        auto& [name,dir]=f.entries->at(f.pos++);
-        auto target=p.memory.data()+p.translate(b,258,MemoryManager::Write);
-        std::fill_n(target,258,0);
-        target[0]=dir?1:2;target[1]=uint8_t(name.size());
-        std::memcpy(target+2,name.data(),name.size());
-        p.store(c+4,258);
+        try {
+            GuestSpan<MemoryManager::Write> count(p,c,8),entry(p,b,258);
+            // Validate both outputs before changing guest memory or the cursor.
+            auto copy=[&](const auto& output,const auto& data) {
+                size_t offset=0;
+                output.write(p,[&](auto part) {
+                    std::memcpy(part.data(),data.data()+offset,part.size());
+                    offset+=part.size();
+                    return true;
+                });
+            };
+            std::array<uint8_t,8> bytes{};
+            if(f.pos<f.entries->size()) {
+                const auto& [name,dir]=f.entries->at(f.pos);
+                std::array<uint8_t,258> record{};
+                record[0]=dir?1:2;record[1]=uint8_t(name.size());
+                std::memcpy(record.data()+2,name.data(),name.size());
+                copy(entry,record);
+                bytes[6]=uint8_t(record.size()>>8);bytes[7]=uint8_t(record.size());
+                ++f.pos;
+            }
+            copy(count,bytes);
+        } catch(const std::out_of_range&) {return fault;}
         return 0;
     }
     if(!f.stream.is_open() && !f.buffer) return badfd;
