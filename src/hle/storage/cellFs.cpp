@@ -14,20 +14,27 @@ static std::time_t disc_time(const std::filesystem::path& file) {
     return system_clock::to_time_t(file_clock::to_sys(std::filesystem::last_write_time(file)));
 }
 
-// Packed guest sysFSStat uses 64-bit values starting at byte 12.
-static void write_stat(Ppu& p,uint64_t out,bool dir,bool cache,uint64_t size,std::time_t modified,
-                       uint32_t permissions=0777) {
-    auto put64=[&](unsigned offset,uint64_t value) {
-        p.store(out+offset,value>>32);
-        p.store(out+offset+4,value);
+// Packed guest sysFSStat: validate all guest mappings first, then scatter
+// the exact ABI bytes. Neither 32-bit fields nor 64-bit fields need alignment.
+using StatOutput=GuestSpan<MemoryManager::Write>;
+static void write_stat(Ppu& p,const StatOutput& out,bool dir,bool cache,uint64_t size,
+                       std::time_t modified,uint32_t permissions=0777) {
+    std::array<uint8_t,52> record{}; // uid and gid are zero
+    auto put=[&](size_t offset,auto value) {
+        if constexpr(std::endian::native==std::endian::little) value=std::byteswap(value);
+        std::memcpy(record.data()+offset,&value,sizeof(value));
     };
-    p.store(out,(dir?0040000:0100000) | (dir?(cache?permissions:0555):(cache?0666:0444)));
-    p.store(out+4,0);
-    p.store(out+8,0);
+    put(0,uint32_t((dir?0040000:0100000) | (dir?(cache?permissions:0555):(cache?0666:0444))));
     // Disc images only provide one timestamp in the mounted representation.
-    for(unsigned offset:{12,20,28}) put64(offset,modified);
-    put64(36,size);
-    put64(44,cache?4096:2048);
+    for(unsigned offset:{12,20,28}) put(offset,uint64_t(modified));
+    put(36,size);
+    put(44,uint64_t(cache?4096:2048));
+    size_t offset=0;
+    out.write(p,[&](auto part) {
+        std::memcpy(part.data(),record.data()+offset,part.size());
+        offset+=part.size();
+        return true;
+    });
 }
 static void mount_cache(Ppu& p) try {
     auto addr=p.gpr[3];
@@ -149,7 +156,11 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
                         to=="/dev_bdvd" || to.starts_with("/dev_bdvd/"))) return 0x80010026;
         return s.files?s.files->rename_virtual(from,to):missing;
     }
-    if((op==808 || op==809) && !writable(b,52)) return fault;
+    std::optional<StatOutput> stat_out;
+    if(op==808 || op==809) {
+        try {stat_out.emplace(p,b,52);}
+        catch(const std::out_of_range&) {return fault;}
+    }
     if(op==801 || op==805 || op==808 || op==811 || op==813 || op==814 || op==831 || op==840) {
         if(op==801 && !writable(c,4)) return fault;
         std::string path;
@@ -257,19 +268,19 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         if(op==808) {
             if(s.files && s.files->directories.contains(path)) {
                 auto dir=s.files->directories.at(path);
-                write_stat(p,b,true,true,0,dir.modified,dir.mode);
+                write_stat(p,*stat_out,true,true,0,dir.modified,dir.mode);
                 return 0;
             }
             if(s.files && s.files->files.contains(path)) {
                 const auto& file=*s.files->files.at(path);
-                write_stat(p,b,false,true,file.size(),file.modified);
+                write_stat(p,*stat_out,false,true,file.size(),file.modified);
                 return 0;
             }
             if(!s.disc) return missing;
             try {
                 const auto file=s.disc->resolve(path,true);
                 const bool dir=std::filesystem::is_directory(file);
-                write_stat(p,b,dir,false,dir?0:std::filesystem::file_size(file),disc_time(file));
+                write_stat(p,*stat_out,dir,false,dir?0:std::filesystem::file_size(file),disc_time(file));
                 return 0;
             } catch(const std::filesystem::filesystem_error&) {return missing;}
               catch(const std::invalid_argument&) {return missing;}
@@ -369,7 +380,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
     }
     if(f.buffer) f.size=f.buffer->size();
     if(op==809) {
-        write_stat(p,b,false,bool(f.buffer),f.size,f.buffer?f.buffer->modified:f.modified);
+        write_stat(p,*stat_out,false,bool(f.buffer),f.size,f.buffer?f.buffer->modified:f.modified);
         return 0;
     }
     if((d || op==818) && !writable(d,8)) return fault;

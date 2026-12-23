@@ -74,6 +74,18 @@ class Guest:
         self.expect(reg, value & 0xffff, failure)
 
 
+def reversed_pair(g, allocate, map_memory, base, lower, upper):
+    # Reserve a 256 MiB virtual range but back only its first two 1 MiB pages.
+    g.lis(3, 0x1000); g.li(4, 0x400); g.li(5, 0); g.li(6, base)
+    g.syscall(330); g.expect(3, 0, 3)
+    for slot in (upper, lower):
+        g.lis(3, 0x10); g.li(4, 0x400); g.li(5, slot); g.call(allocate); g.expect(3, 0, 4)
+    for slot, pages in [(lower, 0), (upper, 0x10)]:
+        g.lw(3, base); g.dform(15, 3, 3, pages); g.lw(4, slot); g.lis(5, 4)
+        g.call(map_memory); g.expect(3, 0, 5)
+    g.lw(31, base); g.dform(15, 31, 31, 0x10)  # r31 = first byte of the second mapping
+
+
 def run_guest(runner, guest, prefix):
     with tempfile.TemporaryDirectory(prefix=prefix) as scratch:
         image = Path(scratch) / "probe.elf"

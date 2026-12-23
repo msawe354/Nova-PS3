@@ -1047,3 +1047,9 @@ published index, then writes through the still-open file descriptor. A second
 guest checks both filenames and the exact bytes after a process restart with a
 private, host-selected cache archive. No title files or host-supplied guest paths
 are needed.
+
+The packed `sysFSStat` field order is from [PSL1GHT's public sysfs ABI](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/lv2/sysfs.h).
+The guest may pass an unaligned record or a record split across virtual
+mappings; neither requires physically contiguous host RAM. An original open
+PPC64 test compares all 52 bytes from path and fd queries against contiguous
+output, then unmaps one page and checks for EFAULT with its prefix untouched.
