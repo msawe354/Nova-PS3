@@ -6,7 +6,7 @@ find_path(NOVA_VULKAN_HEADERS vulkan/vulkan_raii.hpp
     HINTS "${PROJECT_SOURCE_DIR}/build/deps/Vulkan-Headers-1.3.290/include" "$ENV{VULKAN_SDK}/Include" REQUIRED)
 set(runtime
     cpu/ppu/interpreter/PPUInterpreter.cpp core/runtime/RuntimeManager.cpp jit/JITManager.cpp
-    loader/elf/ELFLoader.cpp loader/elf/PSL1GHTImports.cpp loader/prx/PRXImports.cpp
+    loader/elf/ELFLoader.cpp loader/elf/PSL1GHTImports.cpp loader/elf/PSL1GHTOpd.cpp loader/prx/PRXImports.cpp
     lle/HybridModuleManager.cpp
     syscalls/SyscallDispatcher.cpp syscalls/sys_memory.cpp syscalls/sys_raw_spu.cpp
     syscalls/sys_mmapper.cpp syscalls/sys_time.cpp syscalls/sys_tty.cpp syscalls/sys_spu_group.cpp
@@ -39,6 +39,13 @@ target_include_directories(nova-open PRIVATE "${src}" "${NOVA_VULKAN_HEADERS}")
 target_link_libraries(nova-open PRIVATE ${CMAKE_DL_LIBS})
 if(WIN32)
     target_link_libraries(nova-open PRIVATE winmm gdi32 mfplat mfuuid ole32 xinput9_1_0)
+endif()
+if(BUILD_TESTING)
+    find_program(NOVA_OPD_TEST_NODE node)
+    if(NOVA_OPD_TEST_NODE)
+        add_test(NAME open_elf_callback_dispatch COMMAND "${NOVA_OPD_TEST_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/TestCallbackDispatch.cjs" "$<TARGET_FILE:nova-open>")
+    endif()
 endif()
 if(MINGW)
     target_link_options(nova-open PRIVATE -static -municode)

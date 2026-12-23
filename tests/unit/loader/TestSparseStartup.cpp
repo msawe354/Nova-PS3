@@ -64,6 +64,38 @@ void verify_mapper_flags(unsigned flags,uint32_t dst,uint32_t expected) {
     }
 }
 
+// A sysutil event invokes the guest's function descriptor; the target is a
+// guest instruction address, not an offset in the host's RAM vector.
+void verify_sparse_callback() {
+    const uint32_t callback=data+0x100000,descriptor=data+0x80,mark=data+0xa0;
+    auto e=fixture();
+    e.store(head+6*56+36,12);e.store(head+6*56+44,12);
+    e.store(0x460,0x90620000); // stw r3,0(r2): event status via descriptor TOC
+    e.store(0x464,0x90a20004); // stw r5,4(r2): user data
+    e.store(0x468,0x4e800020); // blr
+    e.store(text,0x4800000d); // bl +12 (CheckCallback import)
+    auto p=load_elf(e.memory);
+    auto reg=resolve_hle("cellSysutil",0x9d98afa0);
+    auto attach=[&](uint32_t desc) {
+        p.gpr[3]=0;p.gpr[4]=desc;p.gpr[5]=0x12345678;reg(p);return p.gpr[3];
+    };
+    p.store(descriptor,callback);p.store(descriptor+4,mark);
+    require(attach(descriptor)==0,"cannot register sparse executable callback");
+    for(uint32_t bad:{callback+2,callback+12,data,data+0x40,uint32_t(p.backing(callback,4,M::Read))}) {
+        p.store(descriptor+8,bad);
+        require(attach(descriptor+8)!=0 && p.sysutil.callbacks[0].descriptor==descriptor,
+                "invalid callback accepted or slot changed");
+    }
+    require(attach(data+0xbc)!=0 && attach(data+0x40)!=0 && p.sysutil.callbacks[0].descriptor==descriptor,
+            "short/unmapped descriptor accepted");
+    HybridModuleManager mod;mod.bind(low+12,"cellSysutil",0x189a74da);
+    const auto sp=p.gpr[1];p.gpr[2]=0xabcd1234;
+    p.sysutil.pending.push_back({0x101,0}); // input event for this standalone test only
+    require(execute(p,32,&mod)==0 && p.load(mark)==0x101 && p.load(mark+4)==0x12345678 &&
+            p.gpr[1]==sp && p.gpr[2]==0xabcd1234 && !p.sysutil.dispatch && p.sysutil.pending.empty(),
+            "sparse guest callback did not return through its original linkage");
+}
+
 void verify_initial_tls() {
     const unsigned h=head+5*56;
     auto t=fixture();
@@ -93,6 +125,7 @@ void verify_initial_tls() {
 
 }
 int main() try {
+    verify_sparse_callback();
     verify_initial_tls();
     verify_mapper_flags(0x40f,data+0x80,0);
     verify_mapper_flags(0x20f,data+0x80,0);

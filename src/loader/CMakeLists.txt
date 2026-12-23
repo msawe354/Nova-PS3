@@ -1,4 +1,4 @@
-target_sources(nova_core PRIVATE GameLoader.cpp sfo/SFOParser.cpp elf/ELFLoader.cpp elf/PSL1GHTImports.cpp)
+target_sources(nova_core PRIVATE GameLoader.cpp sfo/SFOParser.cpp elf/ELFLoader.cpp elf/PSL1GHTImports.cpp elf/PSL1GHTOpd.cpp)
 
 target_sources(nova_core PRIVATE prx/PRXImports.cpp)
 
