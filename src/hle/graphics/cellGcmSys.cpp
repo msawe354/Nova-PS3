@@ -219,6 +219,16 @@ HostCall gcm_function(uint32_t nid) {
     case 0xa75640e8:return device<0xa75640e8>;
     case 0x4ae8d215:return device<0x4ae8d215>;
     case 0xacee8542:return device<0xacee8542>;
+    case 0xb2e761d4:return [](Ppu& p){
+        if(!p.sysutil.gcm.context) throw std::runtime_error("GCM device not initialized");
+        p.sysutil.gcm.context->flip_waiting=true;
+    };
+    case 0x72a577ce:return [](Ppu& p){
+        if(!p.sysutil.gcm.context) throw std::runtime_error("GCM device not initialized");
+        p.gpr[3]=p.sysutil.gcm.context->flip_waiting;
+    };
+    case 0x983fb9aa:return rsx::enqueue_wait_flip;
+    case 0xdc09357e:
     case 0x21397818:return [](Ppu& p){p.gpr[3]=rsx::enqueue_flip(p);};
     case 0xa41ef7e8:return device<0xa41ef7e8>;
     case 0xa91b0402:return device<0xa91b0402>;

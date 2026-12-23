@@ -1015,3 +1015,27 @@ Error codes/connection handling were checked against
 [RPCS3's public keyboard module](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellKb.cpp);
 no third-party implementation or keymaps are included. A newly generated
 PPC64 ELF exercises the actual imports. See [scope and controls](docs/keyboard-input.md).
+
+
+### Polled RSX flip completion
+
+ClassiCube's open PS3 graphics backend polls after a prior flip, arms a
+new completion, submits a flip, flushes its command buffer and appends
+a GPU wait. The imports are identified by the
+[PSL1GHT export table](https://github.com/ps3dev/PSL1GHT/blob/f649a08f/ppu/sprx/libgcm_sys/exports.h);
+the [RSX display guide](https://ps3dev.github.io/PSL1GHT/rsxqk.html) describes
+double buffering. The expected offset/acquire pair is independently
+documented in the open [GCM implementation](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellGcmSys.cpp)
+and [display semaphore observations](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/lv2/sys_rsx.cpp).
+Resetting the poll latch is not equivalent to completing a flip: completed
+scanout clears the latch and releases the reserved display semaphore. An
+unreleased offset/acquire stalls FIFO GET and any following reference write.
+
+The original compiled PPC64 regression submits two different CPU-authored
+buffers, explicitly flushes, then waits through guest imports and cooperative
+sleep. The unit test independently checks the ticks immediately before and
+at VBlank, the two presented buffers, the real semaphore ordering and refusal
+of a wait that would need a command-buffer refill. Refill callbacks are not
+implemented by this change. These guest flips do not count as 3D draws.
+
+Packet append preflights ordinary guest memory before writing. A rejected packet does not invalidate an existing reservation on its destination, and does not publish a partial tail.
