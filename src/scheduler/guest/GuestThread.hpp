@@ -1,4 +1,5 @@
 #pragma once
+#include "kernel/synchronization/PrivateSemaphores.hpp"
 #include <array>
 #include <cstdint>
 #include <map>
@@ -37,6 +38,7 @@ struct ThreadState {
     static constexpr Address return_pc=0xfffffff8;
 };
 struct GuestScheduler {
+    PrivateSemaphores semaphores;
     std::map<uint32_t,ThreadState> other;
     uint32_t serial=1,slice{};
     bool reschedule{};

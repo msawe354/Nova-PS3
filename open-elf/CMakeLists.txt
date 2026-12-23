@@ -27,7 +27,7 @@ set(runtime
     rsx/shaders/vertex/VertexProgramTranslator.cpp rsx/shaders/fragment/FragmentProgramTranslator.cpp
     gpu/vulkan/VulkanRenderer.cpp memory/virtual/VirtualPageAllocator.cpp memory/virtual/VirtualMemoryMapping.cpp
     spu/interpreter/SPUInterpreter.cpp spu/channels/MFCChannels.cpp scheduler/guest/GuestScheduler.cpp
-    kernel/synchronization/KernelLightweightCondition.cpp kernel/synchronization/EventQueues.cpp)
+    kernel/synchronization/KernelLightweightCondition.cpp kernel/synchronization/EventQueues.cpp kernel/synchronization/PrivateSemaphores.cpp)
 foreach(feature IN ITEMS hle/network/sys_net.cpp hle/input/cellKb.cpp)
     if(EXISTS "${src}/${feature}")
         list(APPEND runtime "${feature}")
@@ -55,6 +55,10 @@ add_custom_target(nova-open-demo ALL
     COMMAND "$<TARGET_FILE:nova-open-demo-maker>" "${CMAKE_BINARY_DIR}/fixtures/demo.elf"
     DEPENDS nova-open-demo-maker VERBATIM)
 if(BUILD_TESTING)
+    find_program(NOVA_OPEN_SEM_NODE node)
+    if(NOVA_OPEN_SEM_NODE)
+        add_test(NAME open_elf_private_semahandoff COMMAND "${NOVA_OPEN_SEM_NODE}" "${PROJECT_SOURCE_DIR}/tests/integration/TestPrivateSemaphoreGuest.cjs" "$<TARGET_FILE:nova-open>")
+    endif()
     add_test(NAME open_elf_cli COMMAND "${CMAKE_COMMAND}" "-Dexe=$<TARGET_FILE:nova-open>"
        "-Ddemo=${CMAKE_BINARY_DIR}/fixtures/demo.elf" "-Ddir=${CMAKE_BINARY_DIR}/negative-fixtures" -P "${CMAKE_CURRENT_SOURCE_DIR}/TestOpen.cmake")
 endif()

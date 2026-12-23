@@ -122,6 +122,7 @@ bool GuestScheduler::schedule(Ppu& p,unsigned* budget) {
         for(auto it=other.begin();it!=other.end();++it) {
             auto& t=it->second;
             if(t.ended) continue;
+            if(semaphores.blocked(t,now,wake)) continue;
             if(t.spin_word && !guest_spinlock::available(p,t.spin_word)) {
                 waiting_for_spin=true;
                 continue;
