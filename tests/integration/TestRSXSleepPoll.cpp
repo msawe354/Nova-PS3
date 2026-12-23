@@ -1,5 +1,7 @@
 #include "core/Emulator.hpp"
 #include "rsx/RSXContext.hpp"
+#include "rsx/display/UniformScanout.hpp"
+#include <vector>
 #include <iostream>
 
 namespace {
@@ -38,6 +40,18 @@ struct Display {
 }
 
 int main() try {
+    for(unsigned n=0;n<=48;++n) {
+        std::vector<uint8_t> pixels(4*n);
+        for(size_t b=0;b<pixels.size();++b) pixels[b]=uint8_t(57*(b%4));
+        check(nova::rsx::uniform_scanout(pixels),"constant scanout classified as varied");
+        for(auto& channel:pixels) {
+            channel^=1;
+            check(nova::rsx::uniform_scanout(pixels)==(n==1),"single-channel variation misclassified");
+            channel^=1;
+        }
+        pixels.push_back(0);
+        check(!nova::rsx::uniform_scanout(pixels),"partial scanout pixel");
+    }
     {
         Display d;
         auto& c=d.c;

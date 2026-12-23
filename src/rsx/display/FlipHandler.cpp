@@ -1,4 +1,5 @@
 #include "rsx/RSXContext.hpp"
+#include "rsx/display/UniformScanout.hpp"
 #include "gpu/vulkan/VulkanRenderer.hpp"
 #include "cpu/ppu/PPU.hpp"
 #include <cstdio>
@@ -165,10 +166,7 @@ void service_display(Ppu& p,uint64_t now) {
 #endif
         if(std::getenv("NOVA_CAPTURE_FRAME")) capture(ctx);
         if(std::getenv("NOVA_TRACE_FIFO")) {
-            bool uniform=true;
-            for(size_t i=4;i<ctx.scanout.size();i+=4) {
-                if(std::memcmp(ctx.scanout.data(),ctx.scanout.data()+i,4)) {uniform=false;break;}
-            }
+            const bool uniform=uniform_scanout(ctx.scanout);
             std::fprintf(stderr,"scanout buffer=%u bytes=%zu uniform=%d\n",ctx.pending,ctx.scanout.size(),int(uniform));
         }
         if(std::getenv("NOVA_FRAME_STATS")) {
