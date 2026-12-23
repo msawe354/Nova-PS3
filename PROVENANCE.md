@@ -1015,3 +1015,12 @@ Error codes/connection handling were checked against
 [RPCS3's public keyboard module](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/Modules/cellKb.cpp);
 no third-party implementation or keymaps are included. A newly generated
 PPC64 ELF exercises the actual imports. See [scope and controls](docs/keyboard-input.md).
+
+### Explicit cache checkpoints (LV2 and sys_fs fsync)
+
+The guest descriptor and syscall 820 come from [PSL1GHT's public filesystem declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/file.h).
+The sys_fs export ID 0x967A162B and its one-fd signature are listed in the [public PS3 export catalog](https://www.psdevwiki.com/ps3/VSH_Exports#sys_fs). Both entry points use the same VFS operation. Opening an archive binds a weak checkpoint lease to its virtual files; closing the archive releases its lock and invalidates any surviving file table. No frontend or game loader owns the guest callback.
+For a writable virtual cache file backed by `--cache`, an explicit fsync commits the whole mounted cache snapshot, not a guest-supplied host path.
+NOVA flushes the staging file using [FlushFileBuffers](https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers) and uses [write-through replacement](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-movefileexw) on Windows. On POSIX, fsync is applied to the staging file and both directories affected by rename.
+A later guest execution error does not roll back a successful explicit checkpoint; later unsynced edits are discarded. RAM-only cache and session game data report ENOTSUP, and the current implementation accepts writable regular file descriptors only. A host I/O failure is reported and the dirty state is retained for retry.
+Open PPC64 and host regressions validate process restart, held descriptor offset, dirty retry and preservation after a simulated staging failure. They do not simulate sudden power loss.

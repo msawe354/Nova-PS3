@@ -3,6 +3,7 @@
 #include <array>
 #include <ctime>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -43,6 +44,8 @@ struct DiscFileTable {
     std::array<File,32> slots;
     std::optional<std::string> cache_id;
     bool cache_dirty{},cache_mounted{};
+    // Present only for the host-selected durable --cache volume, never a guest path.
+    std::function<void(DiscFileTable&)> checkpoint_cache;
     std::map<std::string,std::shared_ptr<Buffer>> files;
     struct Directory { uint32_t mode; std::time_t modified; };
     std::map<std::string, Directory> directories;

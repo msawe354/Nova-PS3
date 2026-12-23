@@ -21,7 +21,7 @@ set(runtime
     hle/network/sceNp.cpp hle/network/sceNpTrophy.cpp hle/media/cellVdec.cpp hle/media/cellPamf.cpp
     hle/media/PamfReader.cpp storage/trophies/TrophyDatabase.cpp
     media/MpegProgramStream.cpp media/Mpeg2AccessUnits.cpp media/PamfProgram.cpp media/PamfLpcm.cpp
-    filesystem/SysCacheArchive.cpp filesystem/VFSRename.cpp rsx/display/FlipHandler.cpp
+    filesystem/SysCacheArchive.cpp filesystem/DurableReplace.cpp filesystem/VFSRename.cpp rsx/display/FlipHandler.cpp
     rsx/commands/SurfaceCommands.cpp rsx/commands/DrawCommands.cpp rsx/shaders/vertex/VertexProgram.cpp
     rsx/geometry/VertexDecoder.cpp rsx/transfer/ImageTransfer.cpp rsx/shaders/DrawShaderCache.cpp
     rsx/shaders/vertex/VertexProgramTranslator.cpp rsx/shaders/fragment/FragmentProgramTranslator.cpp
@@ -55,6 +55,16 @@ add_custom_target(nova-open-demo ALL
     COMMAND "$<TARGET_FILE:nova-open-demo-maker>" "${CMAKE_BINARY_DIR}/fixtures/demo.elf"
     DEPENDS nova-open-demo-maker VERBATIM)
 if(BUILD_TESTING)
+    # Test the HLE with a real private cache without adding host paths to nova-open.
+    add_executable(nova-open-cache-checkpoint "${PROJECT_SOURCE_DIR}/tests/integration/TestVFSFsync.cpp"
+        "${src}/hle/storage/cellFs.cpp" "${src}/filesystem/DurableReplace.cpp" "${src}/filesystem/SysCacheArchive.cpp"
+        "${src}/filesystem/VFSRename.cpp" "${src}/memory/virtual/VirtualMemoryMapping.cpp" "${src}/memory/virtual/VirtualPageAllocator.cpp")
+    target_include_directories(nova-open-cache-checkpoint PRIVATE "${src}")
+    add_test(NAME open_cache_checkpoint COMMAND nova-open-cache-checkpoint)
+    add_executable(nova-open-cache-maker "${PROJECT_SOURCE_DIR}/tests/integration/MakeCacheFixture.cpp")
+    add_test(NAME open_elf_fsync COMMAND "${CMAKE_COMMAND}" "-Dexe=$<TARGET_FILE:nova-open>"
+        "-Dmaker=$<TARGET_FILE:nova-open-cache-maker>" "-Ddir=${CMAKE_CURRENT_BINARY_DIR}/fsync-probe"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/TestOpenFsync.cmake")
     add_test(NAME open_elf_cli COMMAND "${CMAKE_COMMAND}" "-Dexe=$<TARGET_FILE:nova-open>"
        "-Ddemo=${CMAKE_BINARY_DIR}/fixtures/demo.elf" "-Ddir=${CMAKE_BINARY_DIR}/negative-fixtures" -P "${CMAKE_CURRENT_SOURCE_DIR}/TestOpen.cmake")
 endif()
