@@ -24,19 +24,23 @@ uint32_t word(const uint8_t* p) {
 uint64_t wide(const uint8_t* p) {
     return uint64_t(word(p)) << 32 | word(p + 4);
 }
+std::optional<uint64_t> timestamp(const uint8_t* p) {
+    // PSL1GHT vdecTS stores two BE words LOW first, unlike a BE u64.
+    const uint32_t lo=word(p),hi=word(p+4);
+    if(lo==UINT32_MAX && hi==UINT32_MAX)return {};
+    if(hi>1)throw std::invalid_argument("vdec timestamp exceeds 33-bit MPEG clock");
+    return (uint64_t(hi)<<32)|lo;
+}
 }
 VdecGuestAu read_vdec_au(const Ppu& p, uint64_t address) {
     auto raw = descriptor<40>(p, address, 8);
     const uint32_t ptr = word(raw.data()), bytes = word(raw.data() + 4);
     if(!bytes || bytes > 16 * 1024 * 1024)
         throw std::invalid_argument("invalid vdec compressed picture size");
-    // The publicly exercised no-timestamp sentinel has both words all ones.
-    // Do not guess how guest-supplied split timestamps should be interpreted.
-    if(wide(raw.data() + 8) != UINT64_MAX || wide(raw.data() + 16) != UINT64_MAX)
-        throw std::invalid_argument("explicit guest vdec timestamps not implemented");
+    const auto pts=timestamp(raw.data()+8), dts=timestamp(raw.data()+16);
     if(wide(raw.data() + 32)) throw std::invalid_argument("unsupported vdec codec-specific data");
     GuestSpan<MemoryManager::Read> source(p, ptr, bytes);
-    VdecGuestAu result{{{}, {}, {}}, wide(raw.data() + 24)};
+    VdecGuestAu result{{pts, dts, {}}, wide(raw.data() + 24)};
     result.unit.bytes.reserve(bytes);
     source.read(p, [&](auto part) {
         result.unit.bytes.insert(result.unit.bytes.end(), part.begin(), part.end());
@@ -46,7 +50,8 @@ VdecGuestAu read_vdec_au(const Ppu& p, uint64_t address) {
 void write_vdec_picture(Ppu& p, uint64_t format, uint64_t buffer, const Yuv420Picture& pic) {
     // Only advertise the DMA-aligned picture buffers exercised by the open
     // PSL1GHT hardware sample. This adapter does not invent a guest error code.
-    if(!buffer || buffer % 128) throw std::invalid_argument("vdec output requires 128-byte alignment");
+    if(buffer % 128) throw std::invalid_argument("vdec output requires 128-byte alignment");
+    if(!format) throw std::invalid_argument("missing vdec picture format");
     const auto raw = descriptor<12>(p, format, 4);
     const auto type = word(raw.data()), matrix = word(raw.data() + 4);
     if((type != 0 && type != 1 && type != 3) || matrix > 1)
@@ -56,6 +61,9 @@ void write_vdec_picture(Ppu& p, uint64_t format, uint64_t buffer, const Yuv420Pi
     const size_t expected = size_t(pic.width) * pic.height
         + 2 * size_t((pic.width + 1) / 2) * ((pic.height + 1) / 2);
     if(pic.samples.size() != expected) throw std::invalid_argument("incomplete decoded picture");
+    // GetPicture(format, nullptr) explicitly releases this queued real picture.
+    // The session dequeues it after this returns; no output address is touched.
+    if(!buffer)return;
     GuestSpan<MemoryManager::Write> target(p, buffer, type == 3 ? expected : size_t(pic.width)*pic.height*4);
     std::vector<uint8_t> converted;
     std::span<const uint8_t> source(pic.samples);

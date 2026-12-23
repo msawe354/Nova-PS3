@@ -1,4 +1,5 @@
 #include "filesystem/SysCacheArchive.hpp"
+#include "filesystem/DurableReplace.hpp"
 #include "filesystem/VFSFileTable.hpp"
 #include <limits>
 #include <stdexcept>
@@ -41,7 +42,15 @@ void put_time(std::ostream& out,std::time_t value) {put(out,value<0?0:uint64_t(v
 std::string parent(std::string_view path) {return std::string(path.substr(0,path.rfind('/')));}
 }
 
-SysCacheArchive::SysCacheArchive(const fs::path& path):path_(path),lock_(path) {
+struct SysCacheArchive::Backing {
+    fs::path path_,lock_,staging_;
+    bool synced_{};
+    explicit Backing(const fs::path& path);
+    ~Backing();
+    void checkpoint(DiscFileTable& table);
+    void write_snapshot(const DiscFileTable& table,bool durable) const;
+};
+SysCacheArchive::Backing::Backing(const fs::path& path):path_(path),lock_(path) {
     lock_+=".lock";
     staging_=lock_/"snapshot.tmp";
     // The caller chooses the path. Use an exclusive sibling directory so
@@ -49,15 +58,27 @@ SysCacheArchive::SysCacheArchive(const fs::path& path):path_(path),lock_(path) {
     if(!fs::create_directory(lock_))
         throw std::runtime_error("NOVA system cache is already in use (.lock exists).");
 }
-SysCacheArchive::~SysCacheArchive() {
+SysCacheArchive::Backing::~Backing() {
     std::error_code ignored;
     fs::remove(staging_,ignored);
     fs::remove(lock_,ignored);
 }
+SysCacheArchive::SysCacheArchive(const fs::path& path):backing_(std::make_shared<Backing>(path)) {}
+SysCacheArchive::~SysCacheArchive()=default;
 void SysCacheArchive::load(DiscFileTable& table) const {
+    const auto& path_=backing_->path_;
+    table.checkpoint_cache={};
+    auto bind=[&]{
+        // The guest holds no host path or ownership of the archive's exclusive lease.
+        table.checkpoint_cache=[weak=std::weak_ptr<Backing>(backing_)](DiscFileTable& t){
+            auto live=weak.lock();
+            if(!live) throw std::runtime_error("NOVA cache checkpoint lease expired.");
+            live->checkpoint(t);
+        };
+    };
     std::error_code error;
     auto status=fs::symlink_status(path_,error);
-    if(status.type()==fs::file_type::not_found) return;
+    if(status.type()==fs::file_type::not_found) {bind();return;}
     if(error || !fs::is_regular_file(status))
         throw std::runtime_error("NOVA system cache path must be a regular file.");
     std::ifstream in(path_,std::ios::binary);
@@ -96,9 +117,21 @@ void SysCacheArchive::load(DiscFileTable& table) const {
     }
     if(in.peek()!=std::char_traits<char>::eof() || in.bad()) malformed();
     table.cache_id=std::move(id);
+    bind();
 }
 void SysCacheArchive::save(const DiscFileTable& table) const {
     if(!table.cache_dirty || !table.cache_id) return;
+    backing_->synced_=false;
+    backing_->write_snapshot(table,false);
+}
+void SysCacheArchive::Backing::checkpoint(DiscFileTable& table) {
+    if(!table.cache_id) throw std::runtime_error("No mounted NOVA system cache.");
+    if(synced_ && !table.cache_dirty) return;
+    write_snapshot(table,true);
+    table.cache_dirty=false;
+    synced_=true;
+}
+void SysCacheArchive::Backing::write_snapshot(const DiscFileTable& table,bool durable) const {
     std::ofstream out(staging_,std::ios::binary|std::ios::trunc);
     if(!out) throw std::runtime_error("Cannot write NOVA system cache.");
     out.write(magic.data(),magic.size());
@@ -123,6 +156,7 @@ void SysCacheArchive::save(const DiscFileTable& table) const {
     out.close();
     if(!out) throw std::runtime_error("Cannot finish writing NOVA system cache.");
     // Same filesystem; replace only after every byte is written and closed.
-    fs::rename(staging_,path_);
+    if(durable) durable_replace(staging_,path_);
+    else fs::rename(staging_,path_);
 }
 }

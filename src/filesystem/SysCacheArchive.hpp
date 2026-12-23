@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <memory>
 
 namespace nova {
 struct DiscFileTable;
@@ -7,7 +8,8 @@ struct DiscFileTable;
 // An opt-in, host-selected file. Guest names are archive keys only; no guest
 // path is ever passed to the host filesystem.
 class SysCacheArchive {
-    std::filesystem::path path_, lock_, staging_;
+    struct Backing;
+    std::shared_ptr<Backing> backing_;
 public:
     explicit SysCacheArchive(const std::filesystem::path& path);
     SysCacheArchive(const SysCacheArchive&)=delete;

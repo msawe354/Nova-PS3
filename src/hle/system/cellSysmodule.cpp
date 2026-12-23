@@ -77,7 +77,7 @@ HostCall system_function(std::string_view name,uint32_t nid) {
     if(name=="cellSpurs") return spurs_function(nid);
     if(name=="cellGcmSys") return gcm_function(nid);
 #ifdef NOVA_NATIVE_VDEC
-    if(name=="cellVdec")return vdec_function(nid);
+    if(name=="libvdec" || name=="cellVdec")return vdec_function(nid);
 #endif
     if(name=="cellPamf") return pamf_function(nid);
     if(name=="cellAudio") return audio_function(nid);

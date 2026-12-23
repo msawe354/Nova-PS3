@@ -42,7 +42,7 @@ void lib(Ppu& p,unsigned info,unsigned name,const char* module,unsigned nids,uns
     std::memcpy(p.memory.data()+name,module,std::strlen(module)+1);
     for(unsigned i=0;i<ids.size();++i){p.store(nids+i*4,ids[i]);p.store(table+i*4,stubs+i*4);p.store(stubs+i*4,0x4e800020);}
 }
-B make_elf(bool avc,const std::vector<B>& units,bool show) {
+B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false) {
     size_t input=0;for(auto& u:units)input+=u.size();
     Ppu p(payload+input);p.store(0,0x7f454c46);p.store(4,0x02020100);p.store(16,0x00020015);p.store(20,1);
     p.store(28,entry);p.store(36,64);p.store(52,0x00400038);p.store(56,0x00020000);
@@ -51,7 +51,7 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
     p.store(0x404,0x1b434cec);p.store(0x418,0x440);p.store(0x41c,0x440+88+(show?44:0));
     constexpr std::array<uint32_t,2> sm{0x32267a31,0x112a5ee9};
     constexpr std::array<uint32_t,6> ops{0xb6bbcd5d,0xc757c2aa,0x2bf4ddd2,0x824433f0,0x807c861a,0x16698e83};
-    lib(p,0x440,0x500,"cellSysmodule",0x520,0x540,sys,sm);lib(p,0x46c,0x510,"cellVdec",0x580,0x5a0,vd,ops);
+    lib(p,0x440,0x500,"cellSysmodule",0x520,0x540,sys,sm);lib(p,0x46c,0x510,"libvdec",0x580,0x5a0,vd,ops);
     if(show) {
         constexpr std::array<uint32_t,7> gcm{0x15bae46b,0x4ae8d215,0xa53d12ae,0xa547adde,
                                             0xa41ef7e8,0xe315a0b2,0x21397818};
@@ -65,7 +65,8 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
     unsigned at=payload;
     for(unsigned i=0;i<units.size();++i) {
         auto d=desc+40*i;p.store(d,at);p.store(d+4,units[i].size());
-        for(unsigned k:{8u,12u,16u,20u})p.store(d+k,UINT32_MAX);
+        p.store(d+8,UINT32_MAX);p.store(d+12,UINT32_MAX); // PTS absent
+        p.store(d+16,3600u*i);p.store(d+20,1); // 33-bit guest DTS, coded order
         p.store(d+28,VideoDecoder::supports_user_data()?i+1:0);
         std::copy(units[i].begin(),units[i].end(),p.memory.begin()+at);at+=units[i].size();
     }
@@ -99,11 +100,13 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
     a.imm(3,0x24+avc);a.jump(sys+4,true);a.expect(3,0x800120ff); // no unload while in use
     hcall(1);a.expect(3,0);hcall(1);a.expect(3,0x80610102);hcall(5);a.expect(3,0x80610103);
     a.imm(4,fmt);a.imm(5,outputs);hcall(4);a.expect(3,0x80610104);
+    a.imm(4,fmt);a.imm(5,0);hcall(4);a.expect(3,0x80610104);
     a.imm(4,1);a.imm(5,desc);hcall(2);a.expect(3,0x80610101);
     a.imm(4,0);a.imm(5,desc+1);hcall(2);a.expect(3,0x80610101);
     for(unsigned i=0;i<units.size();++i) {
         a.imm(4,0);a.imm(5,desc+40*i);hcall(2);a.expect(3,0);
-        wait(aus,i+1);
+        // Queue a burst before the producer waits for the guest callback worker.
+        if(i%3==2 || i+1==units.size())wait(aus,i+1);
     }
     hcall(3);a.expect(3,0);wait(seqdone,1);a.lw(3,pics);a.expect(3,units.size());
     // SEQDONE was observed, but let the callback return and park before close.
@@ -137,6 +140,14 @@ B make_elf(bool avc,const std::vector<B>& units,bool show) {
         auto ack=a.placeholder(0x41820000);a.imm(3,200);a.syscall(141);a.jump(poll);
         a.condpatch(ack,a.pc);
     } else {
+        if(discard_one) {
+            // Drop one actual decoded picture. A malformed format must not dequeue it.
+            a.lw(8,pics);a.imm(7,1);a.cmp(8,7);auto normal=a.placeholder(0x40820000);
+            a.imm(4,0);a.imm(5,0);hcall(4);a.expect(3,0x80610101,cbfail);
+            a.imm(4,fmt+1);a.imm(5,0);hcall(4);a.expect(3,0x80610101,cbfail);
+            a.imm(4,fmt);a.imm(5,0);hcall(4);a.expect(3,0,cbfail);a.inc(pics);ret();
+            a.condpatch(normal,a.pc);
+        }
         a.lw(8,pics);a.emit(0x1d084000); // mulli r8,r8,16384
         a.imm(7,outputs);a.emit(0x7ca83a14); // add r5,r8,r7
         a.imm(4,fmt);hcall(4);a.expect(3,0,cbfail);a.inc(pics);
@@ -185,9 +196,31 @@ int main(int argc,char** argv) try {
         check(ctx && !ctx->has_draw && !ctx->draw_since_flip && cpu.load(flips)==units.size() &&
               ctx->front==(units.size()-1)%2 && displayed==units.size() && argb.peek()==EOF,
               "guest flip advanced but movie did not reach presenter");
-    } else check(ref.peek()==EOF,"extra YUV reference");
+    } else {
+        check(ref.peek()==EOF,"extra YUV reference");
+        HybridModuleManager drop_mods;auto drop=load_elf(make_elf(avc,units,false,true),&drop_mods);
+        const B header(drop.memory.begin(),drop.memory.begin()+256);
+        std::fill_n(drop.memory.begin()+outputs+stride,n,0xa5);
+        check(execute(drop,4000000,&drop_mods)==42 && drop.load(aus)==units.size() &&
+            drop.load(pics)==units.size() && drop.load(seqdone)==1 && drop.load(error)==0,
+            "NULL GetPicture did not consume exactly one real frame");
+        check(std::equal(header.begin(),header.end(),drop.memory.begin()),"discard wrote guest address zero");
+        ref.clear();ref.seekg(0);
+        for(unsigned i=0;i<units.size();++i) {
+            B want(n);ref.read(reinterpret_cast<char*>(want.data()),n);
+            if(i==1)std::fill(want.begin(),want.end(),0xa5);
+            check(size_t(ref.gcount())==n && std::equal(want.begin(),want.end(),drop.memory.begin()+outputs+i*stride),
+                  "discard wrote output, lost subsequent frames, or changed their order");
+        }
+    }
     check(!cpu.sysutil.video[avc],"guest module not unloaded");
-    check(!resolve_hle("cellVdec",0xff6f6ebe),"unverified QueryAttr unexpectedly registered");
+    for(uint32_t nid:{0xb6bbcd5du,0xc757c2aau,0x2bf4ddd2u,0x824433f0u,0x807c861au,0x16698e83u}) {
+        auto fn=resolve_hle("libvdec",nid);
+        check(fn && fn==resolve_hle("cellVdec",nid),"native and legacy library names must agree");
+    }
+    for(auto libname:{"libvdec","cellVdec"})
+        for(uint32_t nid:{0xff6f6ebeu,0xc982a84au,0x0053e2d8u,0x17c702b9u,0x12345678u})
+            check(!resolve_hle(libname,nid),"unimplemented decoder export was claimed");
     std::cout<<(avc?"AVC":"MPEG2")<<": original PPU ELF, actual VDEC imports/callbacks, "
              <<units.size()<<" pictures and "<<(show?displayed*size_t(avc?128*72:98*66)*4:units.size()*n)
              <<(show?" exact presented ARGB bytes\n":" exact guest YUV bytes\n");

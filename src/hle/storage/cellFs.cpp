@@ -287,6 +287,13 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         return 0;
     }
     if(!f.stream.is_open() && !f.buffer) return badfd;
+    if(op==820) {
+        if(!f.buffer || !(f.flags&3)) return badfd;
+        if(!f.buffer->cache || !s.files->checkpoint_cache) return 0x80010037; // no durable backing
+        try { s.files->checkpoint_cache(*s.files); }
+        catch(const std::runtime_error&) { return io; }
+        return 0;
+    }
     if(op==832) {
         if(!f.buffer || !(f.flags&3)) return badfd;
         return resize_file(*f.buffer,b);
@@ -380,6 +387,7 @@ HostCall fs_function(uint32_t nid) {
     case 0xef3efa34: return run_fs<809>;
     case 0xba901fe6: return run_fs<811>;
     case 0xa397d042: return run_fs<818>;
+    case 0x967a162b: return run_fs<820>; // cellFsFsync
     default: return nullptr;
     }
 }

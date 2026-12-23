@@ -45,8 +45,13 @@ are compared against FFmpeg, not a PS3 hardware capture. The bridge follows the 
 [PSL1GHT structures](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/ppu/include/codec/vdec.h).
 It supports the no-timestamp convention exercised in the
 [PSL1GHT sample](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/samples/video/vdectest/source/main.c):
-both words of each timestamp are all ones. Explicit timestamps and nonzero
-codec-specific data are rejected, not silently discarded. The opaque user-data
+both words of each timestamp are all ones. Present PTS/DTS in the supported
+33-bit MPEG clock range are read as two big-endian words, low word first, as
+the header specifies and [Movian uses](https://github.com/andoma/movian/blob/master/src/arch/ps3/ps3_vdec.c).
+PTS and DTS are independent; a present zero is not missing. The tests assign
+guest timestamps by independent FFprobe display-order offsets, including
+B pictures, delayed frames, high-bit timestamps and the all-ones 33-bit
+maximum. Out-of-range clocks and nonzero codec-specific data are rejected. The opaque user-data
 value is read as a big-endian 64-bit value. With FFmpeg headers exposing
 `AV_CODEC_FLAG_COPY_OPAQUE`, the caller can pass this value with each picture AU;
 the decoder returns it on the corresponding output in display order (including
@@ -234,22 +239,29 @@ guest picture destination does not discard the queue head.
 The lower-level reference tests still feed guest AU descriptors directly to two
 independent native sessions, overwrite submitted input, force backpressure,
 drain and compare every output byte. A second test constructs an original
-PPU ELF and binds **six guest imports**: `cellVdecOpen`, `cellVdecStartSeq`,
+PPU ELF and binds **six guest imports** under the [PSL1GHT library
+name `libvdec`](https://github.com/ps3dev/PSL1GHT/blob/560cfc56/ppu/sprx/libvdec/config.h)
+(the historical name `cellVdec` remains an alias for these same implementations): `cellVdecOpen`, `cellVdecStartSeq`,
 `cellVdecDecodeAu`, `cellVdecGetPicture`, `cellVdecEndSeq`, and
 `cellVdecClose`. The program supplies a mapped, 128-byte-aligned workspace,
 a callback function descriptor and a context argument. Each open handle has a
 separate persistent cooperative guest PPU worker with a stack, TOC and TLS.
+The guest submits up to three AUs before waiting for acknowledgments.
 AUDONE, PICOUT, SEQDONE (or decoder ERROR) wake this worker. Its guest
 PICOUT callback uses the real GetPicture import; an invalid output pointer
-does not consume the frame. The test checks the callbacks' handle, context,
+does not consume the frame. An explicit GetPicture with a valid format and a
+null destination consumes precisely one decoded picture without writing pixels,
+as [Movian does on a guest-requested skip](https://github.com/andoma/movian/blob/master/src/arch/ps3/ps3_vdec.c).
+A second guest callback test discards one real frame, checks that its output
+and address zero were untouched, and compares all remaining pictures in order.
+NOVA does not discard any picture automatically. The test checks the callbacks' handle, context,
 stack and return path, reopens neither the module nor the decoder implicitly,
 and verifies every resulting byte in guest RAM against the separate FFmpeg
 reference for two generated streams: 18 AVC and 25 MPEG-2 frames.
 
 This is a limited opt-in implementation for normal-mode MPEG-2 MP@ML and AVC
 levels 3.0/4.2 with one SPU hint. Decoding itself is synchronous on the host;
-no dedicated host decoder/SPU thread is emulated. Explicit guest timestamps
-and codec-specific AU arguments are not supported. QueryAttr (including
+no dedicated host decoder/SPU thread is emulated. Codec-specific AU arguments are not supported. QueryAttr (including
 firmware-specific workspace/version values), GetPicItem, guest demux/decode
 integration, and retail game playback are **not established** by this test.
 The guest fixture passes known workspace and complete generated access units;

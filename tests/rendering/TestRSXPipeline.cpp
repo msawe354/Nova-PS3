@@ -36,6 +36,14 @@ int main(int argc,char** argv) try {
     if(!fails(tex)) return 3;
     setup(c);
     if(argc==1) return 0;
+#ifdef _WIN32
+    if(argc==3 && std::string_view(argv[2])=="--window") {
+        if(!std::getenv("NOVA_WINDOW")) return 6;
+        // First flip before any draw must also survive thread teardown.
+        std::array<uint8_t,8*8*4> blank{};
+        present_vulkan(blank,8,8);
+    }
+#endif
     std::array<Context::InlineVertex,3> v{};
     for(unsigned i=0;i<3;i++) {
         float u=i==1?2.f:0.f,w=i==2?2.f:0.f;
