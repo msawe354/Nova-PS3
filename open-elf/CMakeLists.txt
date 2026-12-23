@@ -82,7 +82,7 @@ if(BUILD_TESTING AND (MSVC OR (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT
         "-Dmap=${CMAKE_BINARY_DIR}/nova-open.map" "-Dnative_video=${NOVA_MPEG2_DECODE}" -P "${CMAKE_CURRENT_SOURCE_DIR}/TestOpenLink.cmake")
 endif()
 
-# Reuse only the two locally generated movie fixtures from the reference suite;
+# Reuse only locally generated movie fixtures from the reference suite;
 # do not fetch or bundle media, or add a dependency in the default build.
 if(BUILD_TESTING AND NOVA_MPEG2_DECODE)
     set(NOVA_OPEN_VIDEO_TEST_FIXTURES "" CACHE PATH "Directory containing mpeg-native and avc-reference from the generated decoder reference tests")
@@ -101,5 +101,12 @@ if(BUILD_TESTING AND NOVA_MPEG2_DECODE)
                 "-DNOVA=$<TARGET_FILE:nova-open>" "-Ddir=${fixture}" "-Dexpected_frames=${frames}"
                 -P "${PROJECT_SOURCE_DIR}/tests/integration/CheckMovieBoot.cmake")
         endforeach()
+        # Older locally generated fixture sets contain only the two SD movies.
+        set(hd_fixture "${NOVA_OPEN_VIDEO_TEST_FIXTURES}/mpeg-native")
+        if(EXISTS "${hd_fixture}/high-movie.elf")
+            add_test(NAME open_elf_movie_mpeg_high COMMAND "${CMAKE_COMMAND}"
+                "-DNOVA=$<TARGET_FILE:nova-open>" "-Ddir=${hd_fixture}" "-Dmovie_file=high-movie.elf"
+                "-Dexpected_frames=6" -P "${PROJECT_SOURCE_DIR}/tests/integration/CheckMovieBoot.cmake")
+        endif()
     endif()
 endif()

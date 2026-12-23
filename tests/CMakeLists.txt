@@ -346,7 +346,7 @@ if(NOVA_MPEG2_DECODE)
             "-DFFMPEG=${NOVA_FFMPEG}" "-DDECODE=$<TARGET_FILE:nova_mpeg2_yuv>"
             "-DNOVA=$<TARGET_FILE:nova>" "-DGUESTVDEC=$<TARGET_FILE:guest_vdec_callbacks_tests>" "-DSESSION=$<TARGET_FILE:vdec_module_session_tests>" "-DGUEST=$<TARGET_FILE:vdec_guest_memory_tests>" "-DFFPROBE=${NOVA_FFPROBE}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestNativeMpeg2.cmake")
-        set_tests_properties(mpeg2_native_reference PROPERTIES TIMEOUT 30)
+        set_tests_properties(mpeg2_native_reference PROPERTIES TIMEOUT 75)
     endif()
 endif()
 

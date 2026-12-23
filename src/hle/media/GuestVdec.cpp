@@ -48,7 +48,11 @@ bool overlap(uint64_t a,uint64_t as,uint64_t b,uint64_t bs) {
 uint32_t open_decoder(Ppu& p) {
     const auto type=words<2>(p,p.gpr[3]);const auto cfg=words<6>(p,p.gpr[4]);const auto cb=words<2>(p,p.gpr[5]);
     const auto out=p.gpr[6];
-    if(type[0]>1 || (type[0]==0?type[1]!=1:(type[1]!=30 && type[1]!=42)))return arg;
+    std::optional<Mpeg2OpenLevel> level;
+    if(type[0]==0) {
+        if(type[1]!=uint32_t(Mpeg2OpenLevel::Main) && type[1]!=uint32_t(Mpeg2OpenLevel::High))return arg;
+        level=static_cast<Mpeg2OpenLevel>(type[1]);
+    } else if(type[0]!=1 || (type[1]!=30 && type[1]!=42))return arg;
     auto module=native_vdec_module(p,type[0]?VideoCodec::AvcAnnexB:VideoCodec::Mpeg2);
     if(!module)return seq;
     const auto target=sysutil_descriptor(p,cb[0]);
@@ -74,7 +78,7 @@ uint32_t open_decoder(Ppu& p) {
     if(p.sysutil.video_serial>=0x3fffffff || (module->guest && module->guest->slots.size()>=8))return busy;
     const auto id=0x40000000|++p.sysutil.video_serial;
     auto service=module->guest?module->guest:std::make_shared<GuestVdecService>();
-    auto [it,ok]=service->slots.emplace(id,Slot{0,target->entry,target->toc,cb[1],0,cfg[0],cfg[1],true,module->open()});
+    auto [it,ok]=service->slots.emplace(id,Slot{0,target->entry,target->toc,cb[1],0,cfg[0],cfg[1],true,module->open(level)});
     if(!ok)return busy;
     const auto old=p.gpr;
     p.gpr[3]=cfg[0];p.gpr[4]=cb[0];p.gpr[5]=id;p.gpr[6]=cfg[2];p.gpr[7]=cfg[3];p.gpr[8]=0;

@@ -274,7 +274,7 @@ stack and return path, reopens neither the module nor the decoder implicitly,
 and verifies every resulting byte in guest RAM against the separate FFmpeg
 reference for two generated streams: 18 AVC and 25 MPEG-2 frames.
 
-This is a limited opt-in implementation for normal-mode MPEG-2 MP@ML and AVC
+This is a limited opt-in implementation for normal-mode MPEG-2 MP@ML/MP@HL and AVC
 levels 3.0/4.2 with one SPU hint. Decoding itself is synchronous on the host;
 no dedicated host decoder/SPU thread is emulated. Codec-specific AU arguments are not supported. QueryAttr (including
 firmware-specific workspace/version values), GetPicItem, guest demux/decode
@@ -310,3 +310,17 @@ successful sequence end; no pictures still held inside FFmpeg are synthesized.
 The open guest regression queues four AVC access units and then a truncated
 slice. It reads every earlier PICOUT after the error callback and compares the
 guest bytes to the original YUV reference.
+
+The ordinary MPEG-2 Open also accepts the documented Main Profile @ High
+Level requested by the [Movian PS3 video backend](https://github.com/andoma/movian/blob/master/src/arch/ps3/ps3_vdec.c).
+The handle keeps its selected spatial limit (MP@ML: 720×576; MP@HL: 1920×1088,
+per [H.262, clause 8](https://www.itu.int/rec/T-REC-H.262)).
+This is not a complete stream-conformance validator. The regression verifies a
+real FFprobe-identified MP@HL 1280×720 stream: six pictures including B frames
+and 8,294,400 reference YUV bytes. A main-level handle announces none of these
+HD pictures; an unknown profile/level does not receive a handle.
+The same guest also writes six ARGB pictures into two alternating 4 MiB GCM
+display buffers. All 22,118,400 presented bytes match the separate FFmpeg
+reference. The generated `tests/mpeg-native/high-movie.elf` boots through
+the CLI and produces six video flips (no triangle draws). The separate
+open-only runner can use it as an extra `NOVA_OPEN_VIDEO_TEST_FIXTURES` test.

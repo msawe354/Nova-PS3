@@ -15,7 +15,7 @@ using namespace nova;using namespace nova::media;
 using B=std::vector<uint8_t>;
 constexpr unsigned entry=0x1000,fail=0x5000,cb=0x6000,cbfail=0x6900,type=0x7000,cfg=0x7010,
     closure=0x7030,opd=0x7040,handle=0x7050,fmt=0x7060,aus=0x7070,pics=0x7074,seqdone=0x7078,
-    error=0x707c,main_sp=0x7080,worker_sp=0x7084,au_errors=0x7088,last_picture=0x708c,desc=0x9000,workspace=0x18000,
+    error=0x707c,main_sp=0x7080,worker_sp=0x7084,au_errors=0x7088,last_picture=0x708c,last_decode=0x7090,desc=0x9000,workspace=0x18000,
     payload=0x30000,outputs=0x100000,stride=16384,resource_size=65536;
 constexpr unsigned io=0x200000,drawbuf=0x70a0,ctl=0x70a4,display=0x70a8,flipdesc=0x70c0,
     flips=0x70c8,gstubs=0x850,gcallback=0x6a00;
@@ -45,11 +45,12 @@ void lib(Ppu& p,unsigned info,unsigned name,const char* module,unsigned nids,uns
 }
 struct MovieOptions {
     bool show{},discard_one{},uyvy{},hold_until_error{};
-    unsigned setup_aus{};
+    unsigned setup_aus{},mpeg_level=1,slot_bytes{};
 };
 B make_elf(bool avc,const std::vector<B>& units,MovieOptions options) {
-    const auto [show,discard_one,uyvy,hold_until_error,setup_aus]=options;
-    const unsigned out_stride=uyvy?24576:stride;
+    const auto [show,discard_one,uyvy,hold_until_error,setup_aus,mpeg_level,slot_bytes]=options;
+    const unsigned out_stride=slot_bytes?slot_bytes:uyvy?24576:stride;
+    const bool hd=!avc && mpeg_level==3;
     size_t input=0;for(auto& u:units)input+=u.size();
     Ppu p(payload+input);p.store(0,0x7f454c46);p.store(4,0x02020100);p.store(16,0x00020015);p.store(20,1);
     p.store(28,entry);p.store(36,64);p.store(52,0x00400038);p.store(56,0x00020000);
@@ -65,7 +66,7 @@ B make_elf(bool avc,const std::vector<B>& units,MovieOptions options) {
         lib(p,0x498,0x800,"cellGcmSys",0x810,0x830,gstubs,gcm);
         p.store(flipdesc,gcallback);p.store(flipdesc+4,toc);
     }
-    p.store(type,avc?1:0);p.store(type+4,avc?30:1);p.store(cfg,workspace);p.store(cfg+4,resource_size);
+    p.store(type,avc?1:0);p.store(type+4,avc?30:mpeg_level);p.store(cfg,workspace);p.store(cfg+4,resource_size);
     p.store(cfg+8,400);p.store(cfg+12,16384);p.store(cfg+16,200);p.store(cfg+20,1);
     p.store(closure,opd);p.store(closure+4,context);p.store(opd,cb);p.store(opd+4,toc);
     p.store(fmt,show?0:uyvy?2:3);p.store(fmt+4,1);p.store(fmt+8,0xff000000);
@@ -86,8 +87,8 @@ B make_elf(bool avc,const std::vector<B>& units,MovieOptions options) {
         a.imm(3,drawbuf);a.imm(4,65536);a.imm(5,1u<<20);a.imm(6,io);gcm(0);a.expect(3,0);
         a.imm(3,1);gcm(1);a.expect(3,0);
         for(unsigned id=0;id<2;++id) {
-            const unsigned w=avc?128:98,h=avc?72:66;
-            a.imm(3,id);a.imm(4,id*65536);a.imm(5,w*4);a.imm(6,w);a.imm(7,h);gcm(2);a.expect(3,0);
+            const unsigned w=hd?1280:avc?128:98,h=hd?720:avc?72:66;
+            a.imm(3,id);a.imm(4,id*(hd?(4u<<20):65536));a.imm(5,w*4);a.imm(6,w);a.imm(7,h);gcm(2);a.expect(3,0);
         }
         gcm(3);a.sw(3,ctl);a.imm(3,flipdesc);gcm(4);a.expect(3,0);
         a.imm(3,display);gcm(5);a.expect(3,0);
@@ -112,7 +113,7 @@ B make_elf(bool avc,const std::vector<B>& units,MovieOptions options) {
     a.imm(4,0);a.imm(5,desc+1);hcall(2);a.expect(3,0x80610101);
     const unsigned good_aus=unsigned(units.size())-hold_until_error;
     for(unsigned i=0;i<good_aus;++i) {
-        a.imm(4,0);a.imm(5,desc+40*i);hcall(2);a.expect(3,0);
+        a.imm(4,0);a.imm(5,desc+40*i);hcall(2);if(slot_bytes)a.sw(3,last_decode);a.expect(3,0);
         // Queue a burst before the producer waits for the guest callback worker.
         if(i<setup_aus || i%3==2 || i+1==good_aus)wait(aus,i+1);
         if(i<setup_aus) {
@@ -164,7 +165,7 @@ B make_elf(bool avc,const std::vector<B>& units,MovieOptions options) {
     if(show) {
         // The guest decoder writes ARGB straight to alternating registered local buffers.
         a.lw(8,pics);a.emit(0x71090001); // andi. r9,r8,1
-        a.emit(0x5528801e); // slwi r8,r9,16
+        a.emit(hd?0x5528b012:0x5528801e); // slwi r8,r9,22 (HD) or 16 (SD)
         a.lw(7,display);a.emit(0x7ca83a14);a.imm(4,fmt);hcall(4);a.expect(3,0,cbfail);
         a.lw(8,pics);a.emit(0x71040001);a.lw(3,drawbuf);gcm(6);a.expect(3,0,cbfail);
         a.lw(8,pics);a.emit(0x39080001);a.sw(8,pics);
@@ -182,7 +183,9 @@ B make_elf(bool avc,const std::vector<B>& units,MovieOptions options) {
             a.imm(4,fmt);a.imm(5,0);hcall(4);a.expect(3,0,cbfail);a.inc(pics);ret();
             a.condpatch(normal,a.pc);
         }
-        a.lw(8,pics);a.emit(0x1d080000|out_stride); // mulli r8,r8,out_stride
+        a.lw(8,pics);
+        if(out_stride<=32767)a.emit(0x1d080000|out_stride); // mulli r8,r8,out_stride
+        else {a.imm(9,out_stride);a.emit(0x7d0849d6);} // mullw r8,r8,r9
         a.imm(7,outputs);a.emit(0x7ca83a14); // add r5,r8,r7
         a.imm(4,fmt);hcall(4);a.expect(3,0,cbfail);a.inc(pics);
     }
@@ -206,6 +209,51 @@ int main(int argc,char** argv) try {
     std::vector<B> units;
     if(avc){AvcAnnexBUnits a(read);while(auto u=a.next())units.push_back(std::move(u->bytes));}
     else {MpegProgramStream ps(read);Mpeg2AccessUnits a(ps,0xe0);while(auto u=a.next())units.push_back(std::move(u->bytes));}
+    if(codec=="mpeg-high") {
+        check(units.size()==6 && (!show || argc==6),"expected six 720p MPEG-2 AUs and optional ARGB + ELF path");
+        constexpr unsigned bytes=1280*720*3/2,slot=bytes+128;
+        HybridModuleManager m;auto g=load_elf(make_elf(false,units,{.mpeg_level=3,.slot_bytes=slot}),&m);
+        // The same stream has B pictures, so no callback may infer output order from input.
+        for(unsigned i=0;i<units.size();++i)g.memory[outputs+i*slot+bytes]=0xda;
+        const auto code=execute(g,4000000,&m);
+        if(code!=42)std::cerr<<"MPEG-2 MP@HL: exit="<<code<<" handle="<<g.load(handle)
+            <<" AU="<<g.load(aus)<<" PICOUT="<<g.load(pics)<<"\n";
+        check(code==42 && g.load(aus)==6 && g.load(pics)==6 && g.load(seqdone)==1 && !g.load(error),
+              "guest could not open and decode MPEG-2 Main Profile @ High Level");
+        for(unsigned i=0;i<units.size();++i){
+            B want(bytes);ref.read(reinterpret_cast<char*>(want.data()),bytes);
+            check(ref.gcount()==bytes && std::equal(want.begin(),want.end(),g.memory.begin()+outputs+i*slot) &&
+                  g.memory[outputs+i*slot+bytes]==0xda,"wrong 720p frame bytes or guest overrun");
+        }
+        check(ref.peek()==EOF,"extra 720p oracle output");
+        HybridModuleManager mm;auto low=load_elf(make_elf(false,units,{.mpeg_level=1,.slot_bytes=slot}),&mm);
+        low.memory[outputs]=0xad;
+        check(execute(low,4000000,&mm)==9 && low.load(handle)!=0 && low.load(last_decode)==0x80610105 &&
+              low.load(pics)==0 && low.memory[outputs]==0xad,"main-level handle emitted an HD frame");
+        HybridModuleManager um;auto unknown=load_elf(make_elf(false,units,{.mpeg_level=255,.slot_bytes=slot}),&um);
+        check(execute(unknown,4000000,&um)==9 && !unknown.load(handle) && !unknown.load(pics),
+              "unrecognized MPEG-2 configuration was accepted");
+        if(show) {
+            // Guest writes each real ARGB frame to alternating 4 MiB local buffers.
+            auto program=make_elf(false,units,{.show=true,.mpeg_level=3,.slot_bytes=slot});
+            HybridModuleManager gm;auto screen=load_elf(program,&gm);
+            std::ifstream colors(argv[4],std::ios::binary);check(bool(colors),"missing HD ARGB oracle");
+            unsigned presented=0;
+            screen.sysutil.present_frame=[&](std::span<const uint8_t> image,uint32_t w,uint32_t h) {
+                check(w==1280 && h==720 && image.size()==size_t(w)*h*4,"wrong HD video buffer geometry");
+                B want(image.size());colors.read(reinterpret_cast<char*>(want.data()),want.size());
+                check(size_t(colors.gcount())==want.size() && std::equal(want.begin(),want.end(),image.begin()),
+                      "HD video presenter differs from independent ARGB reference");++presented;
+            };
+            const auto rc=execute(screen,4000000,&gm);
+            check(rc==42 && screen.load(flips)==6 && screen.load(pics)==6 && screen.load(seqdone)==1 &&
+                  presented==6 && colors.peek()==EOF,"guest did not present all six HD video buffers");
+            std::ofstream file(argv[5],std::ios::binary);
+            file.write(reinterpret_cast<const char*>(program.data()),program.size());check(bool(file.flush()),"could not save HD movie ELF");
+            std::cout<<"Six guest 720p flips: 22118400 exact presented ARGB bytes\n";
+        }
+        std::cout<<"MPEG-2 MP@HL: six 1280x720 guest pictures, "<<6*bytes<<" exact YUV bytes\n";return 0;
+    }
     check(units.size()==(avc?18:25),"unexpected encoded fixture length");
     B generated;
     if(avc && show) {

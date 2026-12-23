@@ -62,3 +62,26 @@ execute_process(COMMAND "${FFMPEG}" -nostdin -v error -xerror -y -i "${ps}" -map
 execute_process(COMMAND "${GUESTVDEC}" mpeg-uyvy "${ps}" "${dir}/oracle.uyvy" COMMAND_ERROR_IS_FATAL ANY)
 set(expected_frames 25)
 include("${CMAKE_CURRENT_LIST_DIR}/CheckMovieBoot.cmake")
+
+# A real open PS3 player requests the high-level MPEG-2 decoder even before
+# submitting its first picture. Verify both the encoded level and every output.
+execute_process(COMMAND "${FFMPEG}" -nostdin -v error -y -f lavfi -i "testsrc2=size=1280x720:rate=25"
+    -frames:v 6 -an -pix_fmt yuv420p -threads 1 -c:v mpeg2video -profile:v 4 -level:v 4
+    -bf 2 -g 6 -f vob "${dir}/high.ps" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${FFPROBE}" -v error -select_streams v:0 -show_entries stream=profile,level,width,height
+    -of default=nw=1 "${dir}/high.ps" OUTPUT_VARIABLE high_info COMMAND_ERROR_IS_FATAL ANY)
+foreach(field IN ITEMS "profile=Main" "level=4" "width=1280" "height=720")
+    if(NOT high_info MATCHES "${field}([\r\n]|$)")
+        message(FATAL_ERROR "Wrong generated MPEG-2 profile or dimensions: ${high_info}")
+    endif()
+endforeach()
+execute_process(COMMAND "${FFMPEG}" -nostdin -v error -xerror -y -i "${dir}/high.ps" -map 0:v:0
+    -fps_mode passthrough -pix_fmt yuv420p -threads 1 -f rawvideo "${dir}/high.yuv" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${FFMPEG}" -nostdin -v error -xerror -y -i "${dir}/high.ps" -map 0:v:0
+    -vf "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=bilinear+accurate_rnd"
+    -fps_mode passthrough -pix_fmt argb -threads 1 -f rawvideo "${dir}/high.argb" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${GUESTVDEC}" mpeg-high "${dir}/high.ps" "${dir}/high.yuv"
+    "${dir}/high.argb" "${dir}/high-movie.elf" COMMAND_ERROR_IS_FATAL ANY)
+set(movie_file high-movie.elf)
+set(expected_frames 6)
+include("${CMAKE_CURRENT_LIST_DIR}/CheckMovieBoot.cmake")

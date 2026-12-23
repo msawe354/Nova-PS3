@@ -16,6 +16,12 @@ std::shared_ptr<const NativeVideoModule> native_vdec_module(const Ppu& p,VideoCo
     return std::dynamic_pointer_cast<const NativeVideoModule>(p.sysutil.video[codec==VideoCodec::AvcAnnexB]);
 }
 void NativeVdecSession::output(Yuv420Picture frame) {
+    // H.262 table 8-11: never announce HD output from a main-level guest handle.
+    if(mpeg_level_) {
+        const bool high=*mpeg_level_==Mpeg2OpenLevel::High;
+        if(frame.width>(high?1920:720) || frame.height>(high?1088:576))
+            throw std::runtime_error("decoded MPEG-2 dimensions exceed guest open level");
+    }
     if(frames_.size()>=hard_frames || frame.samples.size()>hard_bytes-bytes_ || events_.size()>=hard_events-1)
         throw std::runtime_error("native video sequence exceeded bounded output storage");
     bytes_+=frame.samples.size();frames_.push_back(std::move(frame));events_.push_back(Event::Picture);

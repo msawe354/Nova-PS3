@@ -6,11 +6,13 @@
 namespace nova {struct Ppu;}
 namespace nova::media {
 struct GuestVdecService;
+enum class Mpeg2OpenLevel : uint32_t { Main=1, High=3 };
 class NativeVdecSession {
 public:
     enum class Status { Ok, Argument, Sequence, Busy, Empty, DecodeError };
     enum class Event { AuDone, Picture, SequenceDone, Error };
-    explicit NativeVdecSession(VideoCodec codec):codec_(codec) {}
+    explicit NativeVdecSession(VideoCodec codec,std::optional<Mpeg2OpenLevel> level={})
+        :codec_(codec),mpeg_level_(level) {}
     NativeVdecSession(const NativeVdecSession&)=delete;
     NativeVdecSession& operator=(const NativeVdecSession&)=delete;
     Status start();
@@ -27,6 +29,7 @@ private:
     void output(Yuv420Picture frame);
     Status failure();
     VideoCodec codec_;
+    std::optional<Mpeg2OpenLevel> mpeg_level_;
     std::unique_ptr<VideoDecoder> decoder_;
     Phase phase_=Phase::Idle;
     std::deque<Yuv420Picture> frames_;
@@ -38,7 +41,9 @@ public:
     explicit NativeVideoModule(VideoCodec codec);
     mutable std::shared_ptr<GuestVdecService> guest;
     bool has_guest_clients() const noexcept override {return bool(guest);}
-    std::unique_ptr<NativeVdecSession> open() const {return std::make_unique<NativeVdecSession>(codec_);}
+    std::unique_ptr<NativeVdecSession> open(std::optional<Mpeg2OpenLevel> level={}) const {
+        return std::make_unique<NativeVdecSession>(codec_,level);
+    }
 private:
     VideoCodec codec_;
 };
