@@ -76,7 +76,16 @@ open a physical window. These are CPU-produced pictures, not RSX triangle draws.
 
 The same opt-in host library also accepts complete AVC picture access units
 through `VideoDecoder(VideoCodec::AvcAnnexB, sink)`. The tested subset is
-8-bit YUV420p Main profile, with SPS/PPS in-band, in Annex B format.
+8-bit YUV420p Main profile in Annex B format. SPS/PPS can be in the first
+picture AU, or submitted separately before the first picture, together or
+in successive commands (the [Movian PS3 backend](https://github.com/andoma/movian/blob/master/src/arch/ps3/ps3_vdec.c)
+submits its initial configuration this way). Parameter-only startup packets
+are validated with FFmpeg's [decoder initialization data](https://ffmpeg.org/doxygen/7.1/structAVCodecContext.html). They produce AUDONE
+but no picture; their timestamps or user tags do not attach to the next
+picture. No parser error is suppressed. The initial parameter block is
+bounded to 256 KiB and 32 submissions. After a picture is sent, an active
+decoder is not replaced to accept a new standalone setup block; mixed
+parameter-and-picture AUs continue through the normal decode path.
 It uses the H.264 decoder in the installed libavcodec, not a test subprocess.
 The companion `AvcAnnexBUnits` accepts arbitrary reads from a raw Annex B byte
 source. It uses the installed [FFmpeg parser API](https://ffmpeg.org/doxygen/7.1/group__lavc__parsing.html)

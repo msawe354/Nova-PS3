@@ -3,10 +3,12 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/error.h>
 #include <libavutil/buffer.h>
+#include <libavutil/mem.h>
 }
 #include <cerrno>
 #include <cstring>
 #include <stdexcept>
+#include <span>
 #include <string>
 #include <utility>
 
@@ -29,6 +31,25 @@ void check(int rc, const char* action) {
 int64_t stamp(const std::optional<uint64_t>& t) {
     if(t && *t >= (uint64_t{1} << 33)) throw std::invalid_argument("invalid MPEG timestamp");
     return t ? static_cast<int64_t>(*t) : AV_NOPTS_VALUE;
+}
+// Recognize initial Annex B packets containing *only* parameter sets. Leave
+// mixed SPS/PPS+VCL packets on the ordinary strict picture-decoding path.
+bool only_avc_parameters(std::span<const uint8_t> data) {
+    unsigned zeros=0;bool have_nal=false;
+    for(size_t i=0;i<data.size();++i) {
+        const uint8_t b=data[i];
+        if(!b){++zeros;continue;}
+        if(b==1 && zeros>=2) {
+            if(++i==data.size())throw std::invalid_argument("empty AVC NAL unit");
+            const unsigned h=data[i],type=h&31;
+            if(type!=7 && type!=8)return false;
+            if((h&128) || !(h&0x60) || i+1==data.size())
+                throw std::invalid_argument("invalid AVC parameter NAL header");
+            have_nal=true;
+        } else if(!have_nal)return false;
+        zeros=0;
+    }
+    return have_nal;
 }
 Yuv420Picture copy_picture(const AVFrame& frame) {
     if(frame.format != AV_PIX_FMT_YUV420P)
@@ -70,7 +91,9 @@ struct VideoDecoder::Impl {
     AvPtr<AVFrame, av_frame_free> frame{av_frame_alloc()};
     AvPtr<AVPacket, av_packet_free> packet{av_packet_alloc()};
     Output output;
-    bool closed{};
+    const AVCodec* codec{};
+    bool closed{},at_start=true;
+    unsigned setup_packets=0;
 
     explicit Impl(VideoCodec format, Output sink) : output(std::move(sink)) {
         if(!output) throw std::invalid_argument("missing MPEG picture sink");
@@ -80,18 +103,38 @@ struct VideoDecoder::Impl {
         case VideoCodec::AvcAnnexB: id = AV_CODEC_ID_H264; break;
         default: throw std::invalid_argument("unsupported host video codec");
         }
-        const AVCodec* codec = avcodec_find_decoder(id);
+        codec = avcodec_find_decoder(id);
         if(!codec) throw std::runtime_error("FFmpeg decoder unavailable for selected video codec");
-        ctx.reset(avcodec_alloc_context3(codec));
-        if(!ctx || !frame || !packet) throw std::bad_alloc();
-        ctx->pkt_timebase = {1, 90000};
-        ctx->max_pixels = max_pixels;
-        ctx->thread_count = 1;
+        if(!frame || !packet) throw std::bad_alloc();
+        open({});
+    }
+    void open(std::span<const uint8_t> setup) {
+        AvPtr<AVCodecContext,avcodec_free_context> next(avcodec_alloc_context3(codec));
+        if(!next)throw std::bad_alloc();
+        if(!setup.empty()) {
+            // The existing decoder is still pristine: no picture submission to
+            // it has occurred. Keep earlier bootstrap SPS/PPS (e.g. two calls)
+            // and let libavcodec parse the complete configuration on open.
+            const size_t old=ctx?size_t(ctx->extradata_size):0;
+            constexpr size_t limit=256*1024;
+            if(setup_packets>=32 || old>limit || setup.size()>limit-old)
+                throw std::invalid_argument("AVC initialization data exceeds limit");
+            const size_t size=old+setup.size();
+            next->extradata=static_cast<uint8_t*>(av_mallocz(size+AV_INPUT_BUFFER_PADDING_SIZE));
+            if(!next->extradata)throw std::bad_alloc();
+            if(old)std::memcpy(next->extradata,ctx->extradata,old);
+            std::memcpy(next->extradata+old,setup.data(),setup.size());
+            next->extradata_size=int(size);
+        }
+        next->pkt_timebase = {1, 90000};
+        next->max_pixels = max_pixels;
+        next->thread_count = 1;
 #ifdef AV_CODEC_FLAG_COPY_OPAQUE
-        ctx->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
+        next->flags |= AV_CODEC_FLAG_COPY_OPAQUE;
 #endif
-        ctx->err_recognition = AV_EF_EXPLODE;
-        check(avcodec_open2(ctx.get(), codec, nullptr), "open video decoder");
+        next->err_recognition = AV_EF_EXPLODE;
+        check(avcodec_open2(next.get(), codec, nullptr), "open video decoder");
+        ctx=std::move(next);
     }
     void receive(bool draining) {
         while(true) {
@@ -126,6 +169,11 @@ void VideoDecoder::push(const VideoAccessUnit& unit, std::optional<uint64_t> use
     if(unit.bytes.empty() || unit.bytes.size() > max_packet)
         throw std::invalid_argument("invalid video access-unit size");
     const auto pts = stamp(unit.pts), dts = stamp(unit.dts);
+    if(d.at_start && d.codec->id==AV_CODEC_ID_H264 && only_avc_parameters(unit.bytes)) {
+        d.open(unit.bytes);++d.setup_packets;
+        return; // Real configuration, not a picture; do not reuse its PTS or opaque tag.
+    }
+    d.at_start=false;
     // av_new_packet provides the mandatory zero padding after the coded data.
     check(av_new_packet(d.packet.get(), static_cast<int>(unit.bytes.size())), "allocate MPEG packet");
     std::memcpy(d.packet->data, unit.bytes.data(), unit.bytes.size());

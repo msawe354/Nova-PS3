@@ -14,7 +14,8 @@ struct Yuv420Picture {
     std::optional<uint64_t> user_data; // Exact input tag for this picture, never inferred from output order.
 };
 enum class VideoCodec { Mpeg2, AvcAnnexB };
-// Expects complete AUs; AVC must carry its Annex B parameter sets in-band.
+// Expects complete picture AUs. AVC Annex B SPS/PPS may instead be submitted
+// separately at sequence start, before the first picture.
 // This API is not an avcC parser, a packet demuxer, or a guest HLE registration.
 class VideoDecoder {
 public:

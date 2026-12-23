@@ -1,3 +1,4 @@
+#include "../fixtures/AvcSetupFixture.hpp"
 #include "hle/media/GuestVdec.hpp"
 #include "loader/elf/ELFLoader.hpp"
 #include "media/AvcAnnexBUnits.hpp"
@@ -42,7 +43,7 @@ void lib(Ppu& p,unsigned info,unsigned name,const char* module,unsigned nids,uns
     std::memcpy(p.memory.data()+name,module,std::strlen(module)+1);
     for(unsigned i=0;i<ids.size();++i){p.store(nids+i*4,ids[i]);p.store(table+i*4,stubs+i*4);p.store(stubs+i*4,0x4e800020);}
 }
-B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false) {
+B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false,unsigned setup_aus=0) {
     size_t input=0;for(auto& u:units)input+=u.size();
     Ppu p(payload+input);p.store(0,0x7f454c46);p.store(4,0x02020100);p.store(16,0x00020015);p.store(20,1);
     p.store(28,entry);p.store(36,64);p.store(52,0x00400038);p.store(56,0x00020000);
@@ -106,9 +107,12 @@ B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false
     for(unsigned i=0;i<units.size();++i) {
         a.imm(4,0);a.imm(5,desc+40*i);hcall(2);a.expect(3,0);
         // Queue a burst before the producer waits for the guest callback worker.
-        if(i%3==2 || i+1==units.size())wait(aus,i+1);
+        if(i<setup_aus || i%3==2 || i+1==units.size())wait(aus,i+1);
+        if(i<setup_aus) {
+            a.lw(3,pics);a.expect(3,0);a.imm(4,fmt);a.imm(5,outputs);hcall(4);a.expect(3,0x80610104);
+        }
     }
-    hcall(3);a.expect(3,0);wait(seqdone,1);a.lw(3,pics);a.expect(3,units.size());
+    hcall(3);a.expect(3,0);wait(seqdone,1);a.lw(3,pics);a.expect(3,units.size()-setup_aus);
     // SEQDONE was observed, but let the callback return and park before close.
     const auto retry=a.pc;hcall(5);a.imm(7,0);a.cmp(3,7);
     auto closed=a.placeholder(0x41820000);a.expect(3,0x80610103);a.imm(3,200);a.syscall(141);a.jump(retry);
@@ -170,7 +174,15 @@ int main(int argc,char** argv) try {
     if(avc){AvcAnnexBUnits a(read);while(auto u=a.next())units.push_back(std::move(u->bytes));}
     else {MpegProgramStream ps(read);Mpeg2AccessUnits a(ps,0xe0);while(auto u=a.next())units.push_back(std::move(u->bytes));}
     check(units.size()==(avc?18:25),"unexpected encoded fixture length");
-    const auto generated=make_elf(avc,units,show);HybridModuleManager mods;auto cpu=load_elf(generated,&mods);
+    B generated;
+    if(avc && show) {
+        // The CLI movie tests now boot an ELF with a separate SPS/PPS command.
+        auto parts=avc_test::split_setup(units.front());
+        auto packets=units;packets.front()=std::move(parts.picture);
+        packets.insert(packets.begin(),std::move(parts.setup));
+        generated=make_elf(true,packets,true,false,1);
+    } else generated=make_elf(avc,units,show);
+    HybridModuleManager mods;auto cpu=load_elf(generated,&mods);
     std::ifstream argb;unsigned displayed=0;
     if(show) {
         argb.open(argv[4],std::ios::binary);check(bool(argb),"missing independent ARGB reference");
@@ -212,6 +224,29 @@ int main(int argc,char** argv) try {
             check(size_t(ref.gcount())==n && std::equal(want.begin(),want.end(),drop.memory.begin()+outputs+i*stride),
                   "discard wrote output, lost subsequent frames, or changed their order");
         }
+    }
+    if(avc && !show) {
+        auto parts=avc_test::split_setup(units.front());
+        for(unsigned mode:{0u,1u,2u}) {
+            const bool setup_only=mode==0;
+            std::vector<B> packets=mode==2?std::vector<B>{parts.sps,parts.pps}:std::vector<B>{parts.setup};
+            const auto headers=unsigned(packets.size());
+            if(!setup_only){
+                packets.push_back(parts.picture);packets.insert(packets.end(),units.begin()+1,units.end());
+            }
+            HybridModuleManager m;auto g=load_elf(make_elf(true,packets,false,false,headers),&m);
+            const unsigned count=setup_only?0:units.size();
+            check(execute(g,4000000,&m)==42 && g.load(aus)==packets.size() &&
+                  g.load(seqdone)==1 && g.load(pics)==count && g.load(error)==0,
+                  "standalone AVC parameter sets failed to bootstrap guest decode");
+            ref.clear();ref.seekg(0);
+            for(unsigned i=0;i<count;++i) {
+                B want(n);ref.read(reinterpret_cast<char*>(want.data()),n);
+                check(size_t(ref.gcount())==n && std::equal(want.begin(),want.end(),g.memory.begin()+outputs+i*stride),
+                      "standalone AVC setup lost a frame or changed its samples");
+            }
+        }
+        std::cout<<"AVC bootstrap: standalone SPS+PPS or two guest submissions: 18 exact YUV frames; setup-only: zero pictures\n";
     }
     check(!cpu.sysutil.video[avc],"guest module not unloaded");
     for(uint32_t nid:{0xb6bbcd5du,0xc757c2aau,0x2bf4ddd2u,0x824433f0u,0x807c861au,0x16698e83u}) {

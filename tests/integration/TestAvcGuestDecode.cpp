@@ -1,3 +1,4 @@
+#include "../fixtures/AvcSetupFixture.hpp"
 #include "hle/media/VdecMemory.hpp"
 #include "media/AvcAnnexBUnits.hpp"
 #include "cpu/ppu/PPU.hpp"
@@ -14,6 +15,19 @@ void check(bool ok,const char* why) {if(!ok) throw std::runtime_error(why);}
 int main(int argc,char** argv) try {
     check(argc==6,"expected AVC, reference AU sizes, display positions, YUV and read bound");
     const auto max_read=std::stoul(argv[5]);check(max_read>0,"invalid read chunk");
+    if(max_read==1) {
+        VideoDecoder invalid_setup(VideoCodec::AvcAnnexB,[](Yuv420Picture){throw std::logic_error("spurious setup picture");});
+        bool rejected=false;
+        // Framed PPS with no SPS to reference must not be acknowledged as valid.
+        try {invalid_setup.push({{}, {}, {0,0,1,0x68,0xc0}});}
+        catch(const std::runtime_error&) {rejected=true;}
+        check(rejected,"invalid standalone AVC configuration accepted");
+        VideoDecoder bounded(VideoCodec::AvcAnnexB,[](Yuv420Picture){throw std::logic_error("oversized setup picture");});
+        VideoAccessUnit oversized;oversized.bytes={0,0,1,0x67,0x4d};oversized.bytes.resize(256*1024+1);
+        rejected=false;
+        try {bounded.push(oversized);}catch(const std::invalid_argument&){rejected=true;}
+        check(rejected,"oversized standalone AVC configuration accepted");
+    }
     std::ifstream input(argv[1],std::ios::binary),sizes(argv[2]),positions(argv[3]),
                   reference(argv[4],std::ios::binary);
     check(input && sizes && positions && reference,"missing AVC fixture input");
@@ -55,6 +69,13 @@ int main(int argc,char** argv) try {
         std::copy(unit->bytes.begin(),unit->bytes.end(),p.memory.begin()+payload);
         p.store(au+4,uint32_t(n));p.store(au+24,uint32_t(pos>>32));p.store(au+28,uint32_t(pos));
         auto packet=read_vdec_au(p,au);
+        if(pos==0 && max_read==37) {
+            auto parts=avc_test::split_setup(packet.unit.bytes);
+            decoder.push({123456u,10000u,std::move(parts.setup)},
+                         VideoDecoder::supports_user_data()?std::optional<uint64_t>(UINT64_MAX):std::nullopt);
+            check(frames==0,"initial AVC parameter sets emitted a phantom frame");
+            packet.unit.bytes=std::move(parts.picture);
+        }
         decoder.push(packet.unit,VideoDecoder::supports_user_data()?std::optional(packet.user_data):std::nullopt);
         pos+=n;++au_count;
     }
