@@ -11,7 +11,8 @@ namespace nova {
 constexpr auto cache_root=DiscFileTable::cache_root;
 static std::time_t disc_time(const std::filesystem::path& file) {
     using namespace std::chrono;
-    return system_clock::to_time_t(file_clock::to_sys(std::filesystem::last_write_time(file)));
+    const auto time=file_clock::to_sys(std::filesystem::last_write_time(file));
+    return system_clock::to_time_t(time_point_cast<system_clock::duration>(time));
 }
 
 // Packed guest sysFSStat uses 64-bit values starting at byte 12.

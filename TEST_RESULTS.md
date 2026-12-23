@@ -1,5 +1,9 @@
 # Протокол открытой проверки
 
+## Windows x64, LLVM-MinGW 20.1.7
+
+Прошли TestELFLoader, TestGameBoot и восемь проверок CLI вручную, включая отказ при повторном или пропущенном аргументе --mount. Открытый nova-demo.elf завершился с результатом 42 при подключении корня диска BCES00510 и отдельно PS3_GAME. Прямой --boot BCES00510 версии 01.00 остановился на SELF (ph=8, load=5, encrypted=2, compressed=0), код 4 до входа в PPU. Игровых кадров нет. Полный CTest не запускался.
+
 ## Историческая проверка базовой версии
 
 **Исходное дерево:** `54b356c` (копирайт/игра не перепроверялись). Linux x86-64, GNU C++ 14.2.0, Release, Ninja, software Vulkan (lavapipe), Khronos validation, Node, Git, FFmpeg и FFprobe.

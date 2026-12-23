@@ -23,6 +23,8 @@ std::optional<CommandLineOptions> parse_command_line(Arguments args) {
             if (!path_at(i+1)) return std::nullopt;
             const std::filesystem::path flag(args[i]);
             if (flag=="--cache" && opts.cache.empty()) opts.cache=args[i+1];
+            else if (flag=="--mount" && opts.mode==Mode::Executable && opts.mount.empty())
+                opts.mount=args[i+1];
             else if (flag=="--pad-replay" && opts.mode==Mode::Executable && opts.pad_replay.empty())
                 opts.pad_replay=args[i+1];
             else return std::nullopt;

@@ -26,6 +26,8 @@ try {
         options->input = std::filesystem::absolute(options->input);
     if (!options->pad_replay.empty())
         options->pad_replay = std::filesystem::absolute(options->pad_replay);
+    if (!options->mount.empty())
+        options->mount = std::filesystem::absolute(options->mount);
     if (!options->cache.empty())
         options->cache = std::filesystem::absolute(options->cache);
 #ifdef _WIN32

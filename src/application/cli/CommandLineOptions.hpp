@@ -11,6 +11,7 @@ struct CommandLineOptions {
     std::filesystem::path input;
     std::filesystem::path pad_replay{};
     std::filesystem::path cache{};
+    std::filesystem::path mount{};
 };
 inline constexpr std::string_view usage =
     "NOVA PS3\n"
@@ -22,6 +23,7 @@ inline constexpr std::string_view usage =
     "  nova --disc DIR    Inspect a disc without running it\n"
     "  nova --check PATH  Check static imports of a disc, ELF or SELF without execution\n"
     "  nova --elf FILE    Run an ELF/SELF file\n"
+    "  nova --elf FILE --mount DIR    Mount disc data at /dev_bdvd and use its PARAM.SFO\n"
     "  nova --elf FILE --pad-replay FILE    Replay port-0 digital samples for offline testing\n"
     "  Append --cache FILE to --boot DIR or --elf FILE to persist guest system cache.\n"
     "  nova --help        Show this help\n";
