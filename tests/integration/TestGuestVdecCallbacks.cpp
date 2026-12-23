@@ -15,7 +15,7 @@ using namespace nova;using namespace nova::media;
 using B=std::vector<uint8_t>;
 constexpr unsigned entry=0x1000,fail=0x5000,cb=0x6000,cbfail=0x6900,type=0x7000,cfg=0x7010,
     closure=0x7030,opd=0x7040,handle=0x7050,fmt=0x7060,aus=0x7070,pics=0x7074,seqdone=0x7078,
-    error=0x707c,main_sp=0x7080,worker_sp=0x7084,desc=0x9000,workspace=0x18000,
+    error=0x707c,main_sp=0x7080,worker_sp=0x7084,au_errors=0x7088,last_picture=0x708c,desc=0x9000,workspace=0x18000,
     payload=0x30000,outputs=0x100000,stride=16384,resource_size=65536;
 constexpr unsigned io=0x200000,drawbuf=0x70a0,ctl=0x70a4,display=0x70a8,flipdesc=0x70c0,
     flips=0x70c8,gstubs=0x850,gcallback=0x6a00;
@@ -43,7 +43,12 @@ void lib(Ppu& p,unsigned info,unsigned name,const char* module,unsigned nids,uns
     std::memcpy(p.memory.data()+name,module,std::strlen(module)+1);
     for(unsigned i=0;i<ids.size();++i){p.store(nids+i*4,ids[i]);p.store(table+i*4,stubs+i*4);p.store(stubs+i*4,0x4e800020);}
 }
-B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false,unsigned setup_aus=0,bool uyvy=false) {
+struct MovieOptions {
+    bool show{},discard_one{},uyvy{},hold_until_error{};
+    unsigned setup_aus{};
+};
+B make_elf(bool avc,const std::vector<B>& units,MovieOptions options) {
+    const auto [show,discard_one,uyvy,hold_until_error,setup_aus]=options;
     const unsigned out_stride=uyvy?24576:stride;
     size_t input=0;for(auto& u:units)input+=u.size();
     Ppu p(payload+input);p.store(0,0x7f454c46);p.store(4,0x02020100);p.store(16,0x00020015);p.store(20,1);
@@ -105,33 +110,57 @@ B make_elf(bool avc,const std::vector<B>& units,bool show,bool discard_one=false
     a.imm(4,fmt);a.imm(5,0);hcall(4);a.expect(3,0x80610104);
     a.imm(4,1);a.imm(5,desc);hcall(2);a.expect(3,0x80610101);
     a.imm(4,0);a.imm(5,desc+1);hcall(2);a.expect(3,0x80610101);
-    for(unsigned i=0;i<units.size();++i) {
+    const unsigned good_aus=unsigned(units.size())-hold_until_error;
+    for(unsigned i=0;i<good_aus;++i) {
         a.imm(4,0);a.imm(5,desc+40*i);hcall(2);a.expect(3,0);
         // Queue a burst before the producer waits for the guest callback worker.
-        if(i<setup_aus || i%3==2 || i+1==units.size())wait(aus,i+1);
+        if(i<setup_aus || i%3==2 || i+1==good_aus)wait(aus,i+1);
         if(i<setup_aus) {
             a.lw(3,pics);a.expect(3,0);a.imm(4,fmt);a.imm(5,outputs);hcall(4);a.expect(3,0x80610104);
         }
     }
-    hcall(3);a.expect(3,0);wait(seqdone,1);a.lw(3,pics);a.expect(3,units.size()-setup_aus);
-    // SEQDONE was observed, but let the callback return and park before close.
+    if(hold_until_error) {
+        // PICOUT has announced pictures; the guest has not asked for any yet.
+        a.imm(4,0);a.imm(5,desc+40*good_aus);hcall(2);a.expect(3,0x80610105);
+        wait(au_errors,1);
+        a.imm(4,0);a.imm(5,desc);hcall(2);a.expect(3,0x80610102);
+        hcall(3);a.expect(3,0x80610102);hcall(1);a.expect(3,0x80610102);
+        a.imm(4,fmt);a.imm(5,outputs+4);hcall(4);a.sw(3,last_picture);a.expect(3,0x80610101);
+        a.imm(21,0);
+        auto drain=a.pc;a.lw(7,pics);a.cmp(21,7);auto drained=a.placeholder(0x41820000);
+        a.emit(0x1d150000|out_stride); // mulli r8,r21,out_stride
+        a.imm(7,outputs);a.emit(0x7ca83a14);a.imm(4,fmt);hcall(4);a.expect(3,0);
+        a.emit(0x3ab50001);a.jump(drain);a.condpatch(drained,a.pc);
+        a.imm(4,fmt);a.imm(5,outputs);hcall(4);a.expect(3,0x80610102);
+        a.lw(3,aus);a.expect(3,good_aus);a.lw(3,seqdone);a.expect(3,0);
+    } else {
+        hcall(3);a.expect(3,0);wait(seqdone,1);a.lw(3,pics);a.expect(3,units.size()-setup_aus);
+    }
+    // Wait for the last callback to return and park before close.
     const auto retry=a.pc;hcall(5);a.imm(7,0);a.cmp(3,7);
     auto closed=a.placeholder(0x41820000);a.expect(3,0x80610103);a.imm(3,200);a.syscall(141);a.jump(retry);
     a.condpatch(closed,a.pc);hcall(1);a.expect(3,0x80610101); // stale handle cannot restart
     a.imm(3,0x24+avc);a.jump(sys+4,true);a.expect(3,0);a.quit(42);
     check(a.pc<fail,"guest program overlaps exit path");a.pc=fail;a.quit(9);
     a.pc=cb;a.emit(0x7fc802a6); // mflr r30
-    a.expect(2,toc,cbfail);a.expect(6,context,cbfail);a.expect(5,0,cbfail);
+    a.expect(2,toc,cbfail);a.expect(6,context,cbfail);if(!hold_until_error)a.expect(5,0,cbfail);
     a.lw(7,handle);a.cmp(3,7);a.bne(cbfail);
     a.lw(7,main_sp);a.cmp(1,7);auto same=a.placeholder(0x41820000);a.condpatch(same,cbfail);
     a.lw(7,worker_sp);a.emit(0x2c070000);auto first=a.placeholder(0x41820000);
     a.cmp(1,7);a.bne(cbfail);a.condpatch(first,a.pc);a.sw(1,worker_sp);
+    auto ret=[&](){a.emit(0x7fc803a6);a.emit(0x4e800020);};
+    if(hold_until_error) {
+        a.emit(0x2c040003);auto normal=a.placeholder(0x40820000);
+        a.expect(5,0x80610105,cbfail);a.inc(au_errors);ret();
+        a.condpatch(normal,a.pc);a.expect(5,0,cbfail);
+    }
     std::array<unsigned,3> br{};
     for(unsigned k=0;k<3;++k){a.emit(0x2c040000|k);br[k]=a.placeholder(0x41820000);}
     a.jump(cbfail);
-    auto ret=[&](){a.emit(0x7fc803a6);a.emit(0x4e800020);};
     a.condpatch(br[0],a.pc);a.inc(aus);ret();
-    a.condpatch(br[1],a.pc);a.imm(4,fmt);a.imm(5,outputs+4);hcall(4);a.expect(3,0x80610101,cbfail);
+    a.condpatch(br[1],a.pc);
+    if(hold_until_error){a.inc(pics);ret();}
+    a.imm(4,fmt);a.imm(5,outputs+4);hcall(4);a.expect(3,0x80610101,cbfail);
     if(show) {
         // The guest decoder writes ARGB straight to alternating registered local buffers.
         a.lw(8,pics);a.emit(0x71090001); // andi. r9,r8,1
@@ -184,8 +213,8 @@ int main(int argc,char** argv) try {
         auto parts=avc_test::split_setup(units.front());
         auto packets=units;packets.front()=std::move(parts.picture);
         packets.insert(packets.begin(),std::move(parts.setup));
-        generated=make_elf(true,packets,true,false,1);
-    } else generated=make_elf(avc,units,show,false,0,uyvy);
+        generated=make_elf(true,packets,{.show=true,.setup_aus=1});
+    } else generated=make_elf(avc,units,{.show=show,.uyvy=uyvy});
     HybridModuleManager mods;auto cpu=load_elf(generated,&mods);
     std::ifstream argb;unsigned displayed=0;
     if(show) {
@@ -219,7 +248,7 @@ int main(int argc,char** argv) try {
               "guest flip advanced but movie did not reach presenter");
     } else {
         check(ref.peek()==EOF,"extra YUV reference");
-        HybridModuleManager drop_mods;auto drop=load_elf(make_elf(avc,units,false,true,0,uyvy),&drop_mods);
+        HybridModuleManager drop_mods;auto drop=load_elf(make_elf(avc,units,{.discard_one=true,.uyvy=uyvy}),&drop_mods);
         const B header(drop.memory.begin(),drop.memory.begin()+256);
         std::fill_n(drop.memory.begin()+outputs+out_stride,n,0xa5);
         check(execute(drop,4000000,&drop_mods)==42 && drop.load(aus)==units.size() &&
@@ -235,6 +264,25 @@ int main(int argc,char** argv) try {
         }
     }
     if(avc && !show && !uyvy) {
+        // Submit four real AUs, hold their announced pictures, then a truncated
+        // IDR slice. A later bad AU must not revoke an earlier valid PICOUT.
+        std::vector<B> partial(units.begin(),units.begin()+4);partial.push_back({0,0,1,0x65});
+        HybridModuleManager fm;auto f=load_elf(make_elf(true,partial,{.hold_until_error=true}),&fm);
+        std::fill_n(f.memory.begin()+outputs,4*stride,0xa5);
+        const auto fault_rc=execute(f,4000000,&fm);const auto ready=f.load(pics);
+        if(fault_rc!=42)std::cerr<<"late AU: exit="<<fault_rc<<" au_done="<<f.load(aus)
+            <<" pic_out="<<ready<<" errors="<<f.load(au_errors)<<" get_bad_dst=0x"<<std::hex
+            <<f.load(last_picture)<<std::dec<<" callback_failure="<<f.load(error)<<"\n";
+        check(fault_rc==42 && ready>0 && ready<4 && f.load(aus)==4 && f.load(au_errors)==1 &&
+              !f.load(error) && !f.load(seqdone) && !f.sysutil.video[1],"announced AVC pictures lost after AU error");
+        ref.clear();ref.seekg(0);
+        for(unsigned i=0;i<4;++i){
+            B want(stride,0xa5);
+            if(i<ready){ref.read(reinterpret_cast<char*>(want.data()),n);check(size_t(ref.gcount())==n,"missing AVC oracle frame");}
+            check(std::equal(want.begin(),want.end(),f.memory.begin()+outputs+i*stride),
+                  "decoded output changed, exceeded bounds or appeared after failed AU");
+        }
+        std::cout<<"Late AVC AU error: "<<ready<<" earlier PICOUT frames recovered, "<<ready*n<<" exact bytes\n";
         auto parts=avc_test::split_setup(units.front());
         for(unsigned mode:{0u,1u,2u}) {
             const bool setup_only=mode==0;
@@ -243,7 +291,7 @@ int main(int argc,char** argv) try {
             if(!setup_only){
                 packets.push_back(parts.picture);packets.insert(packets.end(),units.begin()+1,units.end());
             }
-            HybridModuleManager m;auto g=load_elf(make_elf(true,packets,false,false,headers),&m);
+            HybridModuleManager m;auto g=load_elf(make_elf(true,packets,{.setup_aus=headers}),&m);
             const unsigned count=setup_only?0:units.size();
             check(execute(g,4000000,&m)==42 && g.load(aus)==packets.size() &&
                   g.load(seqdone)==1 && g.load(pics)==count && g.load(error)==0,

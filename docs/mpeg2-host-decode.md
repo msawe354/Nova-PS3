@@ -302,3 +302,11 @@ independent FFmpeg conversion, in order. The two CLI tests also require
 This verifies movie scanout and the frontend handoff, not a physical Windows
 monitor, a 3D game scene, movie timing, or a retail launch. The generated
 ELFs embed AUs of our own clips; they do not exercise a guest demuxer.
+
+If a later access unit fails after a picture has been announced, that already
+decoded picture remains available through GetPicture until consumed or the
+failed handle is closed. The failed session does not accept new input or emit a
+successful sequence end; no pictures still held inside FFmpeg are synthesized.
+The open guest regression queues four AVC access units and then a truncated
+slice. It reads every earlier PICOUT after the error callback and compares the
+guest bytes to the original YUV reference.

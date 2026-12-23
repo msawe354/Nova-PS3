@@ -50,7 +50,9 @@ NativeVdecSession::Status NativeVdecSession::end() {
     decoder_.reset();events_.push_back(Event::SequenceDone);phase_=Phase::Drained;return Status::Ok;
 }
 NativeVdecSession::Status NativeVdecSession::picture(Ppu& p,uint64_t fmt,uint64_t dst) {
-    if(phase_==Phase::Idle || phase_==Phase::Failed)return Status::Sequence;
+    // A later AU error stops input, not ownership of pictures already
+    // announced by PICOUT. Never manufacture the decoder's delayed frames.
+    if(phase_==Phase::Idle || (phase_==Phase::Failed && frames_.empty()))return Status::Sequence;
     if(frames_.empty())return Status::Empty;
     try {write_vdec_picture(p,fmt,dst,frames_.front());}
     catch(const std::out_of_range&){return Status::Argument;}
