@@ -1024,3 +1024,13 @@ For a writable virtual cache file backed by `--cache`, an explicit fsync commits
 NOVA flushes the staging file using [FlushFileBuffers](https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-flushfilebuffers) and uses [write-through replacement](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-movefileexw) on Windows. On POSIX, fsync is applied to the staging file and both directories affected by rename.
 A later guest execution error does not roll back a successful explicit checkpoint; later unsynced edits are discarded. RAM-only cache and session game data report ENOTSUP, and the current implementation accepts writable regular file descriptors only. A host I/O failure is reported and the dirty state is retained for retry.
 Open PPC64 and host regressions validate process restart, held descriptor offset, dirty retry and preservation after a simulated staging failure. They do not simulate sudden power loss.
+
+### Positioned ordinary file reads
+
+The public [PS3 filesystem export catalog](https://www.psdevwiki.com/ps3/VSH_Exports#sys_fs)
+lists the five guest arguments and the NID of `cellFsReadWithOffset`. NOVA follows the familiar
+[positioned-read convention](https://man7.org/linux/man-pages/man2/pread.2.html): return data
+from the requested offset without repositioning the guest descriptor. The open regression
+interleaves an index lookup, ordinary reads and a short final read, then checks a full-width
+offset and failures. The host-stream test reads a generated resource and verifies that ordinary
+reading resumes at its own cursor. This is ordinary VFS I/O, not an assertion about any particular title.

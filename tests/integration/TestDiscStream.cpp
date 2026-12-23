@@ -68,6 +68,17 @@ int main(int argc,char** argv) try {
         read(1,0);
         check(!call(818,fd,8191,0,result) && p.load(result+4)==8191,"seek from start failed");
         check(call(802,fd,2*65536-2,32,result)==0x8001000d,"invalid buffer accepted");
+        const auto at=nova::resolve_hle("sys_fs",0x0d5b4a14);
+        check(at!=nullptr,"missing positioned read import");
+        const auto positional=[&](uint32_t pos,unsigned bytes,unsigned expected) {
+            r[3]=fd;r[4]=pos;r[5]=buffer;r[6]=bytes;r[7]=result;at(p);
+            check(!r[3] && !p.load(result) && p.load(result+4)==expected,"wrong positioned count");
+            verify(pos,expected);
+        };
+        positional(127,47,47);
+        positional(file_size-3,19,3);
+        positional(file_size,8,0);
+        // The underlying host stream moved to EOF, but the sequential fd did not.
         read(8192,8192);verify(8191,8192);
         check(call(803,fd,buffer,32,result)==0x8001002a,"read-only file accepted a write");
         check(!call(818,fd,-4096,1,result) && p.load(result+4)==12287,"relative seek failed");

@@ -67,7 +67,9 @@ if(BUILD_TESTING)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/TestOpenFsync.cmake")
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
-        add_test(NAME open_elf_split_readdir COMMAND "${Python3_EXECUTABLE}"
+        add_test(NAME open_elf_positioned_read COMMAND "${Python3_EXECUTABLE}" -B
+            "${PROJECT_SOURCE_DIR}/tests/integration/TestPositionedReadGuest.py" "$<TARGET_FILE:nova-open>")
+        add_test(NAME open_elf_split_readdir COMMAND "${Python3_EXECUTABLE}" -B
             "${PROJECT_SOURCE_DIR}/tests/integration/TestMappedReaddirGuest.py" "$<TARGET_FILE:nova-open>")
     endif()
     add_test(NAME open_elf_cli COMMAND "${CMAKE_COMMAND}" "-Dexe=$<TARGET_FILE:nova-open>"

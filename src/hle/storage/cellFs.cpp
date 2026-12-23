@@ -56,11 +56,62 @@ HostCall cache_function(uint32_t id) {
     if(id==0x1e7bff94) return mount_cache;
     return nullptr;
 }
+// A positioned read shares the file data and the host stream, but not the guest
+// cursor. stream_pos is the actual buffered-stream position, not a second fd.
+static uint32_t read_file(Ppu& p,uint64_t fd,uint64_t dst_addr,uint64_t requested,
+                          uint64_t count_addr,std::optional<uint64_t> offset) {
+    constexpr uint32_t fault=0x8001000d,badfd=0x8001002a,io=0x8001002b;
+    auto& table=p.sysutil.files;
+    if(!table || fd<3 || fd-3>=table->slots.size()) return badfd;
+    auto& file=table->slots[fd-3];
+    if((!file.stream.is_open() && !file.buffer) || (file.buffer && (file.flags&3)==1)) return badfd;
+    const uint64_t size=file.buffer?file.buffer->size():file.size;
+    const uint64_t pos=offset.value_or(file.pos);
+    const uint64_t n=pos<size?std::min(requested,size-pos):0;
+
+    // Validate both outputs before touching the stream or guest data. The
+    // eight-byte count, like the payload, can straddle different RAM mappings.
+    std::optional<GuestSpan<MemoryManager::Write>> dst,count;
+    try {
+        if(count_addr) count.emplace(p,count_addr,8);
+        if(n) dst.emplace(p,dst_addr,n);
+    } catch(const std::out_of_range&) {return fault;}
+    if(n) {
+        if(!file.buffer && file.stream_pos!=pos) {
+            file.stream.clear();
+            if(!file.stream.seekg(static_cast<std::streamoff>(pos))) {file.stream_pos.reset();return io;}
+        }
+        auto cursor=pos;
+        if(!dst->write(p,[&](auto part){
+            if(file.buffer) std::memcpy(part.data(),file.buffer->data()+cursor,part.size());
+            else if(!file.stream.read(reinterpret_cast<char*>(part.data()),part.size())) return false;
+            cursor+=part.size();
+            return true;
+        })) {
+            if(!file.buffer) file.stream_pos.reset();
+            return io;
+        }
+        if(!file.buffer) file.stream_pos=cursor;
+        if(!offset) file.pos=cursor;
+    }
+    if(count) {
+        uint64_t word=n;
+        if constexpr(std::endian::native==std::endian::little) word=std::byteswap(word);
+        const auto* bytes=reinterpret_cast<const uint8_t*>(&word);
+        count->write(p,[&](auto part){
+            std::memcpy(part.data(),bytes,part.size());
+            bytes+=part.size();
+            return true;
+        });
+    }
+    return 0;
+}
 uint32_t disc_call(Ppu& p,uint32_t op) {
     constexpr uint32_t fault=0x8001000d,missing=0x80010006,invalid=0x80010002,
                        badfd=0x8001002a,io=0x8001002b;
     auto& s=p.sysutil;
     auto a=p.gpr[3],b=p.gpr[4],c=p.gpr[5],d=p.gpr[6];
+    if(op==802) return read_file(p,a,b,c,d,std::nullopt);
     // Resize a guest-owned VFS buffer. Existing descriptors keep independent
     // offsets; their subsequent read/stat/append observes the new shared size.
     auto resize_file=[&](DiscFileTable::Buffer& file,uint64_t size)->uint32_t {
@@ -356,39 +407,16 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         }
         result(c);return 0;
     }
-    if(op!=802) return invalid;
-    if(f.buffer && (f.flags&3)==1) return badfd;
-    auto n=std::min(c,f.size-std::min(f.size,f.pos));
-    if(n) {
-        if(!b) return fault;
-        std::optional<GuestSpan<MemoryManager::Write>> dst;
-        try {dst.emplace(p,b,n);}
-        catch(const std::out_of_range&) {return fault;}
-        if(!f.buffer && f.stream_pos!=f.pos) {
-            f.stream.clear();
-            if(!f.stream.seekg(f.pos)) {f.stream_pos.reset();return io;}
-        }
-        auto pos=f.pos;
-        if(!dst->write(p,[&](auto chunk) {
-            if(f.buffer) std::memcpy(chunk.data(),f.buffer->data()+pos,chunk.size());
-            else if(!f.stream.read(reinterpret_cast<char*>(chunk.data()),chunk.size())) return false;
-            pos+=chunk.size();
-            return true;
-        })) {
-            if(!f.buffer) f.stream_pos.reset();
-            return io;
-        }
-        f.pos+=n;
-        if(!f.buffer) f.stream_pos=f.pos;
-    }
-    result(n);
-    return 0;
+    return invalid;
 }
 template<uint32_t Op> static void run_fs(Ppu& p) {p.gpr[3]=disc_call(p,Op);}
 HostCall fs_function(uint32_t nid) {
     switch(nid) {
     case 0x718bf5f8: return run_fs<801>;
     case 0x4d5ff8e2: return run_fs<802>;
+    case 0x0d5b4a14: return [](Ppu& p){ // cellFsReadWithOffset(fd, offset, dst, count, nread)
+        p.gpr[3]=read_file(p,p.gpr[3],p.gpr[5],p.gpr[6],p.gpr[7],p.gpr[4]);
+    };
     case 0xecdcf2ab: return run_fs<803>;
     case 0x2cb51f0d: return run_fs<804>;
     case 0x3f61245c: return run_fs<805>;
