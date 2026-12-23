@@ -12,7 +12,8 @@ namespace {
 constexpr std::size_t input_limit=256u*1024u*1024u;
 constexpr unsigned instruction_limit=20'000'000;
 void help() {
-    std::cout<<"nova-open --elf <plain PPC64 ELF>\nNo disc, container, or external module loading.\n";
+    std::cout<<"nova-open --elf <plain PPC64 ELF>\nNo disc, container, or external module loading.\n"
+             <<"Optional: NOVA_OPEN_WATCH_WORD=<aligned hex RAM address> (interpreter; no word values).\n";
 }
 std::vector<uint8_t> read_plain(const fs::path& path) {
     if(!fs::is_regular_file(path)) throw std::runtime_error("expected one regular plain ELF file");

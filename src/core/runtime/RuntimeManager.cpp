@@ -1,3 +1,6 @@
+#ifdef NOVA_OPEN_WORD_WATCH
+#include "WordWatch.hpp"
+#endif
 #include "jit/JITManager.hpp"
 #ifdef NOVA_NATIVE_VDEC
 #include "hle/media/GuestVdec.hpp"
@@ -37,7 +40,14 @@ unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,Run
         }
     } jit_profile;
     const auto option=std::getenv("NOVA_JIT");
-    const bool native=JITManager::supported() && (!option || std::string_view(option)!="0");
+#ifdef NOVA_OPEN_WORD_WATCH
+    std::optional<OpenWordWatch> watch;
+    OpenWordWatch::setup(watch,cpu);
+    const bool allow_native=!watch;
+#else
+    constexpr bool allow_native=true;
+#endif
+    const bool native=allow_native && JITManager::supported() && (!option || std::string_view(option)!="0");
     const bool trace=std::getenv("NOVA_TRACE")!=nullptr;
     const auto start_budget=budget;
     const bool profile=std::getenv("NOVA_HLE_PROFILE")!=nullptr;
@@ -124,7 +134,17 @@ unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,Run
         if(trace && start_budget-budget<180) std::fprintf(stderr,"%x %08x %x %x %x %x %x %x\n",
             unsigned(cpu.pc),cpu.fetch(cpu.pc),unsigned(cpu.gpr[1]),unsigned(cpu.gpr[2]),
             unsigned(cpu.gpr[3]),unsigned(cpu.gpr[4]),unsigned(cpu.gpr[9]),unsigned(cpu.gpr[31]));
+#ifdef NOVA_OPEN_WORD_WATCH
+        const auto origin_pc=cpu.pc;
+        const auto origin_id=cpu.id;
+        // Device ticks and scheduling precede this boundary; this PC is
+        // observation context only, not a claimed writer for service changes.
+        if(watch)watch->observe("between-steps",origin_pc,origin_id);
+#endif
         if(modules && modules->invoke(cpu,hle_timer)) {
+#ifdef NOVA_OPEN_WORD_WATCH
+            if(watch)watch->observe("hle-changed",origin_pc,origin_id);
+#endif
             if(cpu.sysutil.process_exit) {
                 exiting=cpu.sysutil.process_exit;
                 cpu.sysutil.process_exit.reset();
@@ -152,6 +172,9 @@ unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,Run
         const auto instruction=cpu.fetch(cpu.pc);
         if(instruction==0x44000002) {
             auto status=kernel.dispatch(cpu);
+#ifdef NOVA_OPEN_WORD_WATCH
+            if(watch)watch->observe("syscall-changed",origin_pc,origin_id);
+#endif
             cpu.pc+=4;
             if(status) {
                 if(cpu.gpr[11]!=3 || cpu.exit_handlers.empty()) return *status;
@@ -160,7 +183,13 @@ unsigned execute(Ppu& cpu,unsigned budget,const HybridModuleManager* modules,Run
             }
             continue;
         }
+#ifdef NOVA_OPEN_WORD_WATCH
+        const auto word_access=watch?watch->classify(instruction):OpenWordWatch::Access::other;
+#endif
         cpu.step_fetched(instruction);
+#ifdef NOVA_OPEN_WORD_WATCH
+        if(watch)watch->observe("ppu-changed",origin_pc,origin_id,word_access);
+#endif
     }
     if(exiting && cpu.pc==return_to_exit && cpu.exit_handlers.empty()) return *exiting;
     throw std::runtime_error("PPU instruction limit");
