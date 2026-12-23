@@ -1,4 +1,5 @@
 #include "cpu/ppu/PPUTls.hpp"
+#include "cpu/ppu/GuestFunctionEntry.hpp"
 #include "cpu/ppu/PPU.hpp"
 #include "audio/AudioTiming.hpp"
 #include "scheduler/guest/SpursScheduler.hpp"
@@ -54,10 +55,11 @@ void GuestScheduler::create(Ppu& p) {
         r[3]=0x80010002;return;
     }
     p.translate(out,8,MemoryManager::Write);
+    const auto target=guest_function_entry(p,descriptor);
+    if(!target) {r[3]=0x80010002;return;}
     ThreadState child;
-    child.pc=p.load(descriptor);
-    p.fetch(child.pc);
-    child.gpr[2]=p.load(descriptor+4);
+    child.pc=target->entry;
+    child.gpr[2]=target->toc;
     child.gpr[3]=arg;
     child.lr=ThreadState::return_pc;
     child.joinable=flags&1;

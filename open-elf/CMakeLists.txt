@@ -45,6 +45,8 @@ if(BUILD_TESTING)
     if(NOVA_OPD_TEST_NODE)
         add_test(NAME open_elf_callback_dispatch COMMAND "${NOVA_OPD_TEST_NODE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/TestCallbackDispatch.cjs" "$<TARGET_FILE:nova-open>")
+        add_test(NAME open_elf_thread_dispatch COMMAND "${NOVA_OPD_TEST_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/TestThreadOpd.cjs" "$<TARGET_FILE:nova-open>")
     endif()
 endif()
 if(MINGW)

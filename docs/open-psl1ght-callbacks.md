@@ -38,3 +38,11 @@ registration from a later failure to run the callback. Packed and native
 descriptors are checked at low and sparse executable addresses, with separate
 malformed-record controls. This is an open ELF integration test, not a claim
 about any commercial game's initializer.
+
+The [PSL1GHT thread wrapper](https://github.com/ps3dev/PSL1GHT/blob/57d5fc47aede/ppu/sprx/liblv2/thread_wrapper.c#L5-L10)
+passes the same compact pointer to the thread-creation import. Thread creation
+now shares the validated descriptor resolver with sysutil. The caller gets a
+guest error for invalid entries before any child ID, stack, or TLS is allocated.
+The independent worker test actually creates and joins the thread: the child
+uses its entry TOC to initialize zero-filled guest output with its argument,
+then exits. Rejected descriptors leave both halves of the output ID unchanged.
