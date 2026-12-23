@@ -80,6 +80,11 @@ add_test(NAME system_cache COMMAND "${CMAKE_COMMAND}" "-DNOVA=$<TARGET_FILE:nova
     "-DFIXTURE=$<TARGET_FILE:system_cache_fixture>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestSystemCache.cmake")
 set_tests_properties(system_cache PROPERTIES TIMEOUT 60)
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME cache_index_restart COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/integration/TestCacheIndexGuest.py" --restart "$<TARGET_FILE:nova>")
+endif()
 add_test(NAME cli_help COMMAND nova --help)
 set_tests_properties(cli_help PROPERTIES PASS_REGULAR_EXPRESSION "--boot DIR")
 add_test(NAME cli_paths COMMAND "${CMAKE_COMMAND}" "-DNOVA=$<TARGET_FILE:nova>"

@@ -428,8 +428,11 @@ HostCall fs_function(uint32_t nid) {
     case 0x7de6dced: return run_fs<808>;
     case 0xef3efa34: return run_fs<809>;
     case 0xba901fe6: return run_fs<811>;
+    case 0xf12eecc8: return run_fs<812>; // cellFsRename
     case 0xa397d042: return run_fs<818>;
     case 0x967a162b: return run_fs<820>; // cellFsFsync
+    case 0xc9dc3ac5: return run_fs<831>; // cellFsTruncate
+    case 0x0e2939e5: return run_fs<832>; // cellFsFtruncate
     default: return nullptr;
     }
 }

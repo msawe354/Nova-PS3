@@ -1034,3 +1034,16 @@ from the requested offset without repositioning the guest descriptor. The open r
 interleaves an index lookup, ordinary reads and a short final read, then checks a full-width
 offset and failures. The host-stream test reads a generated resource and verifies that ordinary
 reading resumes at its own cursor. This is ordinary VFS I/O, not an assertion about any particular title.
+
+### Publishing a guest-owned cache index
+
+`cellFsRename`, `cellFsTruncate` and `cellFsFtruncate` use the existing VFS
+operations, shared with LV2 calls 812, 831 and 832. The
+[public sys_fs export table](https://www.psdevwiki.com/ps3/Ps3.xml) gives their
+NIDs; [PSL1GHT's filesystem declarations](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/file.h)
+give the corresponding arguments, including the 64-bit file sizes. An original
+plain PPC64 guest shrinks and extends a staging file, replaces a previously
+published index, then writes through the still-open file descriptor. A second
+guest checks both filenames and the exact bytes after a process restart with a
+private, host-selected cache archive. No title files or host-supplied guest paths
+are needed.
