@@ -7,9 +7,14 @@ For a native Release build:
 
 ```
 cmake -S . -B build/open -DNOVA_OPEN_ELF_ONLY=ON -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DNOVA_VULKAN_HEADERS=<include-directory>
-cmake --build build/open --config Release --parallel --target nova-open nova-open-demo
+cmake --build build/open --config Release --parallel
 ctest --test-dir build/open -C Release --output-on-failure
 ```
+
+Build the default target when running CTest: naming only `nova-open` and
+`nova-open-demo` leaves out independently built test helpers. On Windows,
+`build-native.ps1` and `build-launcher.cmd` select the legacy build, not this
+standalone runner.
 
 The binary is in `build/open/bin/Release` and the fixture in
 `build/open/fixtures/demo.elf`. Its generator, `MakeDemo.cpp`, writes an
