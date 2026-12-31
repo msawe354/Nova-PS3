@@ -1,23 +1,14 @@
 #include "hle/HLEModule.hpp"
+#include "cpu/ppu/GuestFunctionEntry.hpp"
 #include "hle/system/MsgDialog.hpp"
 #include "hle/system/SysutilCallback.hpp"
 #include <algorithm>
 #include <cstdlib>
 namespace nova {
 std::optional<SysutilCallbackEntry> sysutil_descriptor(const Ppu& p,uint64_t ptr) {
-    if(!ptr || (ptr&3) || ptr>UINT32_MAX-7) return {};
-    try {
-        auto data=p.memory.data()+p.translate(ptr,8,MemoryManager::Read);
-        auto word=[&](unsigned offset) {
-            uint32_t value;
-            std::memcpy(&value,data+offset,4);
-            if constexpr(std::endian::native==std::endian::little) value=std::byteswap(value);
-            return value;
-        };
-        auto entry=word(0);
-        if(!entry || (entry&3) || !p.pages.allows(entry,4,MemoryManager::Execute)) return {};
-        return SysutilCallbackEntry{entry,word(4)};
-    } catch(const std::out_of_range&) {return {};}
+    const auto target=guest_function_entry(p,ptr);
+    if(!target)return {};
+    return SysutilCallbackEntry{target->entry,target->toc};
 }
 namespace {
 void system_int(Ppu& p) {

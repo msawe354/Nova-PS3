@@ -3,12 +3,55 @@
 #include "ExtendedArithmetic.hpp"
 #include "ShuffleBytes.hpp"
 #include <atomic>
+#include <cmath>
+#include <algorithm>
 
 
 namespace nova {
 namespace {
 using Quad=Spu::Quad;
 using U32=Spu::U32;
+// SPU ISA 9, FI: the low ten bits encode slope, not mantissa.
+// Fit a line over each interval of the four high fraction bits.
+U32 estimate(U32 raw,bool root) {
+    unsigned e=(raw>>23)&255;
+    if(!e) return 0x7ffffc00;
+    unsigned sign=root?0:raw&0x80000000u;
+    double x=1.+double((raw>>19)&15)/16;
+    int power=int(e)-127;
+    auto value=[&](double m) {
+        double n=std::ldexp(m,power);
+        return root?1./std::sqrt(n):1./n;
+    };
+    double start=value(x),end=value(x+1./16),mid=value(x+1./32);
+    int exponent=std::ilogb(mid);
+    if(exponent < -126) return 0;
+    double scale=std::ldexp(8192.,-exponent);
+    long base=std::clamp(std::lround((start-((start+end)/2-mid)/2)*scale),8192L,16383L);
+    long slope=std::clamp(std::lround((start-end)*scale),0L,1023L);
+    return sign|(U32(exponent+127)<<23)|(U32(base-8192)<<10)|U32(slope);
+}
+U32 interpolate(U32 x,U32 coeff) {
+    int e=(coeff>>23)&255;
+    if(!e) return 0;
+    int64_t sig=int64_t(0x800000|(coeff&0x7ffc00))<<9;
+    sig-=int64_t(coeff&1023)*(x&0x7ffff);
+    if(sig<(1LL<<32)) {sig*=2;--e;}
+    return !e?0:(coeff&0x80000000u)|(U32(e)<<23)|(U32(sig>>9)&0x7fffff);
+}
+double pair_value(const Quad& q,unsigned i) {
+    return std::bit_cast<double>((uint64_t(q[i])<<32)|q[i+1]);
+}
+unsigned special(double x) {
+    bool neg=std::signbit(x);
+    switch(std::fpclassify(x)) {
+        case FP_NAN: return 64;
+        case FP_INFINITE: return neg?16:32;
+        case FP_ZERO: return neg?4:8;
+        case FP_SUBNORMAL: return neg?1:2;
+        default: return 0;
+    }
+}
 uint8_t byte(const Quad& q,unsigned index) {
     return uint8_t(q[index/4]>>(24-8*(index%4)));
 }
@@ -42,6 +85,50 @@ void Spu::step(Ppu* cpu) {
         auto next=(pc+4)&0x3fffc;
         waiting=false;
         if((op>>14)==0) { stopped=true; stop_code=op; }
+        else if(code==0x00c) dst=channel==0?branch_history_control:Quad{};
+        else if(code==0x10c) {
+            if(!channel) branch_history_control=dst;
+        } else if(code==0x253) {
+            auto sum=[](U32 n) {return (n>>24)+((n>>16)&255)+((n>>8)&255)+(n&255);};
+            for(unsigned i=0;i<4;i++) dst[i]=(sum(rhs[i])<<16)|sum(src[i]);
+        } else if(code==0x1b8 || code==0x1b9 || code==0x3d4) {
+            for(unsigned i=0;i<4;++i) {
+                if(code==0x3d4) dst[i]=interpolate(src[i],rhs[i]);
+                else {
+                    if(!(src[i]&0x7f800000)) fpscr[0]|=1u<<(11-i);
+                    dst[i]=estimate(src[i],code==0x1b9);
+                }
+            }
+        } else if((code>=0x2cc && code<=0x2ce) || (code>>2)==0xd7 ||
+                  code==0x3b8 || code==0x3b9 || code==0x3bf ||
+                  code==0x2c3 || code==0x2cb || code==0x3c3 || code==0x3cb) {
+            Quad result{};
+            for(unsigned i:{0u,2u}) {
+                double a=pair_value(src,i),b=pair_value(rhs,i),acc=pair_value(dst,i);
+                double v=0;
+                switch(code) {
+                case 0x2cc:v=a+b;break;
+                case 0x2cd:v=a-b;break;
+                case 0x2ce:v=a*b;break;
+                case 0x35c:v=std::fma(a,b,acc);break;
+                case 0x35d:v=std::fma(a,b,-acc);break;
+                case 0x35e:v=-std::fma(a,b,-acc);break;
+                case 0x35f:v=-std::fma(a,b,acc);break;
+                case 0x3b8:v=double(std::bit_cast<float>(src[i]));break;
+                case 0x3b9:result[i]=std::bit_cast<U32>(float(a));continue;
+                default:
+                    if(code&8) {a=std::abs(a);b=std::abs(b);}
+                    bool match=code==0x3bf?(special(pair_value(src,i))&i7)!=0:
+                               (code&256)?a==b:a>b;
+                    result[i]=result[i+1]=match?UINT32_MAX:0;
+                    continue;
+                }
+                auto bits=std::bit_cast<uint64_t>(v);
+                result[i]=U32(bits>>32);
+                result[i+1]=U32(bits);
+            }
+            dst=result;
+        }
         else if(code==0x258 || code==0x2d8 || code==0x3d8 ||
                 ri10==0x278 || ri10==0x2f8 || ri10==0x3f8) {
             auto a=src[0],b=(code&0x20)?imm:rhs[0];
@@ -85,12 +172,12 @@ void Spu::step(Ppu* cpu) {
         else if(ri16==0x180 || ri16==0x188 || ri16==0x198) {
             if(ri16!=0x180) dst={next,0,0,0};
             next=((ri16==0x198?pc:0)+i16*4)&0x3fffc;
-        } else if(code==0x1a8 || code==0x1a9 || code==0x1aa || (code>=0x128 && code<=0x12b)) {
+        } else if(code==0x1a8 || code==0x1a9 || code==0x1aa || code==0x1ab || (code>=0x128 && code<=0x12b)) {
             auto target=code==0x1aa?srr0:src[0]&0x3fffc;
             bool nonzero=code&2?uint16_t(dst[0])!=0:dst[0]!=0;
-            bool taken=code>=0x1a8 || nonzero==bool(code&1);
+            bool taken=code==0x1ab?(events&event_mask)!=0:code>=0x1a8 || nonzero==bool(code&1);
             if((i7&0x30)==0x30) throw std::runtime_error("invalid SPU interrupt control");
-            if(code==0x1a9) dst={next,0,0,0};
+            if(code==0x1a9 || code==0x1ab) dst={next,0,0,0};
             if(taken) {
                 if(i7&0x30) interrupts_enabled=(i7&0x10)!=0;
                 next=target;

@@ -83,19 +83,32 @@ std::optional<uint64_t> output(Ppu& p,uint64_t ptr,unsigned size) {
 unsigned capabilities(const PadSample& pad) {
     return 0x03|(pad.actuator?0x10:0);
 }
-void info(Ppu& p) {
+template<bool legacy> void info(Ppu& p) {
     auto ptr=p.gpr[3];
     if(!p.sysutil.ports) {p.gpr[3]=0x80121104;return;}
-    auto phys=output(p,ptr,124);
+    constexpr unsigned size=legacy?648:124;
+    auto phys=output(p,ptr,size);
     if(!phys) {p.gpr[3]=invalid;return;}
-    std::fill_n(p.memory.data()+*phys,124,0);
+    std::fill_n(p.memory.data()+*phys,size,0);
     unsigned connected=0;
     for(unsigned i=0;i<p.sysutil.ports;++i) {
         PadSample pad;
         const bool present=sample(p,i,pad);
         auto& state=p.sysutil.pad_connections[i];
-        p.store(ptr+12+4*i,unsigned(present)|(state.changed?2u:0u));
+        auto status=unsigned(present)|(state.changed?2u:0u);
         state.changed=false;
+        if constexpr(legacy) {
+            // PSL1GHT padInfo has separate big-endian arrays of 127 IDs.
+            auto bytes=p.memory.data()+*phys;
+            bytes[520+i]=uint8_t(status);
+            if(present) {
+                bytes[12+2*i]=0x05;bytes[13+2*i]=0x4c;
+                bytes[266+2*i]=0x02;bytes[267+2*i]=0x68;
+                ++connected;
+            }
+            continue;
+        }
+        p.store(ptr+12+4*i,status);
         if(present) {
             p.store(ptr+40+4*i,p.sysutil.pad_settings[i]&2);
             p.store(ptr+68+4*i,capabilities(pad));
@@ -198,7 +211,8 @@ HostCall pad_function(uint32_t id) {
         p.gpr[3]=p.sysutil.ports?0:0x80121104;
         p.sysutil.ports=0;
     };
-    if(id==0xa703a51d) return info;
+    if(id==0xa703a51d) return info<false>;
+    if(id==0x3aaad464) return info<true>;
     if(id==0xdbf4c59c) return capability;
     if(id==0x8b72cda1) return data;
     return nullptr;

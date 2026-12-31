@@ -32,6 +32,10 @@ struct Ppu : ThreadState {
     // loader reserves real RAM (inaccessible via its low address) for them.
     struct ImageRange { uint32_t end,physical,rights; };
     std::map<uint32_t,ImageRange> image_ranges;
+    // Exact compact-word address -> original native record, only for
+    // validated unfinalized PSL1GHT .opd entries from the plain ELF loader.
+    struct NativeOpd {uint32_t address,entry,toc;};
+    std::map<uint32_t,NativeOpd> plain_opd;
     Address backing(Address a,Address n,MemoryManager::Access access) const {
         if(a>=0x30000000 && access!=MemoryManager::Execute)
             return vm.physical(a,n,access==MemoryManager::Write);

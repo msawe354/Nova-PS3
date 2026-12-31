@@ -18,6 +18,7 @@ struct Spu {
     using Quad = std::array<U32,4>;
     std::array<Quad,128> reg{};
     Quad fpscr{};
+    Quad branch_history_control{};
     std::vector<std::uint8_t> ls = std::vector<std::uint8_t>(256*1024);
     U32 pc{};
     bool stopped{};
@@ -38,7 +39,7 @@ struct Spu {
         if(inbox.size()>=4) return false;
         const bool was_empty=inbox.empty();
         inbox.push_back(value);
-        // CBEA §9.12.4: latch Mb on an empty->nonempty transition,
+        // CBEA В§9.12.4: latch Mb on an empty->nonempty transition,
         // independently of the mask. The guest clears it via WrEventAck.
         constexpr U32 inbound_mailbox_event=0x10;
         if(was_empty) events|=inbound_mailbox_event;

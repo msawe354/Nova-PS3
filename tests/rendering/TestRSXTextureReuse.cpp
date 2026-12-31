@@ -104,6 +104,39 @@ struct Scene {
     }
 };
 
+void opaque_xrgb_target() {
+    Scene s(8,4,true);
+    constexpr unsigned background=0x193d64,source=0x80ff0000;
+    const unsigned n=s.w*s.h;
+    const auto spare=[](unsigned i){return ((17*i+37)&255)<<24;};
+    auto seed=[&](unsigned rgb) {for(unsigned i=0;i<n;i++) s.p.store(s.c.local+4*i,spare(i)|rgb);};
+    auto check_rect=[&](unsigned inside,unsigned outside) {
+        for(unsigned y=0;y<s.h;y++) for(unsigned x=0;x<s.w;x++) {
+            const auto i=y*s.w+x;
+            check(s.pixel(x,y)==(spare(i)|(x>=2 && x<6 && y>=1 && y<3?inside:outside)),
+                  "incorrect XRGB8 attachment RGB, unused byte or scissor");
+        }
+    };
+    s.cpu_fill(source);s.packet({0x40208,0x105,0x808c0,(4u<<16)|2,(2u<<16)|1});
+    seed(background);s.draw();check_rect(0xff0000,background);
+    // Writes to alpha alone do not change RGB or the unused backing byte.
+    s.packet({0x40324,0x01000000});seed(background);s.draw();check_rect(background,background);
+    s.packet({0x40324,0x01010101,0x41d90,0xcab1b2b3,0x41d94,0x80});check_rect(background,background);
+    s.packet({0x41d94,0xf0});check_rect(0xb1b2b3,background);
+    auto blend=[&](unsigned sf,unsigned df,unsigned dest,unsigned want) {
+        seed(dest);s.packet({0x40310,1,0x80314,0x10000|sf,df,0x40320,0x80068006});s.draw();check_rect(want,dest);
+    };
+    blend(0x304,0,background,0xff0000); // DST_ALPHA is one, regardless of actual X bytes
+    blend(0x305,1,background,background);
+    blend(0,0x304,background,background);
+    blend(0,0x305,background,0);
+    blend(0x308,1,background,background); // min(srcAlpha, 1-dstAlpha) = 0
+    blend(0x302,0x303,0,0x800000);       // source alpha remains 128/255
+    s.packet({0x40310,0,0xc0304,1,0x204,160});seed(background);
+    s.draw();check_rect(background,background); // alpha test uses source A, not attachment X
+    s.packet({0x4030c,100});s.draw();check_rect(0xff0000,background);
+}
+
 void writes_and_reuse() {
     Scene s(128,72,true);
     s.draw();s.verify_all();s.draw();
@@ -341,7 +374,15 @@ void swizzled_argb() {
                 check(s.pixel(x,y)==(modified && x==w-1 && y==h-1?cpu_color:color(y*w+x)),
                       "wrong swizzled 2D packed color or stale texel");
         };
-        verify(false);verify(false);store(31,cpu_color);verify(true);
+        verify(false);
+        // PSL1GHT writes depth:1 and the application's nominal row byte size.
+        // A Morton source still has no linear row stride.
+        s.packet({0x41840,(1u<<20)|s.row});
+        verify(false);store(31,cpu_color);verify(true);
+        s.packet({0x41840,0});verify(true);
+        s.packet({0x41840,(1u<<20)|(s.row+4)});
+        try {s.draw();throw std::runtime_error("accepted unverified padded swizzled texture pitch");}
+        catch(const std::runtime_error& e) {if(std::string_view(e.what())!="unsupported GCM swizzled layout") throw;}
         check(s.c.texture_work.decoded==2 && s.c.texture_work.uploaded_bytes==132 &&
               s.c.texture_work.partial_uploads==1,"wrong swizzled upload region");
     }
@@ -738,6 +779,7 @@ int main(int argc,char** argv) try {
         for(bool dense:{false,true})
             for(unsigned i=0;i<5;i++) {bench(i&1,dense);bench(!(i&1),dense);}
     } else {
+        opaque_xrgb_target();
         writes_and_reuse();
         staging_and_predecessor();
         replace_mapping();

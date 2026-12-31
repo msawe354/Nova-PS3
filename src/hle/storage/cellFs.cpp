@@ -17,12 +17,12 @@ static std::time_t disc_time(const std::filesystem::path& file) {
 
 // Packed guest sysFSStat uses 64-bit values starting at byte 12.
 static void write_stat(Ppu& p,uint64_t out,bool dir,bool cache,uint64_t size,std::time_t modified,
-                       uint32_t permissions=0777) {
+                       uint32_t permissions=UINT32_MAX) {
     auto put64=[&](unsigned offset,uint64_t value) {
         p.store(out+offset,value>>32);
         p.store(out+offset+4,value);
     };
-    p.store(out,(dir?0040000:0100000) | (dir?(cache?permissions:0555):(cache?0666:0444)));
+    p.store(out,(dir?0040000:0100000) | (cache?(permissions==UINT32_MAX?(dir?0777:0666):permissions):(dir?0555:0444)));
     p.store(out+4,0);
     p.store(out+8,0);
     // Disc images only provide one timestamp in the mounted representation.
@@ -100,13 +100,30 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
         return s.files?s.files->rename_virtual(from,to):missing;
     }
     if((op==808 || op==809) && !writable(b,52)) return fault;
-    if(op==801 || op==805 || op==808 || op==811 || op==813 || op==814 || op==831 || op==840) {
+    if(op==801 || op==805 || op==808 || op==811 || op==813 || op==814 || op==831 || op==834 || op==840) {
         if(op==801 && !writable(c,4)) return fault;
         std::string path;
         if(auto rc=guest_path(a,path)) return rc;
         if(op!=801 && op!=831 && path.ends_with('/')) path.pop_back();
         if((path==cache_root || path.starts_with(DiscFileTable::cache_prefix)) &&
            (!s.files || !s.files->cache_mounted)) return missing;
+        if(op==834) {
+            if(path.starts_with("/dev_bdvd/")) return 0x80010026;
+            if(!s.files || !s.files->writable_path(path)) return missing;
+            auto& table=*s.files;
+            if(auto f=table.files.find(path);f!=table.files.end()) f->second->mode=b&0777;
+            else if(auto dir=table.directories.find(path);dir!=table.directories.end()) dir->second.mode=b&0777;
+            else return missing;
+            return 0;
+        }
+        // Direct PSL1GHT syscalls use octal SYS_O_* bits. Translate the
+        // standalone RAM volume to the file table's existing flag layout.
+        if(op==801 && s.files && s.files->directories.contains("/dev_hdd0") &&
+           path.starts_with("/dev_hdd0/") && !path.starts_with("/dev_hdd0/game/")) {
+            if(b&~uint64_t(003303)) return invalid;
+            b=(b&3)|((b&0100)?0x200:0)|((b&0200)?0x800:0)|
+              ((b&01000)?0x400:0)|((b&02000)?0x100:0);
+        }
         if(op==831) {
             if(path=="/dev_bdvd" || path.starts_with("/dev_bdvd/")) return 0x80010026;
             if(!s.files) return missing;
@@ -212,7 +229,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
             }
             if(s.files && s.files->files.contains(path)) {
                 const auto& file=*s.files->files.at(path);
-                write_stat(p,b,false,true,file.size(),file.modified);
+                write_stat(p,b,false,true,file.size(),file.modified,file.mode);
                 return 0;
             }
             if(!s.disc) return missing;
@@ -305,7 +322,7 @@ uint32_t disc_call(Ppu& p,uint32_t op) {
     }
     if(f.buffer) f.size=f.buffer->size();
     if(op==809) {
-        write_stat(p,b,false,bool(f.buffer),f.size,f.buffer?f.buffer->modified:f.modified);
+        write_stat(p,b,false,bool(f.buffer),f.size,f.buffer?f.buffer->modified:f.modified,f.buffer?f.buffer->mode:0444);
         return 0;
     }
     if((d || op==818) && !writable(d,8)) return fault;

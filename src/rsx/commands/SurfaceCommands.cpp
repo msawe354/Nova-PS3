@@ -1,3 +1,4 @@
+#include "diagnostics/Missing.hpp"
 #include "rsx/RSXContext.hpp"
 #include "rsx/commands/MappedColorTarget.hpp"
 #include "rsx/shaders/ShaderProgram.hpp"
@@ -29,9 +30,10 @@ void clear(Ppu& p,Context& ctx,uint32_t bits) {
     auto channels=reg(0x324);
     mask&=((channels&1)?0xffu:0)|((channels&0x100)?0xff00u:0)|
           ((channels&0x10000)?0xff0000u:0)|((channels&0x1000000)?0xff000000u:0);
+    const auto format=reg(0x208);
+    if((format&0xff1f)==0x105) mask&=0x00ffffffu; // XRGB8 has no writable alpha
     if(!mask) enable=0;
     if(!(enable&15) && !(bits&3)) return;
-    auto format=reg(0x208);
     if((enable&15) && ((format&0xff00)!=0x100 || ((format&31)!=5 && (format&31)!=8)))
         throw std::runtime_error("unsupported GCM color format");
     unsigned x=reg(0x200)&65535,y=reg(0x204)&65535,w=reg(0x200)>>16,h=reg(0x204)>>16;
@@ -175,6 +177,11 @@ void surface_method(Ppu& p,Context& ctx,uint32_t method,uint32_t value) {
     }
     std::ostringstream message;
     message<<"unsupported GCM method 0x"<<std::hex<<method;
+    if(explore_missing() && method>=0x100 && !(method&3) && method/4<ctx.registers.size()) {
+        ctx.registers[method/4]=value;
+        missing_calls().record(message.str(),"value=%08x",unsigned(value));
+        return;
+    }
     throw std::runtime_error(message.str());
 }
 }

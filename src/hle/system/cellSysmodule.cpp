@@ -1,3 +1,4 @@
+#include "diagnostics/Missing.hpp"
 #include "hle/HLEModule.hpp"
 #include "filesystem/VFSFileTable.hpp"
 #include "hle/media/HostVideoModule.hpp"
@@ -43,10 +44,17 @@ bool* flag(SysutilContext& s,uint64_t id) {
     default: return nullptr;
     }
 }
+bool missing_module(Ppu& p,bool* loaded) {
+    if(loaded || !explore_missing()) return false;
+    missing_calls().guest("sysmodule "+std::to_string(p.gpr[3]),p.gpr);
+    p.gpr[3]=0;
+    return true;
+}
 void unload(Ppu& p) {
     auto& s=p.sysutil;
     auto id=p.gpr[3];
     auto loaded=flag(s,id);
+    if(missing_module(p,loaded)) return;
     if(!loaded || !*loaded) {p.gpr[3]=loaded?unloaded:unknown; return;}
     if(id==0 && s.net.pool) {p.gpr[3]=0x80012004;return;}
     if(id==0xf035 && s.trophy.db && s.trophy.db->current) {p.gpr[3]=0x80012004;return;}
@@ -115,6 +123,7 @@ HostCall system_function(std::string_view name,uint32_t nid) {
             return;
         }
         auto loaded=flag(p.sysutil,p.gpr[3]);
+        if(missing_module(p,loaded)) return;
         if(!loaded) throw std::runtime_error("unimplemented system module "+std::to_string(p.gpr[3]));
         p.gpr[3]=*loaded?duplicate:0;
         *loaded=true;
@@ -123,6 +132,7 @@ HostCall system_function(std::string_view name,uint32_t nid) {
         auto id=p.gpr[3];
         if(id==0x24 || id==0x25) {p.gpr[3]=p.sysutil.video[id-0x24]?0:unloaded;return;}
         auto loaded=flag(p.sysutil,p.gpr[3]);
+        if(missing_module(p,loaded)) return;
         p.gpr[3]=!loaded?unknown:*loaded?0:unloaded;
     };
     if(nid==0x112a5ee9) return [](Ppu& p) {

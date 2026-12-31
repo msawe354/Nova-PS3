@@ -13,6 +13,7 @@ std::string_view space(const DiscFileTable& v,std::string_view p) {
     if(!v.writable_path(p)) return {};
     if(p.starts_with(DiscFileTable::cache_prefix)) return DiscFileTable::cache_root;
     constexpr std::string_view game="/dev_hdd0/game/";
+    if(!p.starts_with(game)) return "/dev_hdd0";
     return p.substr(0,p.find('/',game.size()));
 }
 std::string parent_of(const std::string& p) {return p.substr(0,p.rfind('/'));}

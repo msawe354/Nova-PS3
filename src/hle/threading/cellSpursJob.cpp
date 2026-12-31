@@ -142,10 +142,48 @@ uint32_t operate(Ppu& p,uint32_t nid) {
     default: return invalid;
     }
 }
+// The scheduler serializes guest PPU imports and SPU dispatches. Preserve the
+// pre-update count for the caller even if dispatch immediately consumes it.
+template<uint32_t Op> void ready_count(Ppu& p) {
+    auto& r=p.gpr;
+    auto group=r[3],wid=r[4],out=r[5];
+    if(!group || !out) {r[3]=0x80410811;return;}
+    if(group&127) {r[3]=0x80410810;return;}
+    if(wid>=16 || (Op!=0x75211196 && uint32_t(r[6])>255) ||
+       (Op==0xf1d3552d && uint32_t(r[7])>255)) {r[3]=invalid;return;}
+    auto& scheduler=p.sysutil.scheduler;
+    if(!scheduler || group>UINT32_MAX || !scheduler->groups.contains(group)) {r[3]=missing;return;}
+    auto& g=scheduler->groups.at(group);
+    auto it=g.workloads.find(uint32_t(wid));
+    if(it==g.workloads.end()) {r[3]=missing;return;}
+    auto& job=it->second;
+    if(job.shutdown) {r[3]=0x8041080f;return;}
+    // Do not change the count or dispatch a worker if the old-value output
+    // cannot be stored. This also rules out raw-SPU MMIO destinations.
+    if(out>=0xe0000000ull) {r[3]=0x8041080d;return;}
+    try { p.backing(out,4,MemoryManager::Write); }
+    catch(const std::out_of_range&) {r[3]=0x8041080d;return;}
+    const uint32_t old=job.ready;
+    uint32_t next=old;
+    if constexpr(Op==0x49a3426d) next=uint32_t(r[6]);
+    if constexpr(Op==0xf1d3552d) {if(old==uint32_t(r[6])) next=uint32_t(r[7]);}
+    if constexpr(Op==0x75211196) {
+        // Public reference evaluates a signed 32-bit result before clamping
+        // to the byte domain. Unsigned arithmetic avoids signed overflow.
+        const int32_t sum=std::bit_cast<int32_t>(old+uint32_t(r[6]));
+        next=uint32_t(std::clamp(sum,0,255));
+    }
+    p.store(out,old);
+    if(next!=old) {job.ready=next;if(next) scheduler->dispatch(g);}
+    r[3]=0;
+}
 template<uint32_t Id> void call(Ppu& p){p.gpr[3]=operate(p,Id);}
 }
 HostCall workload_function(uint32_t nid) {
     switch(nid) {
+    case 0x49a3426d: return ready_count<0x49a3426d>;
+    case 0x75211196: return ready_count<0x75211196>;
+    case 0xf1d3552d: return ready_count<0xf1d3552d>;
     case 0x80a29e27: return call<0x80a29e27>;
     case 0x5fd43fe4: return call<0x5fd43fe4>;
     case 0xc765b995: return call<0xc765b995>;

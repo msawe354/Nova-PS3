@@ -35,6 +35,7 @@ struct Context {
     }
     uint32_t flip_mode=2,front=UINT32_MAX,flip_handler{},vblank_handler{},queue_handler{};
     uint32_t pending=UINT32_MAX;
+    bool flip_waiting=true; // reset by the PPU, completed by scanout (not submission)
     uint32_t user_handler{};
     std::optional<uint32_t> user_event;
     std::vector<uint8_t> scanout;
@@ -62,6 +63,12 @@ struct Context {
         uint32_t dma{},format{},pitch{},offset{},point{},output{},input{},cursor{};
         uint32_t source_format=4,operation=3;
     } transfer;
+    // Subchannel 6 source and operation. The destination surface is shared
+    // with the subchannel 5 inline image engine through subchannel 3.
+    struct ScaledImage {
+        uint32_t dma{},surface{},conversion{},format{},operation{},clip_point{},clip_size{};
+        uint32_t out_point{},out_size{},step_x{},step_y{},input_size{},input_format{},offset{};
+    } scaled;
     std::optional<uint32_t> fifo_return;
     bool flip_event{},queue_event{};
     uint64_t next_vblank{};
@@ -75,6 +82,7 @@ struct DepthSurface {
 DepthSurface depth_surface(const Context&,unsigned right,unsigned bottom);
 constexpr uint32_t callback_return=0xfffffff0;
 uint32_t enqueue_flip(Ppu&);
+void enqueue_wait_flip(Ppu&);
 void image_transfer(Ppu&,Context&,uint32_t method,uint32_t value);
 void decode_inline(Context&);
 void append_vertex_batch(Ppu&,Context&,uint32_t method,uint32_t argument);

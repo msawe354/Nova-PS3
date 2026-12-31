@@ -19,6 +19,7 @@ public:
     unsigned instructions_before_import(uint64_t pc,unsigned limit) const;
     // Resolve every static function import without invoking guest or host code.
     bool check_imports(const Ppu& cpu,std::ostream& log) const;
+    bool has_host_import(const Ppu&,std::string_view module,uint32_t nid) const;
     bool empty() const { return imports.empty(); }
 };
 }

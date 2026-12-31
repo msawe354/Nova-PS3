@@ -4,6 +4,15 @@ int main() {
     {
         nova::Ppu cpu(65536);
         nova::Lv2 kernel;
+        auto& worker=cpu.threads.other[7];
+        worker.joinable=true;
+        cpu.gpr[11]=45;cpu.gpr[3]=7;
+        if(kernel.dispatch(cpu) || cpu.gpr[3] || worker.joinable) return 57;
+        worker.ended=worker.joinable=true;
+        cpu.gpr[3]=7;
+        if(kernel.dispatch(cpu) || cpu.gpr[3] || !cpu.threads.other.empty()) return 58;
+        cpu.joinable=true;cpu.gpr[11]=46;cpu.gpr[3]=32;
+        if(kernel.dispatch(cpu) || cpu.gpr[3] || cpu.load(32)!=1) return 59;
         auto before=nova::thread_clock();
         cpu.gpr[11]=141;cpu.gpr[3]=100;
         if(kernel.dispatch(cpu) || !cpu.threads.reschedule || cpu.deadline<before+100) return 51;
