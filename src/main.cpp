@@ -1,3 +1,4 @@
+#include "diagnostics/Missing.hpp"
 #include "application/Application.hpp"
 #include "application/cli/CommandLineOptions.hpp"
 #include <iostream>
@@ -36,6 +37,7 @@ try {
         return nova::launch_library(home);
     std::filesystem::current_path(home);
 #endif
+    if(nova::explore_missing()) nova::missing_calls();
     return nova::run(*options, std::cout);
 } catch (const std::exception& error) {
     std::cerr << "NOVA PS3: " << error.what() << '\n';

@@ -14,8 +14,8 @@ int main()try{
     auto net=[&](U n,uint64_t a=0){return call("sys_net",n,a);};
     auto sys=[&](U n){return call("cellSysmodule",n);};
     constexpr U init=0x139a9e9b,fini=0xb68d5625,e=0x6005cde1,h=0xc9157d30;
-    for(U unsupported:{0x9c056962u,0x64f66d35u,0x71f4c717u})
-        ck(!nova::resolve_hle("sys_net",unsupported),"unexpected socket/DNS support");
+    for(U unsupported:{0x9c056962u,0x64f66d35u})
+        ck(!nova::resolve_hle("sys_net",unsupported),"unexpected socket support");
     p.store(param,va);p.store(param+4,2*unit);p.store(param+8,0);
     ck(net(init,param) && !net(e) && !net(h),"inactive network accepted resources");
     ck(!sys(0x32267a31),"NET module load failed");
@@ -34,6 +34,10 @@ int main()try{
        "thread error locations alias or retain stale data");
     p.store(e2,50);p.store(h2,2);p.threads.schedule(p);
     ck(p.id==1 && net(e)==e1 && net(h)==h1 && p.load(e1)==14 && p.load(h1)==8,"first thread's errors lost");
+    for(U lookup:{0x71f4c717u,0xf7ac8941u}) {
+        p.store(net(h),0);
+        ck(!net(lookup,param) && p.load(net(h))==2,"offline lookup must return null and TRY_AGAIN");
+    }
     p.vm.objects.at(1).read_only=true;
     ck(!net(e) && !net(h),"returned inaccessible error words");p.vm.objects.at(1).read_only=false;
     ck(p.load(va+16)==0x5a5a5a5a && p.load(va+2*unit-4)==0xf00df00d && !net(fini),

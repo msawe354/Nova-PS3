@@ -36,6 +36,7 @@ int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostr
     }
     if(!data_root.empty()) log<<"Using external executable with /dev_bdvd mounted.\n";
     auto bytes=read_file(executable,64<<20);
+    const bool standalone=!mount && !bytes.empty() && bytes.front()==0x7f;
     if(bytes.front()=='S') {
         Self self(bytes);
         log<<"SELF: ph="<<self.count<<" load="<<self.loads.size()
@@ -66,9 +67,15 @@ int boot(const std::filesystem::path& path,bool disc,BootAction action,std::ostr
         cpu.sysutil.files=std::make_shared<DiscFileTable>();
         cache->load(*cpu.sysutil.files);
     }
+    if(standalone) {
+        // Private RAM volume, discarded on exit. Never resolve a guest HDD path
+        // against the host or include these files in the system cache.
+        if(!cpu.sysutil.files) cpu.sysutil.files=std::make_shared<DiscFileTable>();
+        cpu.sysutil.files->directories.emplace("/dev_hdd0",DiscFileTable::Directory{0777,std::time(nullptr)});
+    }
     log<<"PPU entry 0x"<<std::hex<<cpu.pc<<" TOC 0x"<<cpu.gpr[2]<<std::dec<<std::endl;
     unsigned result;
-    try { result=execute(cpu,cpu.sysutil.disc?disc_budget():1000000u,&modules); }
+    try { result=execute(cpu,cpu.sysutil.disc ? disc_budget() : elf_budget(),&modules); }
     catch(...) {
         log<<"Stopped at PC=0x"<<std::hex<<cpu.pc;
         if(!(cpu.pc&3) && cpu.can_fetch(cpu.pc))

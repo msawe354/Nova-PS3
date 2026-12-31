@@ -1,4 +1,6 @@
 #pragma once
+#include "kernel/synchronization/PrivateSemaphores.hpp"
+#include "kernel/synchronization/PrivateMutexes.hpp"
 #include <array>
 #include <cstdint>
 #include <map>
@@ -17,7 +19,7 @@ struct ThreadState {
     std::array<std::array<uint8_t,16>,32> vr{};
     Address pc{}, lr{}, ctr{};
     struct { Address source{},initialized{},size{},thread_pointer{},alignment{1}; } tls;
-    Word cr{};
+    Word cr{},fpscr{},vrsave{},vscr{};
 
     bool summary_overflow{},overflow{},carry{};
     uint8_t xer_count{};
@@ -37,6 +39,8 @@ struct ThreadState {
     static constexpr Address return_pc=0xfffffff8;
 };
 struct GuestScheduler {
+    PrivateSemaphores semaphores;
+    PrivateMutexes kernel_mutexes;
     std::map<uint32_t,ThreadState> other;
     uint32_t serial=1,slice{};
     bool reschedule{};

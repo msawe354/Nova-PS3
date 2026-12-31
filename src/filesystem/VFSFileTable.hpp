@@ -29,6 +29,7 @@ struct DiscFileTable {
     }
     struct Buffer : std::vector<uint8_t> {
         bool cache{};
+        uint32_t mode=0666;
         std::time_t modified=std::time(nullptr);
     };
     struct File {
@@ -70,7 +71,13 @@ struct DiscFileTable {
     bool writable_path(std::string_view path) const {
         if(path.starts_with(cache_prefix)) return cache_mounted && cache_path(path);
         constexpr std::string_view prefix="/dev_hdd0/game/";
-        if(!path.starts_with(prefix)) return false;
+        if(!path.starts_with(prefix)) {
+            constexpr std::string_view root="/dev_hdd0/";
+            if(!path.starts_with(root) || path.size()>1024 || !directories.contains("/dev_hdd0")) return false;
+            auto relative=path.substr(root.size());
+            auto top=relative.substr(0,relative.find('/'));
+            return top!="game" && top!="home" && valid_components(relative);
+        }
         auto slash=path.find('/',prefix.size());
         return slash!=path.npos && game_data.contains(std::string(path.substr(0,slash)));
     }

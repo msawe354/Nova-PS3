@@ -36,8 +36,23 @@ void Ppu::step_fetched(Word op) {
             else fpr[t]=std::bit_cast<float>(load(addr));
             if(update) gpr[a]=addr;
         };
+        auto trap=[&](Address x,Address y,bool wide) {
+            if(!wide) { x=Word(x); y=Word(y); }
+            const auto sign=Address(1)<<(wide?63:31);
+            if(((t&16) && (x^sign)<(y^sign)) || ((t&8) && (x^sign)>(y^sign)) ||
+               ((t&4) && x==y) || ((t&2) && x<y) || ((t&1) && x>y))
+                throw std::runtime_error("guest PPU trap");
+        };
         switch (op >> 26) {
-        case 4: vmx::execute(vr,op,cr); break;
+        case 2: case 3: trap(gpr[a],imm,(op>>26)==2); break;
+        case 46: case 47: {
+            auto addr=base+imm;
+            for(unsigned r=t;r<32;++r,addr+=4) {
+                if(op>>26==46) gpr[r]=load(addr); else store(addr,Word(gpr[r]));
+            }
+            break;
+        }
+        case 4: vmx::execute(vr,op,cr,vscr); break;
         case 59: case 63: floating_point(*this,op); break;
         case 8: gpr[t]=sum(~gpr[a],imm,true); break;
         case 12: case 13:
@@ -127,14 +142,14 @@ void Ppu::step_fetched(Word op) {
                 floating_transfer((xo-535)/32,base+gpr[b]);
                 break;
             }
-            if(xo==53 || xo==181 || xo==55 || xo==183 || xo==119 || xo==247 ||
+            if(xo==532 || xo==660 || xo==53 || xo==181 || xo==55 || xo==183 || xo==119 || xo==247 ||
                xo==279 || xo==311 || xo==343 || xo==375 || xo==407 || xo==439 ||
                xo==341 || xo==373 || xo==534 || xo==662 || xo==790 || xo==918) {
                 bool update=xo&32,write=xo&128,reverse=xo>=512;
                 bool sign=xo==343 || xo==375 || xo==341 || xo==373;
                 if((op&1) || (update && (!a || (!write && a==t))))
                     throw std::runtime_error("invalid indexed load/store");
-                unsigned width=xo==53 || xo==181?8:xo==119 || xo==247?1:
+                unsigned width=xo==532 || xo==660 || xo==53 || xo==181?8:xo==119 || xo==247?1:
                     (xo>=279 && xo<=439 && xo!=341 && xo!=373) || xo>=790?2:4;
                 auto ea=base+gpr[b];
                 auto offset=translate(ea,width,write?MemoryManager::Write:MemoryManager::Read);
@@ -188,18 +203,32 @@ void Ppu::step_fetched(Word op) {
                 if(op&1) record(gpr[t]);
                 break;
             }
-            if(xo==457 || xo==459 || xo==489 || xo==491) {
-                bool word=xo&2;
+            const auto kind=xo&511;
+            if(kind==457 || kind==459 || kind==489 || kind==491) {
+                const bool word=kind&2;
                 auto x=word?Address(Word(gpr[a])):gpr[a];
                 auto y=word?Address(Word(gpr[b])):gpr[b];
-                if(!y) throw std::runtime_error("PPU division by zero");
-                if(xo&32) {
+                bool invalid=!y;
+                if(kind&32) {
                     auto lhs=word?int64_t(int32_t(x)):int64_t(x);
                     auto rhs=word?int64_t(int32_t(y)):int64_t(y);
-                    if(lhs==(word?INT32_MIN:INT64_MIN) && rhs==-1)
-                        throw std::runtime_error("PPU signed division overflow");
-                    gpr[t]=lhs/rhs;
-                } else gpr[t]=x/y;
+                    invalid|=lhs==(word?INT32_MIN:INT64_MIN) && rhs==-1;
+                    gpr[t]=invalid?0:lhs/rhs;
+                } else gpr[t]=invalid?0:x/y;
+                if(xo&512) {overflow=invalid; summary_overflow|=overflow;}
+                if(op&1) record(gpr[t]);
+                break;
+            }
+            if(xo==745 || xo==747) {
+                const bool word=xo==747;
+                auto x=word?int64_t(int32_t(gpr[a])):int64_t(gpr[a]);
+                auto y=word?int64_t(int32_t(gpr[b])):int64_t(gpr[b]);
+                auto magnitude=[](int64_t v){return v<0?0-Address(v):Address(v);};
+                auto limit=(Address(1)<<(word?31:63))-((x<0)==(y<0));
+                overflow=y && magnitude(x)>limit/magnitude(y);
+                summary_overflow|=overflow;
+                Address product=Address(x)*Address(y);
+                gpr[t]=word?Address(int32_t(product)):product;
                 if(op&1) record(gpr[t]);
                 break;
             }
@@ -283,12 +312,36 @@ void Ppu::step_fetched(Word op) {
                 break;
             }
             case 983: store(base+gpr[b],Word(std::bit_cast<uint64_t>(fpr[t]))); break;
-            case 4: { // tw
-                Word lhs=gpr[a],rhs=gpr[b];
-                if(((t&16) && int32_t(lhs)<int32_t(rhs)) ||
-                   ((t&8) && int32_t(lhs)>int32_t(rhs)) ||
-                   ((t&4) && lhs==rhs) || ((t&2) && lhs<rhs) || ((t&1) && lhs>rhs))
-                    throw std::runtime_error("guest PPU trap (tw)");
+            case 4: case 68: trap(gpr[a],gpr[b],xo==68); break;
+            case 342: case 374: case 822: break; // dst, dstst, dss
+            case 519: case 551: case 775: case 807:
+            case 647: case 679: case 903: case 935: {
+                const auto ea=base+gpr[b];
+                const bool right=xo&32,write=xo&128;
+                unsigned n=right?(ea&15):16-(ea&15);
+                auto& v=vr[t];
+                if(n) {
+                    auto offset=translate(right?ea-n:ea,n,write?MemoryManager::Write:MemoryManager::Read);
+                    auto lane=v.data()+(right?16-n:0);
+                    if(write) std::memcpy(memory.data()+offset,lane,n);
+                    else {v.fill(0);std::memcpy(lane,memory.data()+offset,n);}
+                } else if(!write) v.fill(0);
+                break;
+            }
+            case 533: case 597: case 661: case 725: {
+                const bool indexed=!(xo&64),write=xo&128;
+                const auto ea=base+(indexed?gpr[b]:0);
+                unsigned count=indexed?xer_count:(b?b:32);
+                for(unsigned i=0;i<count;++i) {
+                    auto& r=gpr[(t+i/4)%32];
+                    auto pos=translate(ea+i,1,write?MemoryManager::Write:MemoryManager::Read);
+                    auto shift=24-8*(i%4);
+                    if(write) memory[pos]=uint8_t(r>>shift);
+                    else {
+                        if(!(i%4)) r=0;
+                        r|=Address(memory[pos])<<shift;
+                    }
+                }
                 break;
             }
             case 246: case 278: { // optional store/load cache hints
@@ -365,6 +418,10 @@ void Ppu::step_fetched(Word op) {
             case 28: gpr[a]=gpr[t]&gpr[b]; break;
             case 339: case 467: {
                 auto spr=a+32*b;
+                if(spr==256) {
+                    if(xo==339) gpr[t]=vrsave; else vrsave=Word(gpr[t]);
+                    break;
+                }
                 if(spr==1) {
                     if(xo==339) gpr[t]=read_xer(); else write_xer(gpr[t]);
                     break;

@@ -19,8 +19,9 @@ uint32_t tiled_pitch(uint64_t requested) {
     return 0;
 }
 bool access(Ppu& p,uint64_t ptr,uint64_t size,MemoryManager::Access mode) {
-    if(ptr<0x30000000) return p.pages.allows(ptr,size,mode);
-    try {p.vm.physical(ptr,size,mode==MemoryManager::Write);return true;}
+    // The guest can pass low RAM, high static ELF data or a mapper object.
+    // Validate without breaking PPU reservation tickets on failed preflight.
+    try {p.backing(ptr,size,mode);return true;}
     catch(const std::out_of_range&) {return false;}
 }
 // An IO range can span separately allocated guest objects. The IO map stores
@@ -219,6 +220,16 @@ HostCall gcm_function(uint32_t nid) {
     case 0xa75640e8:return device<0xa75640e8>;
     case 0x4ae8d215:return device<0x4ae8d215>;
     case 0xacee8542:return device<0xacee8542>;
+    case 0xb2e761d4:return [](Ppu& p){
+        if(!p.sysutil.gcm.context) throw std::runtime_error("GCM device not initialized");
+        p.sysutil.gcm.context->flip_waiting=true;
+    };
+    case 0x72a577ce:return [](Ppu& p){
+        if(!p.sysutil.gcm.context) throw std::runtime_error("GCM device not initialized");
+        p.gpr[3]=p.sysutil.gcm.context->flip_waiting;
+    };
+    case 0x983fb9aa:return rsx::enqueue_wait_flip;
+    case 0xdc09357e:
     case 0x21397818:return [](Ppu& p){p.gpr[3]=rsx::enqueue_flip(p);};
     case 0xa41ef7e8:return device<0xa41ef7e8>;
     case 0xa91b0402:return device<0xa91b0402>;

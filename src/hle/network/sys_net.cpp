@@ -54,6 +54,13 @@ template<unsigned offset> void error_location(Ppu& p){
 }
 HostCall offline_net_function(uint32_t nid){
     switch(nid){
+    case 0x71f4c717: // netGetHostByName
+    case 0xf7ac8941: // netGetHostByAddr
+        return [](Ppu& p) {
+            error_location<4>(p);
+            if(p.gpr[3]) p.store(p.gpr[3],2); // TRY_AGAIN, resolver offline
+            p.gpr[3]=0; // no hostent
+        };
     case 0x139a9e9b:return initialize;
     case 0xb68d5625:return finalize;
     case 0x6005cde1:return error_location<0>;

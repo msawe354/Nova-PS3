@@ -9,9 +9,35 @@ uint32_t tty_write(Ppu&);
 std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
         auto& r=cpu.gpr;
         switch(r[11]) {
+        case 100:case 101:case 102:case 103:case 104:
+            r[3]=cpu.threads.kernel_mutexes.syscall(cpu,uint32_t(r[11]));return {};
+        case 90:case 91:case 92:case 93:case 94:case 114:
+            r[3]=cpu.threads.semaphores.syscall(cpu,uint32_t(r[11]));return {};
         case 403:r[3]=tty_write(cpu);return {};
         case 43: cpu.threads.reschedule=true; r[3]=0;return {};
         case 44: cpu.threads.join(cpu);return {};
+        case 45: { // sys_ppu_thread_detach
+            auto& others=cpu.threads.other;
+            auto it=others.find(uint32_t(r[3]));
+            ThreadState* thread=r[3]==cpu.id?static_cast<ThreadState*>(&cpu):
+                (r[3]<=UINT32_MAX && it!=others.end()?&it->second:nullptr);
+            if(!thread) {r[3]=0x80010005;return {};}
+            if(!thread->joinable) {r[3]=0x80010002;return {};}
+            thread->joinable=false;
+            // Exit already released the stack and TLS. Only an unclaimed
+            // join record can be reclaimed here.
+            if(thread!=&cpu && thread->ended) others.erase(it);
+            r[3]=0;
+            return {};
+        }
+        case 46: { // sys_ppu_thread_get_join_state
+            try {
+                if(!r[3]) {r[3]=0x8001000d;return {};}
+                cpu.store(r[3],cpu.joinable?1:0);
+                r[3]=0;
+            } catch(const std::out_of_range&) {r[3]=0x8001000d;}
+            return {};
+        }
         case 49: {
             auto out=r[3];
             if(!out || !cpu.stack) { r[3]=0x8001000d;return {}; }
@@ -87,7 +113,7 @@ std::optional<unsigned> Lv2::dispatch(Ppu& cpu) {
             r[3]=spu_call(cpu);
             return {};
         case 801: case 802: case 803: case 804: case 805: case 806: case 807:
-        case 808: case 809: case 811: case 812: case 813: case 814: case 818: case 820: case 831: case 832:
+        case 808: case 809: case 811: case 812: case 813: case 814: case 818: case 820: case 831: case 832: case 834:
             r[3]=disc_call(cpu,r[11]);
             return {};
         case 147: r[3]=79800000; return {};
